@@ -10,6 +10,7 @@ interface ActiveGraph {
   sourceNode: MediaStreamAudioSourceNode;
   workletNode: AudioWorkletNode;
   worker: Worker;
+  initialTelemetry?: WorkerTelemetry;
 }
 
 let captureStream: MediaStream | null = null;
@@ -141,18 +142,15 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
         const msg = ev.data;
         if (msg?.type === 'READY') {
           clearTimeout(timer);
-          if (msg.telemetry) {
-            sendStatus({ telemetry: msg.telemetry as WorkerTelemetry, heapMb: getHeapMb() });
-          }
           resolve(msg.telemetry as WorkerTelemetry | undefined);
         } else if (msg?.type === 'TELEMETRY') {
           if (activeGraph?.id === graphId) {
-            sendStatus({ telemetry: msg.telemetry as WorkerTelemetry, heapMb: getHeapMb() });
+            sendStatus({ graphId, telemetry: msg.telemetry as WorkerTelemetry, heapMb: getHeapMb() });
           }
         } else if (msg?.type === 'ERROR') {
           clearTimeout(timer);
           if (activeGraph?.id === graphId) {
-            sendStatus({ error: msg.error });
+            sendStatus({ graphId, error: msg.error });
           }
           reject(new Error(String(msg.error)));
         }
@@ -200,10 +198,15 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
       if (activeGraph?.id !== graphId) return;
       const msg = ev.data;
       if (msg?.type === 'WORKLET_STATS') {
+        const ctxAny = audioCtx as AudioContext & { outputLatency?: number };
         sendStatus({
+          graphId,
+          statsSeq: msg.statsSeq,
           underruns: msg.underruns,
           measuredDelaySamples: msg.measuredDelaySamples,
           measuredLatencyMs: msg.measuredLatencyMs,
+          audioCtxBaseLatencyMs: +((audioCtx.baseLatency || 0) * 1000).toFixed(1),
+          audioCtxOutputLatencyMs: +((ctxAny.outputLatency || 0) * 1000).toFixed(1),
           audioMetrics: msg.audioMetrics,
           heapMb: getHeapMb(),
         });
@@ -212,7 +215,6 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
 
     workletNode.port.postMessage({ type: 'ATTACH_WORKER_PORT', port: channel.port2 }, [channel.port2]);
     sourceNode.connect(workletNode);
-    workletNode.connect(audioCtx.destination);
     if (audioCtx.state === 'suspended') {
       await audioCtx.resume();
     }
@@ -225,6 +227,7 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
       sourceNode,
       workletNode,
       worker,
+      initialTelemetry: readyTelemetry,
     };
   } catch (err) {
     try {
@@ -244,7 +247,16 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
 async function switchAudioGraph(modelId: ModelId, backend: ExecutionBackend): Promise<void> {
   const prev = activeGraph;
   const next = await buildAudioGraph(modelId, backend);
+  if (prev) {
+    try {
+      prev.workletNode.disconnect();
+    } catch {}
+  }
+  next.workletNode.connect(next.audioCtx.destination);
   activeGraph = next;
+  if (next.initialTelemetry) {
+    sendStatus({ graphId: next.id, telemetry: next.initialTelemetry, heapMb: getHeapMb() });
+  }
   if (prev) {
     await teardownGraph(prev);
   }
@@ -292,7 +304,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           chrome.runtime.sendMessage({ type: 'OFFSCREEN_KEEPALIVE' }).catch(() => {});
         }, 20000);
 
-        sendResponse({ ok: true });
+        sendResponse({ ok: true, activeGraphId: activeGraph?.id ?? 0 });
       } catch (err) {
         await teardownAll();
         sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -302,17 +314,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     if (msg.type === 'OFFSCREEN_SWITCH_ENGINE') {
       if (!(msg.modelId in MODEL_CATALOG)) {
-        sendResponse({ ok: false, error: 'INVALID_MODEL', activeModelId: activeGraph?.modelId ?? null });
+        sendResponse({
+          ok: false,
+          error: 'INVALID_MODEL',
+          activeModelId: activeGraph?.modelId ?? null,
+          activeGraphId: activeGraph?.id ?? 0,
+        });
         return;
       }
       try {
         await switchAudioGraph(msg.modelId as ModelId, msg.backend as ExecutionBackend);
-        sendResponse({ ok: true, activeModelId: activeGraph?.modelId ?? null });
+        sendResponse({
+          ok: true,
+          activeModelId: activeGraph?.modelId ?? null,
+          activeGraphId: activeGraph?.id ?? 0,
+        });
       } catch (err) {
         sendResponse({
           ok: false,
           error: err instanceof Error ? err.message : String(err),
           activeModelId: activeGraph?.modelId ?? null,
+          activeGraphId: activeGraph?.id ?? 0,
         });
       }
       return;

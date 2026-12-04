@@ -87,9 +87,47 @@ function startStaticServer() {
           return out;
         };
 
-        window.runModelBench = async function({ modelId, backend, modelUrl, metaUrl, ortBaseUrl, durationSec, workletHopSize }) {
+        window.decodeWavStereo = function(buf) {
+          const dv = new DataView(buf);
+          let off = 12;
+          let channels = 2, sampleRate = 48000, bits = 16, fmt = 1;
+          let dataStart = 44, dataLen = buf.byteLength - 44;
+          while (off + 8 <= buf.byteLength) {
+            const id = String.fromCharCode(dv.getUint8(off), dv.getUint8(off+1), dv.getUint8(off+2), dv.getUint8(off+3));
+            const sz = dv.getUint32(off + 4, true);
+            if (id === 'fmt ') {
+              fmt = dv.getUint16(off + 8, true);
+              channels = dv.getUint16(off + 10, true);
+              sampleRate = dv.getUint32(off + 12, true);
+              bits = dv.getUint16(off + 22, true);
+            } else if (id === 'data') {
+              dataStart = off + 8;
+              dataLen = sz;
+              break;
+            }
+            off += 8 + sz + (sz & 1);
+          }
+          const bytesPerSample = bits / 8;
+          const frames = Math.floor(dataLen / (channels * bytesPerSample));
+          const left = new Float32Array(frames);
+          const right = new Float32Array(frames);
+          let p = dataStart;
+          for (let i = 0; i < frames; i++) {
+            for (let c = 0; c < channels; c++) {
+              const v = fmt === 3 ? dv.getFloat32(p, true) : dv.getInt16(p, true) / 32768.0;
+              if (c === 0) left[i] = v;
+              else if (c === 1) right[i] = v;
+              p += bytesPerSample;
+            }
+            if (channels === 1) right[i] = left[i];
+          }
+          return { left, right, sampleRate, frames };
+        };
+
+        window.runModelBench = async function({ modelId, backend, modelUrl, metaUrl, wavUrl, ortBaseUrl, durationSec, workletHopSize, disableAutoFallback }) {
           const modelBytes = await (await fetch(modelUrl)).arrayBuffer();
           const meta = metaUrl ? await (await fetch(metaUrl)).json() : undefined;
+          const wavData = wavUrl ? window.decodeWavStereo(await (await fetch(wavUrl)).arrayBuffer()) : null;
           const worker = new Worker('/worker/inference-worker.js', { type: 'module' });
           const ch = new MessageChannel();
 
@@ -101,7 +139,7 @@ function startStaticServer() {
               if (ev.data?.type === 'READY') { clearTimeout(t); resolve(ev.data.telemetry); }
               else if (ev.data?.type === 'ERROR') { clearTimeout(t); reject(new Error(ev.data.error)); }
             };
-            worker.postMessage({ type: 'INIT', modelId, backend, modelBytes, meta, workletHopSize, ortBaseUrl, audioPort: ch.port1 }, [modelBytes, ch.port1]);
+            worker.postMessage({ type: 'INIT', modelId, backend, modelBytes, meta, workletHopSize, disableAutoFallback, ortBaseUrl, audioPort: ch.port1 }, [modelBytes, ch.port1]);
           });
 
           const sr = telemetry.sampleRate;
@@ -119,10 +157,16 @@ function startStaticServer() {
               if (sent >= totalHops) return;
               const l = new Float32Array(hop);
               const r = new Float32Array(hop);
+              const base = sent * hop;
               for (let i = 0; i < hop; i++) {
-                const t = (sent * hop + i) / sr;
-                l[i] = 0.25 * Math.sin(2 * Math.PI * 220 * t);
-                r[i] = 0.25 * Math.sin(2 * Math.PI * 220 * t);
+                if (wavData && base + i < wavData.frames) {
+                  l[i] = wavData.left[base + i];
+                  r[i] = wavData.right[base + i];
+                } else {
+                  const t = (base + i) / sr;
+                  l[i] = 0.25 * Math.sin(2 * Math.PI * 220 * t);
+                  r[i] = 0.25 * Math.sin(2 * Math.PI * 220 * t);
+                }
               }
               hopStart = performance.now();
               ch.port2.postMessage({ type: 'HOP', left: l, right: r, seq: sent }, [l.buffer, r.buffer]);
@@ -132,7 +176,7 @@ function startStaticServer() {
             ch.port2.onmessage = (ev) => {
               if (ev.data?.type !== 'HOP_OUT') return;
               times.push(performance.now() - hopStart);
-              if (outSamples.length < 256) {
+              if (outSamples.length < 4096) {
                 outSamples.push(...Array.from(ev.data.left));
               }
               received++;
@@ -177,6 +221,18 @@ function startStaticServer() {
           };
         };
       </script></body></html>`);
+      return;
+    }
+
+    if (urlPath.startsWith('/test-audio/')) {
+      const audioPath = path.resolve(ROOT, '.' + decodeURIComponent(urlPath));
+      if (!audioPath.startsWith(path.join(ROOT, 'test-audio') + path.sep) || !fs.existsSync(audioPath)) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'audio/wav' });
+      fs.createReadStream(audioPath).pipe(res);
       return;
     }
 
@@ -236,32 +292,39 @@ async function main() {
     {
       modelId: 'stemgen_rt',
       modelUrl: `${baseUrl}/models/non-commercial/stemgen_rt_vocals.onnx`,
+      wavUrl: `${baseUrl}/test-audio/real/mix_snr_0_44100.wav`,
     },
     {
       modelId: 'dpdfnet_hr',
       modelUrl: `${baseUrl}/models/permissive/dpdfnet2_48khz_hr.onnx`,
       metaUrl: `${baseUrl}/models/permissive/dpdfnet2_48khz_hr.meta.json`,
+      wavUrl: `${baseUrl}/test-audio/real/mix_snr_0_48000.wav`,
     },
     {
       modelId: 'fastenhancer',
       modelUrl: `${baseUrl}/models/permissive/fastenhancer_s.onnx`,
+      wavUrl: `${baseUrl}/test-audio/real/mix_snr_0_48000.wav`,
     },
     {
       modelId: 'fastenhancer_t',
       modelUrl: `${baseUrl}/models/permissive/fastenhancer_t.onnx`,
+      wavUrl: `${baseUrl}/test-audio/real/mix_snr_0_48000.wav`,
     },
     {
       modelId: 'fastenhancer_m',
       modelUrl: `${baseUrl}/models/permissive/fastenhancer_m.onnx`,
+      wavUrl: `${baseUrl}/test-audio/real/mix_snr_0_48000.wav`,
     },
     {
       modelId: 'gtcrn',
       modelUrl: `${baseUrl}/models/permissive/gtcrn_simple.onnx`,
+      wavUrl: `${baseUrl}/test-audio/real/mix_snr_0_48000.wav`,
     },
     {
       modelId: 'dpdfnet8_hr',
       modelUrl: `${baseUrl}/models/permissive/dpdfnet8_48khz_hr.onnx`,
       metaUrl: `${baseUrl}/models/permissive/dpdfnet8_48khz_hr.meta.json`,
+      wavUrl: `${baseUrl}/test-audio/real/mix_snr_0_48000.wav`,
     },
   ];
 
@@ -294,6 +357,7 @@ async function main() {
             ...m,
             backend,
             workletHopSize: m.modelId === 'stemgen_rt' && backend === 'webgpu' ? 512 : undefined,
+            disableAutoFallback: true,
             ortBaseUrl: `${baseUrl}/ort/`,
             durationSec: backend === 'webgpu' ? 1.0 : 2.0,
           }
@@ -338,12 +402,35 @@ async function main() {
     if (w && g && w.sampleProbe && g.sampleProbe) {
       const len = Math.min(w.sampleProbe.length, g.sampleProbe.length);
       let maxDiff = 0;
+      let sumSq = 0;
       for (let i = 0; i < len; i++) {
-        maxDiff = Math.max(maxDiff, Math.abs(w.sampleProbe[i] - g.sampleProbe[i]));
+        const d = Math.abs(w.sampleProbe[i] - g.sampleProbe[i]);
+        maxDiff = Math.max(maxDiff, d);
+        sumSq += d * d;
       }
       g.webgpuVsWasmMaxDiff = +maxDiff.toExponential(3);
-      console.log(`[PARITY] ${m.modelId} WebGPU vs WASM maxDiff=${g.webgpuVsWasmMaxDiff}`);
+      g.webgpuVsWasmRmsDiff = +Math.sqrt(sumSq / Math.max(1, len)).toExponential(3);
+      console.log(`[PARITY] ${m.modelId} WebGPU vs WASM maxDiff=${g.webgpuVsWasmMaxDiff} rmsDiff=${g.webgpuVsWasmRmsDiff}`);
     }
+  }
+
+  // Verify automatic WebGPU -> WASM fallback on DPDFNet-2 HR & GPU retention on StemgenRT
+  results.autoFallbackChecks = [];
+  for (const m of models.filter((x) => x.modelId === 'dpdfnet_hr' || x.modelId === 'stemgen_rt')) {
+    const chk = await page.evaluate(
+      (arg) => window.runModelBench(arg),
+      {
+        ...m,
+        backend: 'webgpu',
+        workletHopSize: m.modelId === 'stemgen_rt' ? 512 : undefined,
+        disableAutoFallback: false,
+        ortBaseUrl: `${baseUrl}/ort/`,
+        durationSec: 0.5,
+      }
+    );
+    delete chk.sampleProbe;
+    results.autoFallbackChecks.push(chk);
+    console.log(`[AUTO-FALLBACK] ${chk.modelId}: webgpu->${chk.activeBackend} (RTF=${chk.rtf}) | reason=${chk.fallbackReason ?? 'none'}`);
   }
 
   for (const r of results.runs) delete r.sampleProbe;

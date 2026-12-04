@@ -44,7 +44,7 @@ export class DpdfNetEngine implements StreamingAudioEngine {
   private initState = new Float32Array(0);
   private chL!: DpdfChannelState;
   private chR!: DpdfChannelState;
-  private readonly dualMono = new DualMonoTracker(48000, 1.0);
+  private readonly dualMono = new DualMonoTracker(48000, 2.5);
   private readonly fft = new Fft960();
   private readonly win = createVorbisWindow(FFT_LEN_960);
 

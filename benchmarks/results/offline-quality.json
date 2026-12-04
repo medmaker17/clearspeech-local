@@ -1,52 +1,5 @@
 {
   "realDialogueAndMusic": {
-    "stemgen_rt": {
-      "sampleRate": 44100,
-      "dialogueOnly": {
-        "measuredLagSamples": 128,
-        "measuredLagMs": 2.9,
-        "siSdrDb": 51.0,
-        "rmsDeltaDb": -0.0,
-        "corr": 1.0,
-        "bandDeltasDb": {
-          "sub": -0.01,
-          "low": -0.0,
-          "mid": -0.0,
-          "high": 0.01,
-          "air": -0.02
-        },
-        "pythonCpuRtf": 0.136
-      },
-      "musicOnly": {
-        "attenuationDb": 12.6
-      },
-      "mixtures": {
-        "snr_plus5": {
-          "inputSiSdrDb": 4.99,
-          "outputSiSdrDb": 7.99,
-          "deltaSiSdrDb": 3.0,
-          "musicReductionDb": 4.26,
-          "speechCorr": 0.9289,
-          "pythonCpuRtf": 0.134
-        },
-        "snr_0": {
-          "inputSiSdrDb": -0.02,
-          "outputSiSdrDb": 4.72,
-          "deltaSiSdrDb": 4.74,
-          "musicReductionDb": 7.01,
-          "speechCorr": 0.8648,
-          "pythonCpuRtf": 0.135
-        },
-        "snr_minus5": {
-          "inputSiSdrDb": -5.03,
-          "outputSiSdrDb": -1.22,
-          "deltaSiSdrDb": 3.81,
-          "musicReductionDb": 9.33,
-          "speechCorr": 0.6559,
-          "pythonCpuRtf": 0.136
-        }
-      }
-    },
     "dpdfnet_hr": {
       "sampleRate": 48000,
       "dialogueOnly": {
@@ -55,6 +8,11 @@
         "siSdrDb": 14.1,
         "rmsDeltaDb": -0.31,
         "corr": 0.9811,
+        "speechEnvelopeCorr": 0.9856,
+        "medianGainDb": -0.21,
+        "speechDropout10Pct": 7.2,
+        "speechDropout12Pct": 4.8,
+        "clippingPct": 0.0,
         "bandDeltasDb": {
           "sub": -3.56,
           "low": -0.14,
@@ -62,7 +20,7 @@
           "high": -0.5,
           "air": -0.09
         },
-        "pythonCpuRtf": 0.216
+        "pythonCpuRtf": 0.196
       },
       "musicOnly": {
         "attenuationDb": 22.29
@@ -74,7 +32,12 @@
           "deltaSiSdrDb": 6.98,
           "musicReductionDb": 7.64,
           "speechCorr": 0.9698,
-          "pythonCpuRtf": 0.198
+          "speechEnvelopeCorr": 0.978,
+          "medianGainDb": -0.43,
+          "speechDropout10Pct": 12.0,
+          "speechDropout12Pct": 10.8,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.196
         },
         "snr_0": {
           "inputSiSdrDb": -0.01,
@@ -82,7 +45,12 @@
           "deltaSiSdrDb": 10.31,
           "musicReductionDb": 11.24,
           "speechCorr": 0.9564,
-          "pythonCpuRtf": 0.204
+          "speechEnvelopeCorr": 0.9665,
+          "medianGainDb": -0.63,
+          "speechDropout10Pct": 13.9,
+          "speechDropout12Pct": 13.3,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.197
         },
         "snr_minus5": {
           "inputSiSdrDb": -5.03,
@@ -90,7 +58,79 @@
           "deltaSiSdrDb": 12.25,
           "musicReductionDb": 13.84,
           "speechCorr": 0.9169,
-          "pythonCpuRtf": 0.208
+          "speechEnvelopeCorr": 0.92,
+          "medianGainDb": -2.28,
+          "speechDropout10Pct": 21.7,
+          "speechDropout12Pct": 20.5,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.196
+        }
+      }
+    },
+    "dpdfnet8_hr": {
+      "sampleRate": 48000,
+      "dialogueOnly": {
+        "measuredLagSamples": 2400,
+        "measuredLagMs": 50.0,
+        "siSdrDb": 11.7,
+        "rmsDeltaDb": -0.48,
+        "corr": 0.9678,
+        "speechEnvelopeCorr": 0.9652,
+        "medianGainDb": -0.21,
+        "speechDropout10Pct": 19.9,
+        "speechDropout12Pct": 16.9,
+        "clippingPct": 0.0,
+        "bandDeltasDb": {
+          "sub": -13.13,
+          "low": -0.24,
+          "mid": -0.32,
+          "high": -0.6,
+          "air": -0.06
+        },
+        "pythonCpuRtf": 0.513
+      },
+      "musicOnly": {
+        "attenuationDb": 19.72
+      },
+      "mixtures": {
+        "snr_plus5": {
+          "inputSiSdrDb": 5.0,
+          "outputSiSdrDb": 11.94,
+          "deltaSiSdrDb": 6.94,
+          "musicReductionDb": 7.54,
+          "speechCorr": 0.9695,
+          "speechEnvelopeCorr": 0.977,
+          "medianGainDb": -0.34,
+          "speechDropout10Pct": 12.7,
+          "speechDropout12Pct": 11.4,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.513
+        },
+        "snr_0": {
+          "inputSiSdrDb": -0.01,
+          "outputSiSdrDb": 10.13,
+          "deltaSiSdrDb": 10.14,
+          "musicReductionDb": 10.95,
+          "speechCorr": 0.9548,
+          "speechEnvelopeCorr": 0.959,
+          "medianGainDb": -0.59,
+          "speechDropout10Pct": 18.7,
+          "speechDropout12Pct": 15.1,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.512
+        },
+        "snr_minus5": {
+          "inputSiSdrDb": -5.03,
+          "outputSiSdrDb": 7.37,
+          "deltaSiSdrDb": 12.4,
+          "musicReductionDb": 13.61,
+          "speechCorr": 0.9193,
+          "speechEnvelopeCorr": 0.9124,
+          "medianGainDb": -2.07,
+          "speechDropout10Pct": 16.9,
+          "speechDropout12Pct": 15.7,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.51
         }
       }
     },
@@ -102,6 +142,11 @@
         "siSdrDb": 31.24,
         "rmsDeltaDb": -0.0,
         "corr": 0.9996,
+        "speechEnvelopeCorr": 0.9998,
+        "medianGainDb": 0.01,
+        "speechDropout10Pct": 0.0,
+        "speechDropout12Pct": 0.0,
+        "clippingPct": 0.0,
         "bandDeltasDb": {
           "sub": -0.04,
           "low": 0.0,
@@ -109,7 +154,7 @@
           "high": -0.07,
           "air": -0.01
         },
-        "pythonCpuRtf": 0.137
+        "pythonCpuRtf": 0.093
       },
       "musicOnly": {
         "attenuationDb": 24.17
@@ -121,7 +166,12 @@
           "deltaSiSdrDb": 5.89,
           "musicReductionDb": 6.74,
           "speechCorr": 0.9615,
-          "pythonCpuRtf": 0.093
+          "speechEnvelopeCorr": 0.9686,
+          "medianGainDb": -0.52,
+          "speechDropout10Pct": 16.3,
+          "speechDropout12Pct": 14.5,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.092
         },
         "snr_0": {
           "inputSiSdrDb": -0.02,
@@ -129,6 +179,11 @@
           "deltaSiSdrDb": 8.07,
           "musicReductionDb": 9.46,
           "speechCorr": 0.9299,
+          "speechEnvelopeCorr": 0.9423,
+          "medianGainDb": -0.98,
+          "speechDropout10Pct": 24.1,
+          "speechDropout12Pct": 23.5,
+          "clippingPct": 0.0,
           "pythonCpuRtf": 0.094
         },
         "snr_minus5": {
@@ -137,59 +192,285 @@
           "deltaSiSdrDb": 9.42,
           "musicReductionDb": 12.21,
           "speechCorr": 0.8562,
+          "speechEnvelopeCorr": 0.8756,
+          "medianGainDb": -4.04,
+          "speechDropout10Pct": 31.3,
+          "speechDropout12Pct": 31.3,
+          "clippingPct": 0.0,
           "pythonCpuRtf": 0.094
         }
       }
-    }
-  },
-  "syntheticDialogueAndMusic": {
+    },
+    "fastenhancer_t": {
+      "sampleRate": 48000,
+      "dialogueOnly": {
+        "measuredLagSamples": 512,
+        "measuredLagMs": 10.67,
+        "siSdrDb": 37.77,
+        "rmsDeltaDb": -0.01,
+        "corr": 0.9999,
+        "speechEnvelopeCorr": 0.9999,
+        "medianGainDb": 0.0,
+        "speechDropout10Pct": 0.0,
+        "speechDropout12Pct": 0.0,
+        "clippingPct": 0.0,
+        "bandDeltasDb": {
+          "sub": -0.04,
+          "low": 0.0,
+          "mid": -0.02,
+          "high": -0.02,
+          "air": 0.0
+        },
+        "pythonCpuRtf": 0.034
+      },
+      "musicOnly": {
+        "attenuationDb": 19.28
+      },
+      "mixtures": {
+        "snr_plus5": {
+          "inputSiSdrDb": 4.99,
+          "outputSiSdrDb": 11.18,
+          "deltaSiSdrDb": 6.18,
+          "musicReductionDb": 6.95,
+          "speechCorr": 0.9639,
+          "speechEnvelopeCorr": 0.9846,
+          "medianGainDb": -0.46,
+          "speechDropout10Pct": 5.4,
+          "speechDropout12Pct": 3.0,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.032
+        },
+        "snr_0": {
+          "inputSiSdrDb": -0.02,
+          "outputSiSdrDb": 7.33,
+          "deltaSiSdrDb": 7.35,
+          "musicReductionDb": 8.85,
+          "speechCorr": 0.9187,
+          "speechEnvelopeCorr": 0.9461,
+          "medianGainDb": -0.99,
+          "speechDropout10Pct": 13.3,
+          "speechDropout12Pct": 11.4,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.034
+        },
+        "snr_minus5": {
+          "inputSiSdrDb": -5.03,
+          "outputSiSdrDb": 3.09,
+          "deltaSiSdrDb": 8.12,
+          "musicReductionDb": 11.04,
+          "speechCorr": 0.8189,
+          "speechEnvelopeCorr": 0.8702,
+          "medianGainDb": -2.9,
+          "speechDropout10Pct": 16.3,
+          "speechDropout12Pct": 15.7,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.034
+        }
+      }
+    },
+    "fastenhancer_m": {
+      "sampleRate": 48000,
+      "dialogueOnly": {
+        "measuredLagSamples": 704,
+        "measuredLagMs": 14.67,
+        "siSdrDb": 42.16,
+        "rmsDeltaDb": 0.0,
+        "corr": 1.0,
+        "speechEnvelopeCorr": 1.0,
+        "medianGainDb": 0.0,
+        "speechDropout10Pct": 0.0,
+        "speechDropout12Pct": 0.0,
+        "clippingPct": 0.0,
+        "bandDeltasDb": {
+          "sub": -0.02,
+          "low": 0.0,
+          "mid": 0.0,
+          "high": -0.01,
+          "air": -0.01
+        },
+        "pythonCpuRtf": 0.315
+      },
+      "musicOnly": {
+        "attenuationDb": 25.25
+      },
+      "mixtures": {
+        "snr_plus5": {
+          "inputSiSdrDb": 4.99,
+          "outputSiSdrDb": 11.14,
+          "deltaSiSdrDb": 6.14,
+          "musicReductionDb": 6.8,
+          "speechCorr": 0.9636,
+          "speechEnvelopeCorr": 0.9597,
+          "medianGainDb": -0.22,
+          "speechDropout10Pct": 17.5,
+          "speechDropout12Pct": 16.9,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.312
+        },
+        "snr_0": {
+          "inputSiSdrDb": -0.02,
+          "outputSiSdrDb": 9.04,
+          "deltaSiSdrDb": 9.06,
+          "musicReductionDb": 10.1,
+          "speechCorr": 0.943,
+          "speechEnvelopeCorr": 0.948,
+          "medianGainDb": -0.58,
+          "speechDropout10Pct": 22.3,
+          "speechDropout12Pct": 20.5,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.317
+        },
+        "snr_minus5": {
+          "inputSiSdrDb": -5.03,
+          "outputSiSdrDb": 5.6,
+          "deltaSiSdrDb": 10.63,
+          "musicReductionDb": 12.75,
+          "speechCorr": 0.8856,
+          "speechEnvelopeCorr": 0.9002,
+          "medianGainDb": -2.61,
+          "speechDropout10Pct": 31.3,
+          "speechDropout12Pct": 30.1,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.314
+        }
+      }
+    },
+    "gtcrn": {
+      "sampleRate": 48000,
+      "dialogueOnly": {
+        "measuredLagSamples": 768,
+        "measuredLagMs": 16.0,
+        "siSdrDb": 12.07,
+        "rmsDeltaDb": -0.36,
+        "corr": 0.9703,
+        "speechEnvelopeCorr": 0.9701,
+        "medianGainDb": -0.05,
+        "speechDropout10Pct": 2.4,
+        "speechDropout12Pct": 1.8,
+        "clippingPct": 0.0,
+        "bandDeltasDb": {
+          "sub": -0.59,
+          "low": -0.05,
+          "mid": -0.17,
+          "high": -1.37,
+          "air": -20.9
+        },
+        "pythonCpuRtf": 0.052
+      },
+      "musicOnly": {
+        "attenuationDb": 22.72
+      },
+      "mixtures": {
+        "snr_plus5": {
+          "inputSiSdrDb": 4.99,
+          "outputSiSdrDb": 7.71,
+          "deltaSiSdrDb": 2.72,
+          "musicReductionDb": 6.35,
+          "speechCorr": 0.9247,
+          "speechEnvelopeCorr": 0.9493,
+          "medianGainDb": -3.05,
+          "speechDropout10Pct": 6.6,
+          "speechDropout12Pct": 5.4,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.05
+        },
+        "snr_0": {
+          "inputSiSdrDb": -0.02,
+          "outputSiSdrDb": 5.27,
+          "deltaSiSdrDb": 5.29,
+          "musicReductionDb": 13.46,
+          "speechCorr": 0.878,
+          "speechEnvelopeCorr": 0.9257,
+          "medianGainDb": -7.4,
+          "speechDropout10Pct": 7.2,
+          "speechDropout12Pct": 4.2,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.052
+        },
+        "snr_minus5": {
+          "inputSiSdrDb": -5.03,
+          "outputSiSdrDb": 1.16,
+          "deltaSiSdrDb": 6.19,
+          "musicReductionDb": 19.81,
+          "speechCorr": 0.7525,
+          "speechEnvelopeCorr": 0.829,
+          "medianGainDb": -12.88,
+          "speechDropout10Pct": 0.6,
+          "speechDropout12Pct": 0.0,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.052
+        }
+      }
+    },
     "stemgen_rt": {
       "sampleRate": 44100,
       "dialogueOnly": {
         "measuredLagSamples": 128,
         "measuredLagMs": 2.9,
-        "siSdrDb": 40.42,
+        "siSdrDb": 51.0,
         "rmsDeltaDb": -0.0,
         "corr": 1.0,
+        "speechEnvelopeCorr": 1.0,
+        "medianGainDb": -0.0,
+        "speechDropout10Pct": 0.0,
+        "speechDropout12Pct": 0.0,
+        "clippingPct": 0.0,
         "bandDeltasDb": {
-          "sub": -0.06,
-          "low": -0.02,
-          "mid": 0.0,
-          "high": -0.02,
-          "air": -0.0
+          "sub": -0.01,
+          "low": -0.0,
+          "mid": -0.0,
+          "high": 0.01,
+          "air": -0.02
         },
-        "pythonCpuRtf": 0.142
+        "pythonCpuRtf": 0.134
       },
       "musicOnly": {
-        "attenuationDb": 42.06
+        "attenuationDb": 12.6
       },
       "mixtures": {
         "snr_plus5": {
-          "inputSiSdrDb": 4.97,
-          "outputSiSdrDb": 5.01,
-          "deltaSiSdrDb": 0.04,
-          "musicReductionDb": 0.06,
-          "speechCorr": 0.8718,
+          "inputSiSdrDb": 4.99,
+          "outputSiSdrDb": 7.99,
+          "deltaSiSdrDb": 3.0,
+          "musicReductionDb": 4.26,
+          "speechCorr": 0.9289,
+          "speechEnvelopeCorr": 0.9318,
+          "medianGainDb": -0.29,
+          "speechDropout10Pct": 3.6,
+          "speechDropout12Pct": 3.6,
+          "clippingPct": 0.0,
           "pythonCpuRtf": 0.132
         },
         "snr_0": {
-          "inputSiSdrDb": -0.06,
-          "outputSiSdrDb": 0.01,
-          "deltaSiSdrDb": 0.06,
-          "musicReductionDb": 0.11,
-          "speechCorr": 0.7074,
-          "pythonCpuRtf": 0.136
+          "inputSiSdrDb": -0.02,
+          "outputSiSdrDb": 4.72,
+          "deltaSiSdrDb": 4.74,
+          "musicReductionDb": 7.01,
+          "speechCorr": 0.8648,
+          "speechEnvelopeCorr": 0.8586,
+          "medianGainDb": -1.1,
+          "speechDropout10Pct": 8.4,
+          "speechDropout12Pct": 4.8,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.135
         },
         "snr_minus5": {
-          "inputSiSdrDb": -5.1,
-          "outputSiSdrDb": -5.03,
-          "deltaSiSdrDb": 0.07,
-          "musicReductionDb": 0.21,
-          "speechCorr": 0.4889,
-          "pythonCpuRtf": 0.14
+          "inputSiSdrDb": -5.03,
+          "outputSiSdrDb": -1.22,
+          "deltaSiSdrDb": 3.81,
+          "musicReductionDb": 9.33,
+          "speechCorr": 0.6559,
+          "speechEnvelopeCorr": 0.5223,
+          "medianGainDb": -4.47,
+          "speechDropout10Pct": 16.3,
+          "speechDropout12Pct": 13.3,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.134
         }
       }
-    },
+    }
+  },
+  "syntheticDialogueAndMusic": {
     "dpdfnet_hr": {
       "sampleRate": 48000,
       "dialogueOnly": {
@@ -198,6 +479,11 @@
         "siSdrDb": 19.78,
         "rmsDeltaDb": -0.18,
         "corr": 0.9948,
+        "speechEnvelopeCorr": 0.9945,
+        "medianGainDb": -0.17,
+        "speechDropout10Pct": 8.5,
+        "speechDropout12Pct": 8.5,
+        "clippingPct": 0.0,
         "bandDeltasDb": {
           "sub": -1.05,
           "low": -0.13,
@@ -205,7 +491,7 @@
           "high": -0.51,
           "air": -14.7
         },
-        "pythonCpuRtf": 0.201
+        "pythonCpuRtf": 0.197
       },
       "musicOnly": {
         "attenuationDb": 30.82
@@ -217,7 +503,12 @@
           "deltaSiSdrDb": 8.83,
           "musicReductionDb": 9.4,
           "speechCorr": 0.9798,
-          "pythonCpuRtf": 0.199
+          "speechEnvelopeCorr": 0.9943,
+          "medianGainDb": -0.63,
+          "speechDropout10Pct": 0.6,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.195
         },
         "snr_0": {
           "inputSiSdrDb": -0.04,
@@ -225,7 +516,12 @@
           "deltaSiSdrDb": 10.95,
           "musicReductionDb": 12.04,
           "speechCorr": 0.9617,
-          "pythonCpuRtf": 0.2
+          "speechEnvelopeCorr": 0.9869,
+          "medianGainDb": -1.82,
+          "speechDropout10Pct": 0.6,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.197
         },
         "snr_minus5": {
           "inputSiSdrDb": -5.08,
@@ -233,7 +529,79 @@
           "deltaSiSdrDb": 13.31,
           "musicReductionDb": 15.18,
           "speechCorr": 0.9323,
-          "pythonCpuRtf": 0.2
+          "speechEnvelopeCorr": 0.9723,
+          "medianGainDb": -4.0,
+          "speechDropout10Pct": 1.7,
+          "speechDropout12Pct": 1.7,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.198
+        }
+      }
+    },
+    "dpdfnet8_hr": {
+      "sampleRate": 48000,
+      "dialogueOnly": {
+        "measuredLagSamples": 2400,
+        "measuredLagMs": 50.0,
+        "siSdrDb": 18.7,
+        "rmsDeltaDb": -0.35,
+        "corr": 0.9933,
+        "speechEnvelopeCorr": 0.9926,
+        "medianGainDb": -0.33,
+        "speechDropout10Pct": 9.7,
+        "speechDropout12Pct": 8.5,
+        "clippingPct": 0.0,
+        "bandDeltasDb": {
+          "sub": -1.03,
+          "low": -0.32,
+          "mid": -0.26,
+          "high": -0.99,
+          "air": -30.66
+        },
+        "pythonCpuRtf": 0.512
+      },
+      "musicOnly": {
+        "attenuationDb": 30.4
+      },
+      "mixtures": {
+        "snr_plus5": {
+          "inputSiSdrDb": 4.98,
+          "outputSiSdrDb": 13.84,
+          "deltaSiSdrDb": 8.86,
+          "musicReductionDb": 9.37,
+          "speechCorr": 0.98,
+          "speechEnvelopeCorr": 0.9946,
+          "medianGainDb": -0.64,
+          "speechDropout10Pct": 1.1,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.511
+        },
+        "snr_0": {
+          "inputSiSdrDb": -0.04,
+          "outputSiSdrDb": 11.4,
+          "deltaSiSdrDb": 11.44,
+          "musicReductionDb": 12.2,
+          "speechCorr": 0.9656,
+          "speechEnvelopeCorr": 0.991,
+          "medianGainDb": -1.61,
+          "speechDropout10Pct": 0.6,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.515
+        },
+        "snr_minus5": {
+          "inputSiSdrDb": -5.08,
+          "outputSiSdrDb": 9.36,
+          "deltaSiSdrDb": 14.44,
+          "musicReductionDb": 15.55,
+          "speechCorr": 0.9466,
+          "speechEnvelopeCorr": 0.9866,
+          "medianGainDb": -3.23,
+          "speechDropout10Pct": 0.6,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.51
         }
       }
     },
@@ -245,6 +613,11 @@
         "siSdrDb": 42.49,
         "rmsDeltaDb": -0.0,
         "corr": 1.0,
+        "speechEnvelopeCorr": 1.0,
+        "medianGainDb": -0.0,
+        "speechDropout10Pct": 0.0,
+        "speechDropout12Pct": 0.0,
+        "clippingPct": 0.0,
         "bandDeltasDb": {
           "sub": -0.0,
           "low": -0.0,
@@ -264,7 +637,12 @@
           "deltaSiSdrDb": 4.29,
           "musicReductionDb": 5.38,
           "speechCorr": 0.9456,
-          "pythonCpuRtf": 0.092
+          "speechEnvelopeCorr": 0.9849,
+          "medianGainDb": -1.09,
+          "speechDropout10Pct": 0.6,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.091
         },
         "snr_0": {
           "inputSiSdrDb": -0.05,
@@ -272,7 +650,12 @@
           "deltaSiSdrDb": 5.64,
           "musicReductionDb": 7.36,
           "speechCorr": 0.8851,
-          "pythonCpuRtf": 0.094
+          "speechEnvelopeCorr": 0.9649,
+          "medianGainDb": -1.79,
+          "speechDropout10Pct": 1.7,
+          "speechDropout12Pct": 1.1,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.093
         },
         "snr_minus5": {
           "inputSiSdrDb": -5.1,
@@ -280,7 +663,280 @@
           "deltaSiSdrDb": 5.96,
           "musicReductionDb": 8.24,
           "speechCorr": 0.7412,
-          "pythonCpuRtf": 0.095
+          "speechEnvelopeCorr": 0.8992,
+          "medianGainDb": -2.46,
+          "speechDropout10Pct": 1.1,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.093
+        }
+      }
+    },
+    "fastenhancer_t": {
+      "sampleRate": 48000,
+      "dialogueOnly": {
+        "measuredLagSamples": 512,
+        "measuredLagMs": 10.67,
+        "siSdrDb": 42.82,
+        "rmsDeltaDb": 0.0,
+        "corr": 1.0,
+        "speechEnvelopeCorr": 1.0,
+        "medianGainDb": 0.0,
+        "speechDropout10Pct": 0.0,
+        "speechDropout12Pct": 0.0,
+        "clippingPct": 0.0,
+        "bandDeltasDb": {
+          "sub": -0.0,
+          "low": 0.01,
+          "mid": 0.0,
+          "high": -0.01,
+          "air": -0.14
+        },
+        "pythonCpuRtf": 0.034
+      },
+      "musicOnly": {
+        "attenuationDb": 5.91
+      },
+      "mixtures": {
+        "snr_plus5": {
+          "inputSiSdrDb": 4.97,
+          "outputSiSdrDb": 6.15,
+          "deltaSiSdrDb": 1.17,
+          "musicReductionDb": 1.52,
+          "speechCorr": 0.897,
+          "speechEnvelopeCorr": 0.9763,
+          "medianGainDb": 0.58,
+          "speechDropout10Pct": 1.7,
+          "speechDropout12Pct": 1.1,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.032
+        },
+        "snr_0": {
+          "inputSiSdrDb": -0.05,
+          "outputSiSdrDb": 1.32,
+          "deltaSiSdrDb": 1.37,
+          "musicReductionDb": 2.08,
+          "speechCorr": 0.7586,
+          "speechEnvelopeCorr": 0.9168,
+          "medianGainDb": 0.8,
+          "speechDropout10Pct": 2.8,
+          "speechDropout12Pct": 1.1,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.034
+        },
+        "snr_minus5": {
+          "inputSiSdrDb": -5.1,
+          "outputSiSdrDb": -3.89,
+          "deltaSiSdrDb": 1.21,
+          "musicReductionDb": 2.27,
+          "speechCorr": 0.5386,
+          "speechEnvelopeCorr": 0.7384,
+          "medianGainDb": 2.07,
+          "speechDropout10Pct": 1.7,
+          "speechDropout12Pct": 1.1,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.035
+        }
+      }
+    },
+    "fastenhancer_m": {
+      "sampleRate": 48000,
+      "dialogueOnly": {
+        "measuredLagSamples": 704,
+        "measuredLagMs": 14.67,
+        "siSdrDb": 39.36,
+        "rmsDeltaDb": -0.0,
+        "corr": 0.9999,
+        "speechEnvelopeCorr": 1.0,
+        "medianGainDb": 0.0,
+        "speechDropout10Pct": 0.0,
+        "speechDropout12Pct": 0.0,
+        "clippingPct": 0.0,
+        "bandDeltasDb": {
+          "sub": -0.01,
+          "low": 0.0,
+          "mid": -0.0,
+          "high": -0.02,
+          "air": -0.21
+        },
+        "pythonCpuRtf": 0.314
+      },
+      "musicOnly": {
+        "attenuationDb": 9.82
+      },
+      "mixtures": {
+        "snr_plus5": {
+          "inputSiSdrDb": 4.97,
+          "outputSiSdrDb": 11.17,
+          "deltaSiSdrDb": 6.2,
+          "musicReductionDb": 6.92,
+          "speechCorr": 0.9639,
+          "speechEnvelopeCorr": 0.9893,
+          "medianGainDb": -0.53,
+          "speechDropout10Pct": 0.6,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.315
+        },
+        "snr_0": {
+          "inputSiSdrDb": -0.05,
+          "outputSiSdrDb": 7.87,
+          "deltaSiSdrDb": 7.92,
+          "musicReductionDb": 9.0,
+          "speechCorr": 0.9271,
+          "speechEnvelopeCorr": 0.978,
+          "medianGainDb": -1.21,
+          "speechDropout10Pct": 1.1,
+          "speechDropout12Pct": 1.1,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.317
+        },
+        "snr_minus5": {
+          "inputSiSdrDb": -5.1,
+          "outputSiSdrDb": 2.46,
+          "deltaSiSdrDb": 7.56,
+          "musicReductionDb": 9.18,
+          "speechCorr": 0.7988,
+          "speechEnvelopeCorr": 0.903,
+          "medianGainDb": -2.25,
+          "speechDropout10Pct": 1.7,
+          "speechDropout12Pct": 1.7,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.317
+        }
+      }
+    },
+    "gtcrn": {
+      "sampleRate": 48000,
+      "dialogueOnly": {
+        "measuredLagSamples": 768,
+        "measuredLagMs": 16.0,
+        "siSdrDb": 16.3,
+        "rmsDeltaDb": -0.2,
+        "corr": 0.9885,
+        "speechEnvelopeCorr": 0.9965,
+        "medianGainDb": -0.09,
+        "speechDropout10Pct": 0.6,
+        "speechDropout12Pct": 0.6,
+        "clippingPct": 0.0,
+        "bandDeltasDb": {
+          "sub": -0.12,
+          "low": -0.05,
+          "mid": -0.12,
+          "high": -1.42,
+          "air": -14.03
+        },
+        "pythonCpuRtf": 0.053
+      },
+      "musicOnly": {
+        "attenuationDb": 19.0
+      },
+      "mixtures": {
+        "snr_plus5": {
+          "inputSiSdrDb": 4.97,
+          "outputSiSdrDb": 7.04,
+          "deltaSiSdrDb": 2.06,
+          "musicReductionDb": 3.15,
+          "speechCorr": 0.9137,
+          "speechEnvelopeCorr": 0.972,
+          "medianGainDb": -0.49,
+          "speechDropout10Pct": 2.3,
+          "speechDropout12Pct": 2.3,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.051
+        },
+        "snr_0": {
+          "inputSiSdrDb": -0.05,
+          "outputSiSdrDb": 3.74,
+          "deltaSiSdrDb": 3.79,
+          "musicReductionDb": 6.01,
+          "speechCorr": 0.8383,
+          "speechEnvelopeCorr": 0.9282,
+          "medianGainDb": -1.79,
+          "speechDropout10Pct": 5.1,
+          "speechDropout12Pct": 3.4,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.054
+        },
+        "snr_minus5": {
+          "inputSiSdrDb": -5.1,
+          "outputSiSdrDb": 0.64,
+          "deltaSiSdrDb": 5.74,
+          "musicReductionDb": 9.19,
+          "speechCorr": 0.7327,
+          "speechEnvelopeCorr": 0.8691,
+          "medianGainDb": -3.73,
+          "speechDropout10Pct": 3.4,
+          "speechDropout12Pct": 2.3,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.056
+        }
+      }
+    },
+    "stemgen_rt": {
+      "sampleRate": 44100,
+      "dialogueOnly": {
+        "measuredLagSamples": 128,
+        "measuredLagMs": 2.9,
+        "siSdrDb": 40.42,
+        "rmsDeltaDb": -0.0,
+        "corr": 1.0,
+        "speechEnvelopeCorr": 1.0,
+        "medianGainDb": -0.01,
+        "speechDropout10Pct": 0.0,
+        "speechDropout12Pct": 0.0,
+        "clippingPct": 0.0,
+        "bandDeltasDb": {
+          "sub": -0.06,
+          "low": -0.02,
+          "mid": 0.0,
+          "high": -0.02,
+          "air": -0.0
+        },
+        "pythonCpuRtf": 0.138
+      },
+      "musicOnly": {
+        "attenuationDb": 42.06
+      },
+      "mixtures": {
+        "snr_plus5": {
+          "inputSiSdrDb": 4.97,
+          "outputSiSdrDb": 5.01,
+          "deltaSiSdrDb": 0.04,
+          "musicReductionDb": 0.06,
+          "speechCorr": 0.8718,
+          "speechEnvelopeCorr": 0.9787,
+          "medianGainDb": 1.39,
+          "speechDropout10Pct": 0.0,
+          "speechDropout12Pct": 0.0,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.134
+        },
+        "snr_0": {
+          "inputSiSdrDb": -0.06,
+          "outputSiSdrDb": 0.01,
+          "deltaSiSdrDb": 0.06,
+          "musicReductionDb": 0.11,
+          "speechCorr": 0.7074,
+          "speechEnvelopeCorr": 0.9239,
+          "medianGainDb": 2.97,
+          "speechDropout10Pct": 0.6,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.139
+        },
+        "snr_minus5": {
+          "inputSiSdrDb": -5.1,
+          "outputSiSdrDb": -5.03,
+          "deltaSiSdrDb": 0.07,
+          "musicReductionDb": 0.21,
+          "speechCorr": 0.4889,
+          "speechEnvelopeCorr": 0.7326,
+          "medianGainDb": 4.55,
+          "speechDropout10Pct": 0.6,
+          "speechDropout12Pct": 0.6,
+          "clippingPct": 0.0,
+          "pythonCpuRtf": 0.138
         }
       }
     }

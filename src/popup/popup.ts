@@ -18,6 +18,7 @@ let currentTab: { id: number | null; title: string; url?: string } | null = null
 let pendingOptionalModel: OptionalModelId | null = null;
 let hasPackagedStemgen = false;
 let storedOptionalIds = new Set<OptionalModelId>();
+let experimentalDrawerOpen = false;
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -163,61 +164,92 @@ function render(): void {
   const list = el('engine-list');
   list.replaceChildren();
 
-  const bundledOrder: ModelId[] = isMobile
-    ? ['fastenhancer', 'fastenhancer_t', 'gtcrn', 'dpdfnet_hr', 'fastenhancer_m', 'dpdfnet8_hr']
-    : ['dpdfnet_hr', 'fastenhancer', 'fastenhancer_t', 'gtcrn', 'fastenhancer_m', 'dpdfnet8_hr'];
+  const primaryIds: ModelId[] = isMobile
+    ? ['fastenhancer', 'dpdfnet_hr']
+    : ['dpdfnet_hr'];
   const optionalOrder: OptionalModelId[] = ['stemgen_rt'];
+  const experimentalIds: ModelId[] = isMobile
+    ? ['fastenhancer_t', 'gtcrn', 'fastenhancer_m', 'dpdfnet8_hr']
+    : ['fastenhancer_m', 'fastenhancer', 'fastenhancer_t', 'gtcrn', 'dpdfnet8_hr'];
+
+  const createModelCard = (id: ModelId): HTMLButtonElement => {
+    const info = t.engines[id];
+    const ready = hasWeightsReady(id);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'engine-item' + (s.modelId === id ? ' selected' : '');
+    btn.dataset.modelId = id;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(s.modelId === id));
+
+    const header = document.createElement('div');
+    header.className = 'engine-item-header';
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'engine-item-title';
+    titleEl.textContent = info.name;
+
+    const statusPill = document.createElement('span');
+    statusPill.className = 'engine-status-pill' + (ready ? ' ready' : '');
+    if (!isOptionalModelId(id)) {
+      statusPill.textContent = t.pillBundled;
+    } else if (ready) {
+      statusPill.textContent = t.pillLoaded;
+    } else {
+      statusPill.textContent = t.pillImport;
+    }
+    header.append(titleEl, statusPill);
+
+    const badgeEl = document.createElement('span');
+    badgeEl.className = 'engine-item-badge';
+    badgeEl.textContent = info.badge;
+
+    const descEl = document.createElement('span');
+    descEl.className = 'engine-item-desc';
+    descEl.textContent = info.desc;
+
+    btn.append(header, badgeEl, descEl);
+    btn.addEventListener('click', () => void onSelectModel(id));
+    return btn;
+  };
 
   const appendGroup = (label: string, ids: ModelId[]) => {
     const grp = document.createElement('div');
     grp.className = 'engine-group-label';
     grp.textContent = label;
     list.appendChild(grp);
-
     for (const id of ids) {
-      const info = t.engines[id];
-      const ready = hasWeightsReady(id);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'engine-item' + (s.modelId === id ? ' selected' : '');
-      btn.dataset.modelId = id;
-      btn.setAttribute('role', 'radio');
-      btn.setAttribute('aria-checked', String(s.modelId === id));
-
-      const header = document.createElement('div');
-      header.className = 'engine-item-header';
-
-      const titleEl = document.createElement('span');
-      titleEl.className = 'engine-item-title';
-      titleEl.textContent = info.name;
-
-      const statusPill = document.createElement('span');
-      statusPill.className = 'engine-status-pill' + (ready ? ' ready' : '');
-      if (!isOptionalModelId(id)) {
-        statusPill.textContent = t.pillBundled;
-      } else if (ready) {
-        statusPill.textContent = t.pillLoaded;
-      } else {
-        statusPill.textContent = t.pillImport;
-      }
-      header.append(titleEl, statusPill);
-
-      const badgeEl = document.createElement('span');
-      badgeEl.className = 'engine-item-badge';
-      badgeEl.textContent = info.badge;
-
-      const descEl = document.createElement('span');
-      descEl.className = 'engine-item-desc';
-      descEl.textContent = info.desc;
-
-      btn.append(header, badgeEl, descEl);
-      btn.addEventListener('click', () => void onSelectModel(id));
-      list.appendChild(btn);
+      list.appendChild(createModelCard(id));
     }
   };
 
-  appendGroup(t.bundledGroupLabel, bundledOrder);
+  appendGroup(t.bundledGroupLabel, primaryIds);
   appendGroup(t.optionalGroupLabel, optionalOrder);
+
+  const expDetails = document.createElement('details');
+  expDetails.id = 'experimental-engines';
+  expDetails.className = 'exp-engines';
+  if (experimentalDrawerOpen || experimentalIds.includes(s.modelId)) {
+    expDetails.open = true;
+  }
+  expDetails.addEventListener('toggle', () => {
+    experimentalDrawerOpen = expDetails.open;
+  });
+
+  const expSummary = document.createElement('summary');
+  expSummary.className = 'exp-summary';
+  expSummary.textContent = t.experimentalGroupLabel;
+  expDetails.appendChild(expSummary);
+
+  const expWarn = document.createElement('p');
+  expWarn.className = 'exp-warning';
+  expWarn.textContent = t.experimentalWarning;
+  expDetails.appendChild(expWarn);
+
+  for (const id of experimentalIds) {
+    expDetails.appendChild(createModelCard(id));
+  }
+  list.appendChild(expDetails);
 
   // Unified Optional Model / License Gate Drawer
   const drawerModel: OptionalModelId | null =
@@ -284,8 +316,12 @@ function render(): void {
   webgpuBtn.classList.toggle('active', s.backend === 'webgpu');
 
   const backendNote = el('backend-note');
-  backendNote.classList.remove('hidden');
-  if (s.telemetry?.fallbackReason) {
+  backendNote.classList.remove('hidden', 'backend-fallback-alert');
+  if (s.backend === 'webgpu' && s.telemetry?.activeBackend === 'wasm' && s.telemetry?.fallbackReason) {
+    backendNote.classList.add('backend-fallback-alert');
+    backendNote.textContent = `${t.backendFallbackPrefix}${s.telemetry.fallbackReason}`;
+  } else if (s.telemetry?.fallbackReason) {
+    backendNote.classList.add('backend-fallback-alert');
     backendNote.textContent = s.telemetry.fallbackReason;
   } else {
     backendNote.textContent =

@@ -107,6 +107,8 @@ async function stopCapture(reason: string): Promise<void> {
     state.measuredLatencyMs = null;
     state.measuredDelaySamples = null;
     state.underruns = 0;
+    state.activeGraphId = 0;
+    state.statsSeq = 0;
     state.heapMb = null;
     state.audioMetrics = null;
     state.telemetry = null;
@@ -164,6 +166,13 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
     state.capturedTitle = tab.title ?? 'Active Tab';
     state.status = 'active';
     state.error = null;
+    state.activeGraphId = typeof resp.activeGraphId === 'number' ? resp.activeGraphId : state.activeGraphId + 1;
+    state.statsSeq = 0;
+    state.measuredLatencyMs = null;
+    state.measuredDelaySamples = null;
+    state.underruns = 0;
+    state.audioMetrics = null;
+    state.telemetry = null;
     broadcastState();
     return { ok: true };
   } catch (err) {
@@ -306,6 +315,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, error: state.error, state });
           return;
         }
+        state.activeGraphId =
+          typeof resp.activeGraphId === 'number' ? resp.activeGraphId : state.activeGraphId + 1;
+        state.statsSeq = 0;
+        state.measuredLatencyMs = null;
+        state.measuredDelaySamples = null;
+        state.underruns = 0;
+        state.audioMetrics = null;
+        state.telemetry = null;
       }
       state.modelId = nextModel;
       state.error = null;
@@ -329,6 +346,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, error: state.error, state });
           return;
         }
+        state.activeGraphId =
+          typeof resp.activeGraphId === 'number' ? resp.activeGraphId : state.activeGraphId + 1;
+        state.statsSeq = 0;
+        state.measuredLatencyMs = null;
+        state.measuredDelaySamples = null;
+        state.underruns = 0;
+        state.audioMetrics = null;
+        state.telemetry = null;
       }
       state.backend = nextBackend;
       state.error = null;
@@ -347,9 +372,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'OFFSCREEN_STATUS') {
+      if (
+        typeof msg.graphId === 'number' &&
+        state.activeGraphId > 0 &&
+        msg.graphId !== state.activeGraphId
+      ) {
+        sendResponse({ ok: true, ignoredStale: true });
+        return;
+      }
+      if (typeof msg.statsSeq === 'number') state.statsSeq = msg.statsSeq;
       if (msg.telemetry) state.telemetry = msg.telemetry;
       if (typeof msg.measuredLatencyMs === 'number') state.measuredLatencyMs = msg.measuredLatencyMs;
       if (typeof msg.measuredDelaySamples === 'number') state.measuredDelaySamples = msg.measuredDelaySamples;
+      if (typeof msg.audioCtxBaseLatencyMs === 'number') state.audioCtxBaseLatencyMs = msg.audioCtxBaseLatencyMs;
+      if (typeof msg.audioCtxOutputLatencyMs === 'number') state.audioCtxOutputLatencyMs = msg.audioCtxOutputLatencyMs;
       if (typeof msg.underruns === 'number') state.underruns = msg.underruns;
       if (typeof msg.heapMb === 'number') state.heapMb = msg.heapMb;
       if (msg.audioMetrics) state.audioMetrics = msg.audioMetrics;

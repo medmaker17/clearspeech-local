@@ -59,6 +59,13 @@ class RingFifo {
     this.count -= n;
     return true;
   }
+
+  drop(n: number): void {
+    const d = Math.min(this.count, Math.max(0, Math.floor(n)));
+    if (d <= 0) return;
+    this.rd = (this.rd + d) % this.cap;
+    this.count -= d;
+  }
 }
 
 class AudioBridgeProcessor extends AudioWorkletProcessor {
@@ -80,9 +87,12 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
   private seq = 0;
   private inputSampleCursor = 0;
   private pendingStartSamples: number[] = [];
+  private wetHeadSample: number | null = null;
   private underruns = 0;
   private warmedUp = false;
+  private delayCalibrated = false;
   private statsCounter = 0;
+  private statsSeq = 0;
   private totalWetDelaySamples = 384;
   private readonly audioMetrics: BlockAudioMetrics = {
     sumInSq: 0,
@@ -126,7 +136,13 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
   private configure(hopSize: number, algorithmicDelaySamples: number, bypass: boolean, wetMix: number): void {
     this.hopSize = hopSize;
     this.algorithmicDelaySamples = algorithmicDelaySamples;
-    this.targetQueueHops = hopSize <= 128 ? 3 : 2;
+    // Time-based jitter buffer: >=30 ms for small hops (<=256), 3 hops (30-32 ms) for 480/512, 2 hops for >512
+    this.targetQueueHops =
+      hopSize <= 256
+        ? Math.max(6, Math.ceil((sampleRate * 0.03) / hopSize))
+        : hopSize <= 512
+          ? 3
+          : 2;
     this.inAccumL = new Float32Array(hopSize);
     this.inAccumR = new Float32Array(hopSize);
     this.mixer.setBypass(bypass);
@@ -138,9 +154,11 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
     this.inAccumPos = 0;
     this.inputSampleCursor = 0;
     this.pendingStartSamples = [];
+    this.wetHeadSample = null;
     this.wetQueue.clear();
     this.mixer.reset();
     this.warmedUp = false;
+    this.delayCalibrated = false;
     // Initial estimate before first wet hop returns: hopSize + targetQueue + algorithmicDelaySamples
     const queueReserve = Math.max(128, this.targetQueueHops * this.hopSize);
     this.totalWetDelaySamples = this.hopSize + queueReserve + this.algorithmicDelaySamples;
@@ -158,11 +176,23 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
       if (!msg || msg.type !== 'HOP_OUT') return;
       this.wetQueue.push(msg.left as Float32Array, msg.right as Float32Array);
       const originSample = this.pendingStartSamples.shift();
+      if (this.wetHeadSample === null && typeof originSample === 'number') {
+        this.wetHeadSample = originSample;
+      }
+      const maxQueueSamples = Math.max(this.hopSize * 6, 3072);
+      if (this.wetQueue.length > maxQueueSamples) {
+        const excess = this.wetQueue.length - maxQueueSamples;
+        this.wetQueue.drop(excess);
+        if (this.wetHeadSample !== null) {
+          this.wetHeadSample += excess;
+        }
+      }
       if (!this.warmedUp && this.wetQueue.length >= this.targetQueueHops * this.hopSize) {
         this.warmedUp = true;
-        if (typeof originSample === 'number') {
-          // Exact measured round-trip queue + hop delay + model algorithmic delay
-          const queueAndHopDelay = Math.max(this.hopSize, this.inputSampleCursor - originSample);
+        if (!this.delayCalibrated && this.wetHeadSample !== null) {
+          this.delayCalibrated = true;
+          // Exact measured round-trip queue + hop delay + model algorithmic delay (calibrated once)
+          const queueAndHopDelay = Math.max(this.hopSize, this.inputSampleCursor - this.wetHeadSample);
           this.totalWetDelaySamples = queueAndHopDelay + this.algorithmicDelaySamples;
           this.mixer.setDelaySamples(this.totalWetDelaySamples);
         }
@@ -196,7 +226,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
         if (this.inAccumPos === this.hopSize) {
           const hopL = new Float32Array(this.inAccumL);
           const hopR = new Float32Array(this.inAccumR);
-          this.pendingStartSamples.push(this.inputSampleCursor - this.hopSize + 128);
+          this.pendingStartSamples.push(this.inputSampleCursor + offset - this.hopSize);
           this.workerPort.postMessage(
             { type: 'HOP', left: hopL, right: hopR, seq: this.seq++ },
             [hopL.buffer, hopR.buffer]
@@ -212,11 +242,17 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
     let wetR: Float32Array | null = null;
     if (this.warmedUp) {
       if (this.wetQueue.pop(this.wetBlockL, this.wetBlockR)) {
+        if (this.wetHeadSample !== null) {
+          this.wetHeadSample += this.wetBlockL.length;
+        }
         wetL = this.wetBlockL;
         wetR = this.wetBlockR;
       } else {
         this.underruns += 1;
         this.warmedUp = false;
+        if (this.wetQueue.length === 0) {
+          this.wetHeadSample = null;
+        }
       }
     }
 
@@ -238,6 +274,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
 
       this.port.postMessage({
         type: 'WORKLET_STATS',
+        statsSeq: ++this.statsSeq,
         underruns: this.underruns,
         measuredDelaySamples: this.mixer.getDelaySamples(),
         measuredLatencyMs: this.mixer.getMeasuredLatencyMs(sampleRate),

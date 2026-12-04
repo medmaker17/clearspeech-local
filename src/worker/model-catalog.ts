@@ -176,9 +176,9 @@ export function computeWorkletHopSize(
   backend: 'wasm' | 'webgpu' = 'wasm'
 ): number {
   const spec = MODEL_CATALOG[modelId];
-  if (modelId === 'stemgen_rt' && backend === 'webgpu' && contextSampleRate === 44100) {
-    // 4-hop pipelined GraphCapture block (512 samples = 11.61 ms) amortizes GPU sync
-    return 512;
+  if (modelId === 'stemgen_rt' && contextSampleRate === 44100) {
+    // 512 (4x128) for WebGPU GraphCapture; 256 (2x128) for WASM halves IPC rate with low latency
+    return backend === 'webgpu' ? 512 : 256;
   }
   if (contextSampleRate === spec.sampleRate) {
     return spec.hopSize;

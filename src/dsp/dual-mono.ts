@@ -9,7 +9,7 @@ export class DualMonoTracker {
   private monoSamplesRun = 0;
   private readonly rejoinThresholdSamples: number;
 
-  constructor(sampleRate = 48000, rejoinSeconds = 1.0) {
+  constructor(sampleRate = 48000, rejoinSeconds = 2.5) {
     this.rejoinThresholdSamples = Math.round(sampleRate * rejoinSeconds);
   }
 

@@ -132,8 +132,11 @@ async function run() {
         popup,
         (s) =>
           s.active &&
+          s.activeGraphId >= 1 &&
+          s.statsSeq >= 2 &&
           s.modelId === 'dpdfnet_hr' &&
           s.telemetry?.totalHops > 20 &&
+          s.measuredLatencyMs > 50 &&
           s.audioMetrics?.outputRms > 0.002 &&
           s.audioMetrics?.diffRms > 0.002,
         'ZIP DPDFNet-HR live audio'
@@ -145,14 +148,19 @@ async function run() {
         latencyMs: +stDpdf.measuredLatencyMs.toFixed(1),
       });
 
-      // 2. Switch -> FastEnhancer live audio
+      // 2. Switch -> experimental FastEnhancer live audio
+      await popup.click('#experimental-engines > summary');
       await popup.click('[data-model-id="fastenhancer"]');
       const stFast = await waitForStats(
         popup,
         (s) =>
           s.active &&
+          s.activeGraphId > stDpdf.activeGraphId &&
+          s.statsSeq >= 2 &&
           s.modelId === 'fastenhancer' &&
           s.telemetry?.totalHops > 20 &&
+          s.measuredLatencyMs > 0 &&
+          s.measuredLatencyMs < 70 &&
           s.audioMetrics?.outputRms > 0.002 &&
           s.audioMetrics?.diffRms > 0.002,
         'ZIP FastEnhancer live audio'
@@ -165,11 +173,16 @@ async function run() {
       });
 
       // 3. Instant Bypass -> diffRms == 0 & outputRms > 0.005
+      const seqBeforeBypass = stFast.statsSeq;
       await popup.click('#bypass-btn');
-      await popup.waitForTimeout(700);
       const stBypass = await waitForStats(
         popup,
-        (s) => s.bypass === true && s.audioMetrics && s.audioMetrics.diffRms < 1e-4 && s.audioMetrics.outputRms > 0.005,
+        (s) =>
+          s.bypass === true &&
+          s.statsSeq >= seqBeforeBypass + 2 &&
+          s.audioMetrics &&
+          s.audioMetrics.diffRms < 1e-4 &&
+          s.audioMetrics.outputRms > 0.005,
         'ZIP Instant Bypass'
       );
       console.log('[ZIP E2E] Bypass OK:', {

@@ -91,14 +91,18 @@ async function openRealPopupWindow(context, sw, extId) {
   return popup;
 }
 
-async function waitForStats(popup, predicate, label, timeoutMs = 8000) {
+async function getState(popup) {
+  return popup.evaluate(async () => (await chrome.runtime.sendMessage({ type: 'GET_STATE' })).state);
+}
+
+async function waitForStats(popup, predicate, label, timeoutMs = 12000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    const state = await popup.evaluate(async () => (await chrome.runtime.sendMessage({ type: 'GET_STATE' })).state);
+    const state = await getState(popup);
     if (predicate(state)) return state;
     await popup.waitForTimeout(200);
   }
-  const last = await popup.evaluate(async () => (await chrome.runtime.sendMessage({ type: 'GET_STATE' })).state);
+  const last = await getState(popup);
   throw new Error(`Timed out waiting for ${label}. Last state: ${JSON.stringify(last)}`);
 }
 
@@ -157,9 +161,11 @@ async function run() {
       popup,
       (s) =>
         s.active &&
+        s.activeGraphId >= 1 &&
+        s.statsSeq >= 2 &&
         s.telemetry?.modelId === 'dpdfnet_hr' &&
         s.telemetry.totalHops > 20 &&
-        s.measuredLatencyMs > 0 &&
+        s.measuredLatencyMs > 50 &&
         s.audioMetrics?.outputRms > 0.002 &&
         s.audioMetrics?.diffRms > 0.002,
       'dpdfnet_hr live audio output'
@@ -167,6 +173,8 @@ async function run() {
     const domLatencyDpdf = await popup.textContent('#val-latency');
     assert.ok(domLatencyDpdf && domLatencyDpdf.includes('ms'));
     report.engines.dpdfnet_hr = {
+      graphId: stDpdf.activeGraphId,
+      statsSeq: stDpdf.statsSeq,
       totalHops: stDpdf.telemetry.totalHops,
       rtf: +stDpdf.telemetry.rtf.toFixed(4),
       measuredLatencyMs: +stDpdf.measuredLatencyMs.toFixed(1),
@@ -176,6 +184,7 @@ async function run() {
       underruns: stDpdf.underruns,
       heapMb: stDpdf.heapMb,
     };
+    assert.equal(stDpdf.underruns, 0);
     console.log(`[E2E] dpdfnet_hr live audio OK:`, report.engines.dpdfnet_hr);
 
     const vidState = await tabA.evaluate(() => {
@@ -186,20 +195,27 @@ async function run() {
     assert.equal(vidState.muted, false);
     report.checks.videoStayedUnmutedAndPlaying = true;
 
-    // 3. Switch live to FastEnhancer via real UI click
+    // 3. Switch live to experimental FastEnhancer via real UI click (expand experimental drawer first)
+    const graphBeforeFast = stDpdf.activeGraphId;
+    await popup.click('#experimental-engines > summary');
     await popup.click('[data-model-id="fastenhancer"]');
     const stFast = await waitForStats(
       popup,
       (s) =>
         s.active &&
+        s.activeGraphId > graphBeforeFast &&
+        s.statsSeq >= 2 &&
         s.telemetry?.modelId === 'fastenhancer' &&
         s.telemetry.totalHops > 20 &&
         s.measuredLatencyMs > 0 &&
+        s.measuredLatencyMs < 70 &&
         s.audioMetrics?.outputRms > 0.002 &&
         s.audioMetrics?.diffRms > 0.002,
-      'fastenhancer live audio output'
+      'fastenhancer fresh live audio output'
     );
     report.engines.fastenhancer = {
+      graphId: stFast.activeGraphId,
+      statsSeq: stFast.statsSeq,
       totalHops: stFast.telemetry.totalHops,
       rtf: +stFast.telemetry.rtf.toFixed(4),
       measuredLatencyMs: +stFast.measuredLatencyMs.toFixed(1),
@@ -209,9 +225,11 @@ async function run() {
       underruns: stFast.underruns,
       heapMb: stFast.heapMb,
     };
+    assert.equal(stFast.underruns, 0);
     console.log(`[E2E] fastenhancer live audio OK:`, report.engines.fastenhancer);
 
     // 4. CC BY-NC-SA 4.0 consent gate blocks StemgenRT until accepted via real UI click
+    const graphBeforeStem = stFast.activeGraphId;
     await popup.click('[data-model-id="stemgen_rt"]');
     await popup.waitForSelector('#nc-gate:not(.hidden)');
     report.checks.ncConsentGateBlocked = true;
@@ -221,14 +239,19 @@ async function run() {
       popup,
       (s) =>
         s.active &&
+        s.activeGraphId > graphBeforeStem &&
+        s.statsSeq >= 2 &&
         s.telemetry?.modelId === 'stemgen_rt' &&
         s.telemetry.totalHops > 80 &&
         s.measuredLatencyMs > 0 &&
+        s.measuredLatencyMs < 45 &&
         s.audioMetrics?.outputRms > 0.002 &&
         s.audioMetrics?.diffRms > 0.002,
-      'stemgen_rt live audio output'
+      'stemgen_rt fresh live audio output'
     );
     report.engines.stemgen_rt = {
+      graphId: stStem.activeGraphId,
+      statsSeq: stStem.statsSeq,
       totalHops: stStem.telemetry.totalHops,
       rtf: +stStem.telemetry.rtf.toFixed(4),
       measuredLatencyMs: +stStem.measuredLatencyMs.toFixed(1),
@@ -238,15 +261,21 @@ async function run() {
       underruns: stStem.underruns,
       heapMb: stStem.heapMb,
     };
+    assert.equal(stStem.underruns, 0);
     report.checks.ncConsentAccepted = true;
     console.log(`[E2E] stemgen_rt live audio OK:`, report.engines.stemgen_rt);
 
     // 5. Instant Bypass ON -> audio still plays (outputRms > 0.005) AND matches delayed dry (diffRms < 1e-4)
+    const seqBeforeBypass = stStem.statsSeq;
     await popup.click('#bypass-btn');
-    await popup.waitForTimeout(700);
     const stBypass = await waitForStats(
       popup,
-      (s) => s.bypass === true && s.audioMetrics && s.audioMetrics.diffRms < 1e-4 && s.audioMetrics.outputRms > 0.005,
+      (s) =>
+        s.bypass === true &&
+        s.statsSeq >= seqBeforeBypass + 2 &&
+        s.audioMetrics &&
+        s.audioMetrics.diffRms < 1e-4 &&
+        s.audioMetrics.outputRms > 0.005,
       'instant bypass exact dry pass-through'
     );
     assert.ok(stBypass.measuredLatencyMs > 0);
@@ -258,10 +287,15 @@ async function run() {
     console.log('[E2E] Instant Bypass live audio pass-through verified:', report.checks.instantBypassAudioVerified);
 
     // Un-bypass -> processing resumes (diffRms > 0.002)
+    const seqBeforeUnbypass = stBypass.statsSeq;
     await popup.click('#bypass-btn');
     await waitForStats(
       popup,
-      (s) => s.bypass === false && s.audioMetrics && s.audioMetrics.diffRms > 0.002,
+      (s) =>
+        s.bypass === false &&
+        s.statsSeq >= seqBeforeUnbypass + 2 &&
+        s.audioMetrics &&
+        s.audioMetrics.diffRms > 0.002,
       'resume after un-bypass'
     );
 
@@ -274,13 +308,57 @@ async function run() {
     await waitForStats(popup, (s) => s.wetMix === 0.5, 'wetMix 50%');
     report.checks.dryWetMix50 = true;
 
-    // 5b. Unlocked WebGPU card: verify #backend-webgpu is enabled, clickable, and switches back to WASM
+    // 5b. WebGPU (Experimental): benchmarks WebGPU vs WASM SIMD and auto-selects whichever is faster
     assert.equal(await popup.isDisabled('#backend-webgpu'), false);
+    const graphBeforeGpu = (await getState(popup)).activeGraphId;
     await popup.click('#backend-webgpu');
-    await waitForStats(popup, (s) => s.backend === 'webgpu', 'WebGPU experimental backend selected');
+    const stStemGpu = await waitForStats(
+      popup,
+      (s) =>
+        s.active &&
+        s.backend === 'webgpu' &&
+        s.activeGraphId > graphBeforeGpu &&
+        s.statsSeq >= 2 &&
+        s.telemetry?.modelId === 'stemgen_rt' &&
+        s.audioMetrics?.outputRms > 0.002,
+      'WebGPU empirical fastest-backend check on StemgenRT'
+    );
+    assert.equal(stStemGpu.underruns, 0);
+    // On this device WASM SIMD (~0.31) is faster than WebGPU (~0.42), so StemgenRT picks WASM cleanly
+    assert.equal(stStemGpu.telemetry.activeBackend, 'wasm');
+    assert.ok(Boolean(stStemGpu.telemetry.fallbackReason));
+
+    // Switch to DPDFNet-2 HR while WebGPU is selected -> probe sees RTF > 0.85 and auto-falls back to WASM!
+    await popup.click('[data-model-id="dpdfnet_hr"]');
+    const stDpdfFallback = await waitForStats(
+      popup,
+      (s) =>
+        s.active &&
+        s.activeGraphId > stStemGpu.activeGraphId &&
+        s.statsSeq >= 2 &&
+        s.telemetry?.modelId === 'dpdfnet_hr' &&
+        s.telemetry?.activeBackend === 'wasm' &&
+        Boolean(s.telemetry?.fallbackReason) &&
+        s.audioMetrics?.outputRms > 0.002,
+      'WebGPU auto-fallback to WASM on DPDFNet-2 HR'
+    );
+    assert.equal(stDpdfFallback.underruns, 0);
+    const fallbackNoteClass = await popup.getAttribute('#backend-note', 'class');
+    assert.ok(fallbackNoteClass && fallbackNoteClass.includes('backend-fallback-alert'));
+
     await popup.click('#backend-wasm');
-    await waitForStats(popup, (s) => s.backend === 'wasm', 'WASM backend restored');
+    await waitForStats(
+      popup,
+      (s) => s.backend === 'wasm' && s.activeGraphId > stDpdfFallback.activeGraphId && s.statsSeq >= 1,
+      'WASM backend restored'
+    );
     report.checks.webgpuCardUnlocked = true;
+    report.checks.webgpuAutoFallbackVerified = {
+      stemgenActiveBackend: stStemGpu.telemetry.activeBackend,
+      dpdfnetActiveBackend: stDpdfFallback.telemetry.activeBackend,
+      fallbackReason: stDpdfFallback.telemetry.fallbackReason,
+    };
+    console.log('[E2E] WebGPU & auto-fallback verified:', report.checks.webgpuAutoFallbackVerified);
 
     // 6. Tab switching -> Tab A stays pinned, #move-btn visible
     const tabB = await context.newPage();

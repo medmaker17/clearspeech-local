@@ -69,8 +69,9 @@ function buildLowpassFir(taps: number, cutoffNorm: number): Float32Array {
   for (let i = 0; i < taps; i++) {
     const n = i - half;
     const sinc = n === 0 ? 2 * cutoffNorm : Math.sin(2 * Math.PI * cutoffNorm * n) / (Math.PI * n);
-    const hann = 0.5 * (1 + Math.cos((Math.PI * n) / half));
-    h[i] = sinc * hann;
+    const w = (2 * Math.PI * i) / (taps - 1);
+    const blackman = 0.42 - 0.5 * Math.cos(w) + 0.08 * Math.cos(2 * w);
+    h[i] = sinc * blackman;
     sum += h[i];
   }
   for (let i = 0; i < taps; i++) {
@@ -98,14 +99,14 @@ export class StreamingStereoResampler {
   readonly engineHopSize: number;
 
   private readonly isThreeToOne: boolean;
-  private readonly firTaps = 25;
-  private readonly fir = buildLowpassFir(25, 0.14);
+  private readonly firTaps = 49;
+  private readonly fir = buildLowpassFir(49, 0.145);
 
   // 3:1 FIR delay lines
-  private readonly decHistL = new Float32Array(25);
-  private readonly decHistR = new Float32Array(25);
-  private readonly intHistL = new Float32Array(25);
-  private readonly intHistR = new Float32Array(25);
+  private readonly decHistL = new Float32Array(49);
+  private readonly decHistR = new Float32Array(49);
+  private readonly intHistL = new Float32Array(49);
+  private readonly intHistR = new Float32Array(49);
   private decPhase = 0;
 
   // General cubic resampler state (input -> engine)
@@ -148,11 +149,11 @@ export class StreamingStereoResampler {
   getAdditionalDelaySamplesAtContextRate(): number {
     if (this.contextSampleRate === this.engineSampleRate) return 0;
     if (this.isThreeToOne) {
-      // 12-sample decimation FIR group delay + 12-sample interpolation FIR group delay
-      return 24;
+      // 24-sample decimation FIR group delay + 24-sample interpolation FIR group delay
+      return 48;
     }
-    // Conservative buffering + cubic interpolation delay
-    return Math.ceil((2 * this.contextSampleRate) / this.engineSampleRate) + 4;
+    // 1-block startup priming latency + cubic interpolation buffer delay
+    return this.workletHopSize + Math.ceil((2 * this.contextSampleRate) / this.engineSampleRate) + 4;
   }
 
   reset(): void {

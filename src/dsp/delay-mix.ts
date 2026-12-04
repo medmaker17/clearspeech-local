@@ -58,7 +58,8 @@ export class DelayCompensatedMixer {
   private bypass = false;
   private wetMix = 1.0;
   private currentWetGain = 1.0;
-  private readonly rampStep = 1 / 64; // ~1.3 ms click-free crossfade
+  private readonly rampStep = 1 / 64; // ~1.3 ms click-free crossfade for explicit Bypass
+  private readonly underrunRampStep = 1 / 480; // ~10 ms gentle crossfade on brief buffer underrun
 
   constructor(initialDelaySamples = 0, maxDelaySamples = 16384) {
     this.dryDelay = new StereoDelayLine(maxDelaySamples);
@@ -111,16 +112,18 @@ export class DelayCompensatedMixer {
     outR: Float32Array,
     metrics?: BlockAudioMetrics
   ): void {
-    const targetWet = this.bypass || wetL === null || wetR === null ? 0.0 : this.wetMix;
+    const isUnderrun = !this.bypass && (wetL === null || wetR === null);
+    const targetWet = this.bypass || isUnderrun ? 0.0 : this.wetMix;
+    const step = isUnderrun ? this.underrunRampStep : this.rampStep;
     const n = inL.length;
 
     for (let i = 0; i < n; i++) {
       const [dL, dR] = this.dryDelay.pushAndRead(inL[i], inR[i], this.delaySamples);
 
       if (this.currentWetGain < targetWet) {
-        this.currentWetGain = Math.min(targetWet, this.currentWetGain + this.rampStep);
+        this.currentWetGain = Math.min(targetWet, this.currentWetGain + step);
       } else if (this.currentWetGain > targetWet) {
-        this.currentWetGain = Math.max(targetWet, this.currentWetGain - this.rampStep);
+        this.currentWetGain = Math.max(targetWet, this.currentWetGain - step);
       }
 
       const g = this.currentWetGain;

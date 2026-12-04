@@ -67,7 +67,7 @@ export class FastEnhancerEngine implements StreamingAudioEngine {
   private session: ort.InferenceSession | null = null;
   private cachesL: ort.Tensor[] = [];
   private cachesR: ort.Tensor[] = [];
-  private readonly dualMono = new DualMonoTracker(48000, 1.0);
+  private readonly dualMono = new DualMonoTracker(48000, 2.5);
   private readonly outL: Float32Array;
   private readonly outR: Float32Array;
 

@@ -32,6 +32,16 @@ export class Fft960 {
   private readonly tmpRe = new Float64Array(960);
   private readonly tmpIm = new Float64Array(960);
 
+  // Scratch buffers for 15-point DFT (zero per-frame heap allocation)
+  private readonly gRe = new Float64Array(15);
+  private readonly gIm = new Float64Array(15);
+  private readonly midRe = new Float64Array(15);
+  private readonly midIm = new Float64Array(15);
+
+  // Twiddles for W_15^(c * b) (c in 0..2, b in 0..4)
+  private readonly tw15Cos = new Float64Array(15);
+  private readonly tw15Sin = new Float64Array(15);
+
   // Twiddles for radix-64
   private readonly bitRev64 = new Uint8Array(64);
   private readonly tw64Cos = new Float64Array(64);
@@ -67,6 +77,15 @@ export class Fft960 {
         const idx = k1 * 64 + k2;
         this.tw15x64Cos[idx] = Math.cos(angle);
         this.tw15x64Sin[idx] = Math.sin(angle);
+      }
+    }
+
+    for (let c = 0; c < 3; c++) {
+      for (let b = 0; b < 5; b++) {
+        const angle = (-2 * Math.PI * c * b) / 15;
+        const idx = c * 5 + b;
+        this.tw15Cos[idx] = Math.cos(angle);
+        this.tw15Sin[idx] = Math.sin(angle);
       }
     }
   }
@@ -154,12 +173,14 @@ export class Fft960 {
     }
 
     // Step 2: Multiply by twiddle W_960^(n1 * k2) and compute 15-point FFTs (3 x 5) for each k2 in 0..63
+    const gRe = this.gRe;
+    const gIm = this.gIm;
+    const midRe = this.midRe;
+    const midIm = this.midIm;
     for (let k2 = 0; k2 < 64; k2++) {
       // Gather 15 elements for this k2 with twiddle applied
       // Using 15 = 3 * 5: index n1 = 5*a + b (a in 0..2, b in 0..4)
       // First 5 FFTs of length 3 along a (stride 5)
-      const gRe = new Float64Array(15);
-      const gIm = new Float64Array(15);
       for (let n1 = 0; n1 < 15; n1++) {
         const idx = n1 * 64 + k2;
         const wr = this.tw15x64Cos[idx];
@@ -173,8 +194,6 @@ export class Fft960 {
       // 5 x 3-point DFTs (for b = 0..4)
       const s3 = sign * this.sin2pi3;
       const c3 = this.cos2pi3;
-      const midRe = new Float64Array(15);
-      const midIm = new Float64Array(15);
       for (let b = 0; b < 5; b++) {
         const x0r = gRe[b], x0i = gIm[b];
         const x1r = gRe[5 + b], x1i = gIm[5 + b];
@@ -192,8 +211,6 @@ export class Fft960 {
         midIm[10 + b] = m1i + s3 * t2r;
       }
 
-      // Twiddle W_15^(m1 * b) before 5-point DFTs? Wait: 15 = 3*5 where 3 and 5 are coprime,
-      // or standard Cooley-Tukey: n1 = 5*a + b, k1 = c + 3*d (c in 0..2, d in 0..4).
       // Applying W_15^(b * c) between the 3-pt and 5-pt stages:
       const c5_1 = this.cos2pi5, s5_1 = sign * this.sin2pi5;
       const c5_2 = this.cos4pi5, s5_2 = sign * this.sin4pi5;
@@ -207,18 +224,19 @@ export class Fft960 {
         let yRe3 = midRe[c * 5 + 3], yIm3 = midIm[c * 5 + 3];
         let yRe4 = midRe[c * 5 + 4], yIm4 = midIm[c * 5 + 4];
         if (c > 0) {
-          const ang1 = (-2 * Math.PI * c * 1) / 15;
-          const ang2 = (-2 * Math.PI * c * 2) / 15;
-          const ang3 = (-2 * Math.PI * c * 3) / 15;
-          const ang4 = (-2 * Math.PI * c * 4) / 15;
-          const w1r = Math.cos(ang1), w1i = sign * Math.sin(ang1);
-          const w2r = Math.cos(ang2), w2i = sign * Math.sin(ang2);
-          const w3r = Math.cos(ang3), w3i = sign * Math.sin(ang3);
-          const w4r = Math.cos(ang4), w4i = sign * Math.sin(ang4);
-          [yRe1, yIm1] = [yRe1 * w1r - yIm1 * w1i, yRe1 * w1i + yIm1 * w1r];
-          [yRe2, yIm2] = [yRe2 * w2r - yIm2 * w2i, yRe2 * w2i + yIm2 * w2r];
-          [yRe3, yIm3] = [yRe3 * w3r - yIm3 * w3i, yRe3 * w3i + yIm3 * w3r];
-          [yRe4, yIm4] = [yRe4 * w4r - yIm4 * w4i, yRe4 * w4i + yIm4 * w4r];
+          const base15 = c * 5;
+          const w1r = this.tw15Cos[base15 + 1], w1i = sign * this.tw15Sin[base15 + 1];
+          const w2r = this.tw15Cos[base15 + 2], w2i = sign * this.tw15Sin[base15 + 2];
+          const w3r = this.tw15Cos[base15 + 3], w3i = sign * this.tw15Sin[base15 + 3];
+          const w4r = this.tw15Cos[base15 + 4], w4i = sign * this.tw15Sin[base15 + 4];
+          const t1r = yRe1 * w1r - yIm1 * w1i, t1i = yRe1 * w1i + yIm1 * w1r;
+          const t2r = yRe2 * w2r - yIm2 * w2i, t2i = yRe2 * w2i + yIm2 * w2r;
+          const t3r = yRe3 * w3r - yIm3 * w3i, t3i = yRe3 * w3i + yIm3 * w3r;
+          const t4r = yRe4 * w4r - yIm4 * w4i, t4i = yRe4 * w4i + yIm4 * w4r;
+          yRe1 = t1r; yIm1 = t1i;
+          yRe2 = t2r; yIm2 = t2i;
+          yRe3 = t3r; yIm3 = t3i;
+          yRe4 = t4r; yIm4 = t4i;
         }
 
         // 5-point DFT for d = 0..4 -> k1 = c + 3*d, k = k1 + 15*k2

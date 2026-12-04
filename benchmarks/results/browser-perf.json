@@ -33,11 +33,11 @@
       "hopSize": 128,
       "hopDurationMs": 2.9,
       "totalHops": 689,
-      "avgHopMs": 0.879,
-      "p95HopMs": 1.3,
-      "rtf": 0.3027,
-      "heapMb": 2.7,
-      "browserProcessCpuPct": 342.9
+      "avgHopMs": 0.903,
+      "p95HopMs": 1.4,
+      "rtf": 0.3112,
+      "heapMb": 11,
+      "browserProcessCpuPct": 345.6
     },
     {
       "modelId": "dpdfnet_hr",
@@ -48,11 +48,11 @@
       "hopSize": 480,
       "hopDurationMs": 10,
       "totalHops": 200,
-      "avgHopMs": 2.813,
-      "p95HopMs": 4.9,
-      "rtf": 0.2813,
-      "heapMb": 3.8,
-      "browserProcessCpuPct": 370.3
+      "avgHopMs": 4.445,
+      "p95HopMs": 5.5,
+      "rtf": 0.4445,
+      "heapMb": 20.6,
+      "browserProcessCpuPct": 283.2
     },
     {
       "modelId": "fastenhancer",
@@ -63,11 +63,11 @@
       "hopSize": 512,
       "hopDurationMs": 10.67,
       "totalHops": 187,
-      "avgHopMs": 1.887,
-      "p95HopMs": 3.2,
-      "rtf": 0.1769,
-      "heapMb": 4.5,
-      "browserProcessCpuPct": 443.2
+      "avgHopMs": 3.263,
+      "p95HopMs": 4.3,
+      "rtf": 0.3059,
+      "heapMb": 31,
+      "browserProcessCpuPct": 371.8
     },
     {
       "modelId": "fastenhancer_t",
@@ -78,11 +78,11 @@
       "hopSize": 512,
       "hopDurationMs": 10.67,
       "totalHops": 187,
-      "avgHopMs": 0.918,
-      "p95HopMs": 1.7,
-      "rtf": 0.0861,
-      "heapMb": 5.4,
-      "browserProcessCpuPct": 510.4
+      "avgHopMs": 1.491,
+      "p95HopMs": 2.9,
+      "rtf": 0.1397,
+      "heapMb": 40.1,
+      "browserProcessCpuPct": 482.3
     },
     {
       "modelId": "fastenhancer_m",
@@ -93,11 +93,11 @@
       "hopSize": 320,
       "hopDurationMs": 6.67,
       "totalHops": 300,
-      "avgHopMs": 3.302,
-      "p95HopMs": 4.2,
-      "rtf": 0.4954,
-      "heapMb": 6.5,
-      "browserProcessCpuPct": 314.6
+      "avgHopMs": 6.468,
+      "p95HopMs": 7.4,
+      "rtf": 0.9702,
+      "heapMb": 50.6,
+      "browserProcessCpuPct": 226.5
     },
     {
       "modelId": "gtcrn",
@@ -108,11 +108,11 @@
       "hopSize": 256,
       "hopDurationMs": 16,
       "totalHops": 125,
-      "avgHopMs": 1.447,
-      "p95HopMs": 2.6,
-      "rtf": 0.0905,
-      "heapMb": 6.9,
-      "browserProcessCpuPct": 494.1
+      "avgHopMs": 2.507,
+      "p95HopMs": 6.4,
+      "rtf": 0.1567,
+      "heapMb": 6.4,
+      "browserProcessCpuPct": 467.8
     },
     {
       "modelId": "dpdfnet8_hr",
@@ -123,11 +123,11 @@
       "hopSize": 480,
       "hopDurationMs": 10,
       "totalHops": 200,
-      "avgHopMs": 6.283,
-      "p95HopMs": 8.2,
-      "rtf": 0.6283,
-      "heapMb": 7.9,
-      "browserProcessCpuPct": 324.3
+      "avgHopMs": 11.698,
+      "p95HopMs": 13.4,
+      "rtf": 1.1698,
+      "heapMb": 11.4,
+      "browserProcessCpuPct": 237.9
     },
     {
       "modelId": "stemgen_rt",
@@ -138,12 +138,13 @@
       "hopSize": 512,
       "hopDurationMs": 11.61,
       "totalHops": 86,
-      "avgHopMs": 4.825,
-      "p95HopMs": 5.9,
-      "rtf": 0.4156,
-      "heapMb": 8.4,
-      "browserProcessCpuPct": 305.7,
-      "webgpuVsWasmMaxDiff": 8.848e-8
+      "avgHopMs": 5.779,
+      "p95HopMs": 7.4,
+      "rtf": 0.4978,
+      "heapMb": 10.4,
+      "browserProcessCpuPct": 291.4,
+      "webgpuVsWasmMaxDiff": 0.000001043,
+      "webgpuVsWasmRmsDiff": 2.771e-7
     },
     {
       "modelId": "dpdfnet_hr",
@@ -154,12 +155,13 @@
       "hopSize": 480,
       "hopDurationMs": 10,
       "totalHops": 100,
-      "avgHopMs": 15.915,
-      "p95HopMs": 20,
-      "rtf": 1.5915,
-      "heapMb": 8,
-      "browserProcessCpuPct": 208.5,
-      "webgpuVsWasmMaxDiff": 0
+      "avgHopMs": 35.688,
+      "p95HopMs": 50.9,
+      "rtf": 3.5688,
+      "heapMb": 11,
+      "browserProcessCpuPct": 174.2,
+      "webgpuVsWasmMaxDiff": 2.724e-8,
+      "webgpuVsWasmRmsDiff": 3.672e-9
     },
     {
       "modelId": "fastenhancer",
@@ -170,12 +172,13 @@
       "hopSize": 512,
       "hopDurationMs": 10.67,
       "totalHops": 93,
-      "avgHopMs": 15.2,
-      "p95HopMs": 20.9,
-      "rtf": 1.425,
-      "heapMb": 8.6,
-      "browserProcessCpuPct": 197.4,
-      "webgpuVsWasmMaxDiff": 1.02e-7
+      "avgHopMs": 34.524,
+      "p95HopMs": 41.4,
+      "rtf": 3.2366,
+      "heapMb": 10.9,
+      "browserProcessCpuPct": 138.6,
+      "webgpuVsWasmMaxDiff": 0.000001796,
+      "webgpuVsWasmRmsDiff": 3.727e-7
     },
     {
       "modelId": "fastenhancer_t",
@@ -186,12 +189,13 @@
       "hopSize": 512,
       "hopDurationMs": 10.67,
       "totalHops": 93,
-      "avgHopMs": 13.466,
-      "p95HopMs": 17.9,
-      "rtf": 1.2624,
-      "heapMb": 9.1,
-      "browserProcessCpuPct": 201.1,
-      "webgpuVsWasmMaxDiff": 1.747e-7
+      "avgHopMs": 28.468,
+      "p95HopMs": 38.3,
+      "rtf": 2.6689,
+      "heapMb": 6.5,
+      "browserProcessCpuPct": 158.1,
+      "webgpuVsWasmMaxDiff": 6.035e-7,
+      "webgpuVsWasmRmsDiff": 1.59e-7
     },
     {
       "modelId": "fastenhancer_m",
@@ -202,12 +206,13 @@
       "hopSize": 320,
       "hopDurationMs": 6.67,
       "totalHops": 150,
-      "avgHopMs": 18.083,
-      "p95HopMs": 25.8,
-      "rtf": 2.7125,
-      "heapMb": 9.3,
-      "browserProcessCpuPct": 158.3,
-      "webgpuVsWasmMaxDiff": 1.344e-8
+      "avgHopMs": 47.974,
+      "p95HopMs": 73.8,
+      "rtf": 7.1961,
+      "heapMb": 6.5,
+      "browserProcessCpuPct": 138.7,
+      "webgpuVsWasmMaxDiff": 0.00001254,
+      "webgpuVsWasmRmsDiff": 0.00000292
     },
     {
       "modelId": "gtcrn",
@@ -218,11 +223,11 @@
       "hopSize": 256,
       "hopDurationMs": 16,
       "totalHops": 62,
-      "avgHopMs": 2.004,
-      "p95HopMs": 3.9,
-      "rtf": 0.1252,
-      "heapMb": 9.5,
-      "browserProcessCpuPct": 477.7
+      "avgHopMs": 3.188,
+      "p95HopMs": 6.8,
+      "rtf": 0.1992,
+      "heapMb": 6.2,
+      "browserProcessCpuPct": 459.4
     },
     {
       "modelId": "dpdfnet8_hr",
@@ -233,12 +238,43 @@
       "hopSize": 480,
       "hopDurationMs": 10,
       "totalHops": 100,
-      "avgHopMs": 31.709,
-      "p95HopMs": 42.5,
-      "rtf": 3.1709,
-      "heapMb": 10.1,
-      "browserProcessCpuPct": 201.5,
-      "webgpuVsWasmMaxDiff": 0
+      "avgHopMs": 89.834,
+      "p95HopMs": 145.1,
+      "rtf": 8.9834,
+      "heapMb": 5.8,
+      "browserProcessCpuPct": 158.6,
+      "webgpuVsWasmMaxDiff": 5.215e-8,
+      "webgpuVsWasmRmsDiff": 9.302e-9
+    }
+  ],
+  "autoFallbackChecks": [
+    {
+      "modelId": "stemgen_rt",
+      "requestedBackend": "webgpu",
+      "activeBackend": "webgpu",
+      "fallbackReason": null,
+      "sampleRate": 44100,
+      "hopSize": 512,
+      "hopDurationMs": 11.61,
+      "totalHops": 43,
+      "avgHopMs": 4.374,
+      "p95HopMs": 6,
+      "rtf": 0.3768,
+      "heapMb": 10
+    },
+    {
+      "modelId": "dpdfnet_hr",
+      "requestedBackend": "webgpu",
+      "activeBackend": "wasm",
+      "fallbackReason": "WebGPU too slow for real-time (RTF 1.94) vs WASM SIMD (RTF 0.50); automatically using WASM SIMD",
+      "sampleRate": 48000,
+      "hopSize": 480,
+      "hopDurationMs": 10,
+      "totalHops": 50,
+      "avgHopMs": 5.273,
+      "p95HopMs": 6.4,
+      "rtf": 0.5273,
+      "heapMb": 18.9
     }
   ]
 }

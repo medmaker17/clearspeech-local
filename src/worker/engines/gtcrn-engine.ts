@@ -54,7 +54,7 @@ export class GtcrnEngine implements StreamingAudioEngine {
   private session: ort.InferenceSession | null = null;
   private readonly chL = new GtcrnChannelState();
   private readonly chR = new GtcrnChannelState();
-  private readonly dualMono = new DualMonoTracker(16000, 1.0);
+  private readonly dualMono = new DualMonoTracker(16000, 2.5);
   private readonly fft = new Fft512();
   private readonly win = createSqrtHannWindow(FFT_LEN_512);
 

@@ -49,4 +49,6 @@ export interface WorkerTelemetry {
   rtf: number;
   dualMonoActive: boolean;
   totalHops: number;
+  wasmProbeRtf?: number | null;
+  webgpuProbeRtf?: number | null;
 }

@@ -31,12 +31,15 @@ export interface LocaleMessages {
   engineHeading: string;
   bundledGroupLabel: string;
   optionalGroupLabel: string;
+  experimentalGroupLabel: string;
+  experimentalWarning: string;
   pillBundled: string;
   pillLoaded: string;
   pillImport: string;
   backendHeading: string;
   backendWasm: string;
   backendWebgpu: string;
+  backendFallbackPrefix: string;
   backendWebgpuNoteWasm: string;
   backendWebgpuNoteExperimental: string;
   telemetryHeading: string;
@@ -97,18 +100,22 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     originalPct: 'أصلي',
     processedPct: 'معالَج',
     engineHeading: 'اختيار المحرك العصبي',
-    bundledGroupLabel: 'محركات مضمّنة وجاهزة للتشغيل فوراً (بدون استيراد)',
-    optionalGroupLabel: 'محرك إضافي غير تجاري (CC BY-NC-SA 4.0)',
+    bundledGroupLabel: 'المحرك الأساسي الموصى به',
+    optionalGroupLabel: 'فاصل موسيقي غير تجاري (CC BY-NC-SA 4.0)',
+    experimentalGroupLabel: 'محركات تجريبية (جودة أقل أو عيوب ملحوظة)',
+    experimentalWarning:
+      'هذه المحركات تعاني من تقطّع أكبر في الكلام أو فقدان الترددات العالية أو ضعف إزالة الموسيقى مقارنةً بـ DPDFNet-2 HR.',
     pillBundled: 'مضمّن',
     pillLoaded: 'محمّل محلياً',
     pillImport: 'استيراد .onnx',
     backendHeading: 'بيئة التنفيذ المحلية',
     backendWasm: 'WASM SIMD (معالج)',
-    backendWebgpu: 'WebGPU (GPU)',
+    backendWebgpu: 'WebGPU (تجريبي)',
+    backendFallbackPrefix: 'تم التحويل تلقائياً إلى WASM SIMD: ',
     backendWebgpuNoteWasm:
-      'يعمل WASM SIMD حالياً (الأسرع لمحركات تحسين الكلام: RTF 0.16–0.35). يمكنك التبديل إلى WebGPU (GPU) لتسريع StemgenRT عبر GraphCapture.',
+      'يعمل WASM SIMD حالياً (الأسرع والأكثر ثباتاً على هذا الجهاز). اختيار WebGPU (تجريبي) يقيس سرعة GPU وWASM تلقائياً ويشغّل الأسرع فعلياً.',
     backendWebgpuNoteExperimental:
-      'وضع WebGPU (GPU) مفعّل: يحقق StemgenRT تسريعاً فورياً عبر GraphCapture (RTF ~0.42 على RTX 4060 Ti)، بينما تبقى نماذج RNN (DPDFNet/FastEnhancer) أسرع على WASM SIMD بسبب تقسيم طبقات RNN.',
+      'وضع الاختيار التلقائي لـ WebGPU مفعّل: يقيس WebGPU وWASM SIMD ويبقي الأسرع فعلياً والآمن للزمن الحقيقي.',
     telemetryHeading: 'القياسات الحية الفعلية',
     metricLatency: 'التأخير المضاف المقاس',
     metricRtf: 'معامل الوقت الحقيقي (RTF)',
@@ -151,37 +158,37 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
       stemgen_rt: {
         name: 'StemgenRT — فصل الصوت عن الموسيقى',
         badge: 'فصل موسيقي • CC BY-NC-SA 4.0 (غير تجاري)',
-        desc: 'يفصل الصوت البشري عن المسارات الموسيقية (44.1 kHz ستيريو). قد تتفاوت جودة الحوار السينمائي مقارنةً بالغناء.',
+        desc: 'يحافظ على الكلام النقي تماماً (0% تقطّع)، لكنه يسرّب موسيقى أكثر في الحوار المنطوق مقارنةً بـ DPDFNet-2 HR.',
       },
       dpdfnet_hr: {
-        name: 'DPDFNet-2 HR — تحسين الكلام (مضمّن)',
-        badge: 'تحسين كلام • Apache-2.0',
-        desc: 'نموذج تحسين كلام 48 kHz (10 MB) وليس فاصلاً موسيقياً مخصصاً؛ يخفف الموسيقى الخلفية بكفاءة جيدة.',
+        name: 'DPDFNet-2 HR — المحرك الأساسي الموصى به',
+        badge: 'تحسين كلام موثوق 48 kHz • Apache-2.0',
+        desc: 'أفضل توازن مُثبت بين إزالة الموسيقى (+10.3 dB) ووضوح الكلام وثبات التشغيل على الكمبيوتر.',
       },
       fastenhancer: {
-        name: 'FastEnhancer-S — تحسين كلام خفيف (مضمّن)',
-        badge: 'تحسين كلام خفيف • MIT',
-        desc: 'نموذج تحسين كلام خفيف وسريع 48 kHz (876 KB، مشابه لخط الأساس في NoMusic) ومناسب جداً للجوال.',
+        name: 'FastEnhancer-S — تجريبي (خفيف)',
+        badge: 'تجريبي • MIT • 48 kHz',
+        desc: 'تحذير: يعاني من تذبذب/ضخ صوتي وتقطّع في الكلام (~24% في المزيج) مع الموسيقى الكثيفة.',
       },
       fastenhancer_t: {
-        name: 'FastEnhancer-T — فائق الخفة للجوال',
-        badge: 'فائق الخفة (148 KB) • MIT • اختياري',
-        desc: 'أصغر نسخة من FastEnhancer (48 kHz، 148 KB فقط) لتقليل استهلاك المعالج والبطارية على الهواتف الضعيفة.',
+        name: 'FastEnhancer-T — تجريبي (فائق الخفة)',
+        badge: 'تجريبي • MIT • 148 KB',
+        desc: 'تحذير: إزالة الموسيقى فيه ضعيفة جداً (خاصةً على الأصوات التركيبية: +1.4 dB فقط).',
       },
       gtcrn: {
-        name: 'GTCRN — تحسين كلام منخفض الاستهلاك',
-        badge: 'خفيف جداً (523 KB، 16 kHz) • MIT • اختياري',
-        desc: 'نموذج Xiaobin-Rong/GTCRN السببي (STFT 512 / قفزة 256) مع إعادة تشكيل تردد 48↔16 kHz تلقائياً.',
+        name: 'GTCRN — تجريبي (نطاق ضيق 16 kHz)',
+        badge: 'تجريبي • MIT • 16 kHz',
+        desc: 'تحذير: يقص الترددات العالية (>7 kHz)، يخفض صوت الكلام (~7.4 dB)، ولا يدعم WebGPU.',
       },
       fastenhancer_m: {
-        name: 'FastEnhancer-M — دقة متوسطة',
-        badge: 'دقة متوسطة (2.0 MB) • MIT • اختياري',
-        desc: 'نسخة أكبر سعةً من FastEnhancer (48 kHz، قفزة 320 عينة) لتحسين عزل الكلام على الأجهزة الأسرع.',
+        name: 'FastEnhancer-M — تجريبي (متوسط)',
+        badge: 'تجريبي • MIT • 48 kHz',
+        desc: 'تحذير: أبطأ من FastEnhancer-S ومع ذلك يسبّب تقطّعاً ملحوظاً في المزيج (~20% هبوط).',
       },
       dpdfnet8_hr: {
-        name: 'DPDFNet-8 HR — سعة عالية 48 kHz',
-        badge: 'سعة عالية (14.2 MB) • Apache-2.0 • اختياري',
-        desc: 'النسخة الأكبر من Ceva-IP/DPDFNet بدقة 48 kHz لعزل أقوى على الحواسيب والهواتف القوية.',
+        name: 'DPDFNet-8 HR — تجريبي (ثقيل)',
+        badge: 'تجريبي • Apache-2.0 • 14.2 MB',
+        desc: 'تحذير: أبطأ 3× من DPDFNet-2 HR ويسبّب تقطّعاً أعلى في الكلام النقي (~17–20%) دون أفضلية فعلية.',
       },
     },
   },
@@ -206,18 +213,22 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     originalPct: 'Original',
     processedPct: 'Processed',
     engineHeading: 'Neural Engine',
-    bundledGroupLabel: 'Bundled Ready Engines (Zero Import)',
+    bundledGroupLabel: 'Primary Recommended Engine',
     optionalGroupLabel: 'Non-Commercial Separator (CC BY-NC-SA 4.0)',
+    experimentalGroupLabel: 'Experimental Engines (Lower Quality / Known Artifacts)',
+    experimentalWarning:
+      'Measured tests show higher speech dropouts, high-frequency loss, or weaker music removal compared to DPDFNet-2 HR.',
     pillBundled: 'Bundled',
     pillLoaded: 'Loaded Locally',
     pillImport: 'Import .onnx',
     backendHeading: 'Local Execution Backend',
     backendWasm: 'WASM SIMD (CPU)',
-    backendWebgpu: 'WebGPU (GPU)',
+    backendWebgpu: 'WebGPU (Experimental)',
+    backendFallbackPrefix: 'Automatically switched to WASM SIMD: ',
     backendWebgpuNoteWasm:
-      'WASM SIMD is active (fastest for RNN speech enhancers: RTF 0.16–0.35). Switch to WebGPU (GPU) for pipelined GraphCapture acceleration on StemgenRT.',
+      'WASM SIMD is active (fastest & most consistent on CPU). Selecting WebGPU (Experimental) benchmarks both GPU and WASM and runs whichever is actually faster.',
     backendWebgpuNoteExperimental:
-      'WebGPU (GPU) mode active: StemgenRT achieves real-time GPU acceleration via GraphCapture (RTF ~0.42 on RTX 4060 Ti); RNN models (DPDFNet/FastEnhancer) remain faster on WASM SIMD due to CPU-partitioned RNN ops.',
+      'WebGPU auto-benchmark active: compares WebGPU vs WASM SIMD on this device and automatically keeps whichever is faster and real-time safe.',
     telemetryHeading: 'Live Measured Telemetry',
     metricLatency: 'Measured Added Latency',
     metricRtf: 'Real-Time Factor (RTF)',
@@ -260,37 +271,37 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
       stemgen_rt: {
         name: 'StemgenRT — Music / Vocal Separator',
         badge: 'Music Separator • CC BY-NC-SA 4.0 (Non-Commercial)',
-        desc: 'Separates vocals from music stems (44.1 kHz stereo). Spoken dialogue preservation is benchmarked separately from singing.',
+        desc: 'Zero clean-speech dropouts (0%), but leaks more instrumental music on spoken dialogue than DPDFNet-2 HR.',
       },
       dpdfnet_hr: {
-        name: 'DPDFNet-2 HR — Speech Enhancement (Bundled)',
-        badge: 'Speech Enhancement • Apache-2.0',
-        desc: '48 kHz speech enhancement model (10.0 MB, NOT a dedicated music separator); attenuates background music as non-speech.',
+        name: 'DPDFNet-2 HR — Primary Recommended',
+        badge: 'Reliable 48 kHz Speech Enhancer • Apache-2.0',
+        desc: 'Best verified balance of music attenuation (+10.3 dB ΔSI-SDR), speech continuity, and smooth desktop performance.',
       },
       fastenhancer: {
-        name: 'FastEnhancer-S — Lite Speech Enhancement (Bundled)',
-        badge: 'Lite Speech Enhancement • MIT',
-        desc: 'Ultra-light 48 kHz speech enhancement model (876 KB, comparable to NoMusic baseline) — great default for mobile.',
+        name: 'FastEnhancer-S — Experimental (Lite)',
+        badge: 'Experimental • MIT • 48 kHz',
+        desc: 'Warning: exhibits pumping/gating artifacts and ~24% speech dropouts in dense music mixtures.',
       },
       fastenhancer_t: {
-        name: 'FastEnhancer-T — Tiny Mobile Preset',
-        badge: 'Ultra-Lite (148 KB) • MIT • Optional',
-        desc: 'Smallest FastEnhancer variant (48 kHz, 148 KB) for minimum CPU & battery usage on entry-level phones.',
+        name: 'FastEnhancer-T — Experimental (Tiny)',
+        badge: 'Experimental • MIT • 148 KB',
+        desc: 'Warning: weak music removal (especially on synthetic/electronic music: +1.4 dB).',
       },
       gtcrn: {
-        name: 'GTCRN — Grouped Temporal CRN',
-        badge: 'Ultra-Lite (523 KB, 16 kHz) • MIT • Optional',
-        desc: 'Xiaobin-Rong/GTCRN causal streaming STFT model (512/256) with automatic 48↔16 kHz resampling.',
+        name: 'GTCRN — Experimental (16 kHz Narrowband)',
+        badge: 'Experimental • MIT • 16 kHz',
+        desc: 'Warning: cuts frequencies above 7 kHz, drops mixed speech level (~7.4 dB), and lacks WebGPU support.',
       },
       fastenhancer_m: {
-        name: 'FastEnhancer-M — Medium Capacity',
-        badge: 'Medium (2.0 MB) • MIT • Optional',
-        desc: 'Higher-capacity 48 kHz FastEnhancer variant (320-sample hop) for stronger attenuation on faster CPUs.',
+        name: 'FastEnhancer-M — Experimental (Medium)',
+        badge: 'Experimental • MIT • 48 kHz',
+        desc: 'Warning: slower than FastEnhancer-S while still showing ~20% speech dropouts in mixtures.',
       },
       dpdfnet8_hr: {
-        name: 'DPDFNet-8 HR — High-Capacity 48 kHz',
-        badge: 'High-Capacity (14.2 MB) • Apache-2.0 • Optional',
-        desc: 'Larger Ceva-IP/DPDFNet 48 kHz variant for maximum speech enhancement capacity on capable devices.',
+        name: 'DPDFNet-8 HR — Experimental (Heavy)',
+        badge: 'Experimental • Apache-2.0 • 14.2 MB',
+        desc: 'Warning: 3× slower than DPDFNet-2 HR with higher clean-speech dropouts (~17–20%) and no real quality gain.',
       },
     },
   },

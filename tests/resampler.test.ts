@@ -4,7 +4,7 @@ import { StreamingStereoResampler } from '../src/dsp/resampler';
 describe('StreamingStereoResampler', () => {
   it('preserves a 1 kHz sine wave across 48 kHz <-> 16 kHz 3:1 FIR path', async () => {
     const resampler = new StreamingStereoResampler(48000, 16000, 768, 256);
-    expect(resampler.getAdditionalDelaySamplesAtContextRate()).toBe(24);
+    expect(resampler.getAdditionalDelaySamplesAtContextRate()).toBe(48);
 
     const outSamples: number[] = [];
     let phase = 0;
@@ -36,16 +36,21 @@ describe('StreamingStereoResampler', () => {
     expect(rms).toBeGreaterThan(0.30);
   });
 
-  it('produces exact workletHopSize chunks on 48 kHz <-> 44.1 kHz rational path', async () => {
+  it('produces exact workletHopSize chunks on 48 kHz <-> 44.1 kHz rational path with accurate delay estimate', async () => {
     const resampler = new StreamingStereoResampler(48000, 44100, 512, 128);
-    expect(resampler.getAdditionalDelaySamplesAtContextRate()).toBeGreaterThan(0);
+    const estDelay = resampler.getAdditionalDelaySamplesAtContextRate();
+    expect(estDelay).toBeGreaterThan(512);
 
-    for (let block = 0; block < 12; block++) {
+    const inAll: number[] = [];
+    const outAll: number[] = [];
+    for (let block = 0; block < 20; block++) {
       const inL = new Float32Array(512);
       const inR = new Float32Array(512);
       for (let i = 0; i < 512; i++) {
-        inL[i] = 0.4 * Math.sin((2 * Math.PI * 440 * (block * 512 + i)) / 48000);
-        inR[i] = inL[i];
+        const s = 0.4 * Math.sin((2 * Math.PI * 440 * (block * 512 + i)) / 48000);
+        inL[i] = s;
+        inR[i] = s;
+        inAll.push(s);
       }
       const res = await resampler.processWorkletHop(inL, inR, async (engL, engR) => ({
         left: new Float32Array(engL),
@@ -56,6 +61,22 @@ describe('StreamingStereoResampler', () => {
       expect(res.left.length).toBe(512);
       expect(res.right.length).toBe(512);
       expect(res.left.every((v) => Number.isFinite(v))).toBe(true);
+      for (let i = 0; i < res.left.length; i++) outAll.push(res.left[i]);
     }
+
+    // Check cross-correlation lag in steady state (after startup block) matches estDelay within +-8 samples
+    let bestLag = 0;
+    let bestCorr = -Infinity;
+    for (let lag = Math.max(0, estDelay - 32); lag <= estDelay + 32; lag++) {
+      let c = 0;
+      for (let i = 1024; i < inAll.length - lag; i++) {
+        c += inAll[i] * outAll[i + lag];
+      }
+      if (c > bestCorr) {
+        bestCorr = c;
+        bestLag = lag;
+      }
+    }
+    expect(Math.abs(bestLag - estDelay)).toBeLessThanOrEqual(8);
   });
 });

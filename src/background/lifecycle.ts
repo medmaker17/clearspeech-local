@@ -16,7 +16,11 @@ export interface ExtensionState {
   stopReason: string | null;
   measuredLatencyMs: number | null;
   measuredDelaySamples: number | null;
+  audioCtxBaseLatencyMs?: number | null;
+  audioCtxOutputLatencyMs?: number | null;
   underruns: number;
+  activeGraphId: number;
+  statsSeq: number;
   heapMb: number | null;
   audioMetrics: { inputRms: number; outputRms: number; diffRms: number } | null;
   telemetry: WorkerTelemetry | null;
@@ -45,6 +49,8 @@ export function createInitialState(
     measuredLatencyMs: null,
     measuredDelaySamples: null,
     underruns: 0,
+    activeGraphId: 0,
+    statsSeq: 0,
     heapMb: null,
     audioMetrics: null,
     telemetry: null,

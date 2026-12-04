@@ -101,7 +101,7 @@ export class FastEnhancerEngine implements StreamingAudioEngine {
     if (opts.backend === 'webgpu') {
       try {
         this.session = await ort.InferenceSession.create(bytes, {
-          executionProviders: ['webgpu'],
+          executionProviders: [{ name: 'webgpu', preferredLayout: 'NHWC' }, 'wasm'],
           graphOptimizationLevel: 'all',
         });
         this.activeBackend = 'webgpu';
@@ -111,6 +111,9 @@ export class FastEnhancerEngine implements StreamingAudioEngine {
         this.session = await ort.InferenceSession.create(bytes, {
           executionProviders: ['wasm'],
           graphOptimizationLevel: 'all',
+          enableMemPattern: true,
+          enableCpuMemArena: true,
+          executionMode: 'sequential',
         });
         this.activeBackend = 'wasm';
       }
@@ -118,6 +121,9 @@ export class FastEnhancerEngine implements StreamingAudioEngine {
       this.session = await ort.InferenceSession.create(bytes, {
         executionProviders: ['wasm'],
         graphOptimizationLevel: 'all',
+        enableMemPattern: true,
+        enableCpuMemArena: true,
+        executionMode: 'sequential',
       });
       this.activeBackend = 'wasm';
       this.fallbackReason = null;

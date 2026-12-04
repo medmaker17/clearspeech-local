@@ -43,11 +43,15 @@ describe('Mobile builds & release packages', () => {
     for (const dir of ['dist-mobile-chromium', 'dist-mobile-firefox']) {
       expect(fs.existsSync(path.join(ROOT, dir, 'models/non-commercial'))).toBe(false);
       expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/fastenhancer_s.onnx'))).toBe(true);
+      expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/fastenhancer_t.onnx'))).toBe(true);
+      expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/fastenhancer_m.onnx'))).toBe(true);
+      expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/gtcrn_simple.onnx'))).toBe(true);
       expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/dpdfnet2_48khz_hr.onnx'))).toBe(true);
+      expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/dpdfnet8_48khz_hr.onnx'))).toBe(true);
     }
 
     // Verify CRX3 magic, header, and RSA-SHA256 signature
-    const crxPath = path.join(ROOT, 'release/clearspeech-local-mobile-chromium-v0.2.0.crx');
+    const crxPath = path.join(ROOT, 'release/clearspeech-local-mobile-chromium-v0.2.1.crx');
     const crx = fs.readFileSync(crxPath);
     expect(crx.subarray(0, 4).toString('ascii')).toBe('Cr24');
     expect(crx.readUInt32LE(4)).toBe(3);

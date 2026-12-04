@@ -72,29 +72,19 @@ export class GtcrnEngine implements StreamingAudioEngine {
 
     const bytes = new Uint8Array(opts.modelBytes);
     if (opts.backend === 'webgpu') {
-      try {
-        this.session = await ort.InferenceSession.create(bytes, {
-          executionProviders: ['webgpu'],
-          graphOptimizationLevel: 'all',
-        });
-        this.activeBackend = 'webgpu';
-        this.fallbackReason = null;
-      } catch (err) {
-        this.fallbackReason = `WebGPU init failed: ${err instanceof Error ? err.message : String(err)}`;
-        this.session = await ort.InferenceSession.create(bytes, {
-          executionProviders: ['wasm'],
-          graphOptimizationLevel: 'all',
-        });
-        this.activeBackend = 'wasm';
-      }
+      // ORT-Web 1.24.3 WGSL ScatterND fails shader compilation on GTCRN; fall back cleanly to WASM SIMD (RTF ~0.09)
+      this.fallbackReason = 'WebGPU ScatterND WGSL shader unsupported in ORT-Web; running WASM SIMD';
     } else {
-      this.session = await ort.InferenceSession.create(bytes, {
-        executionProviders: ['wasm'],
-        graphOptimizationLevel: 'all',
-      });
-      this.activeBackend = 'wasm';
       this.fallbackReason = null;
     }
+    this.session = await ort.InferenceSession.create(bytes, {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all',
+      enableMemPattern: true,
+      enableCpuMemArena: true,
+      executionMode: 'sequential',
+    });
+    this.activeBackend = 'wasm';
 
     this.reset();
   }

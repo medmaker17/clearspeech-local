@@ -73,6 +73,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
   private readonly wetQueue = new RingFifo(32768);
   private readonly wetBlockL = new Float32Array(128);
   private readonly wetBlockR = new Float32Array(128);
+  private readonly zeroBlock = new Float32Array(128);
   private readonly mixer = new DelayCompensatedMixer(384, 32768);
 
   private workerPort: MessagePort | null = null;
@@ -179,7 +180,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
     const outR = output[1] ?? output[0];
     const n = outL.length;
 
-    const inL = input && input[0] ? input[0] : new Float32Array(n);
+    const inL = input && input[0] ? input[0] : this.zeroBlock;
     const inR = input && input[1] ? input[1] : inL;
 
     // 1. Accumulate and send hops to inference worker

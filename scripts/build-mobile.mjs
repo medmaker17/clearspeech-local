@@ -52,7 +52,12 @@ const permSrc = path.join(modelsDir, 'permissive');
 const requiredPermissive = [
   { file: 'dpdfnet2_48khz_hr.onnx', sha256: manifest.permissive?.dpdfnet_hr?.sha256 },
   { file: 'dpdfnet2_48khz_hr.meta.json', sha256: null },
+  { file: 'dpdfnet8_48khz_hr.onnx', sha256: manifest.permissive?.dpdfnet8_hr?.sha256 },
+  { file: 'dpdfnet8_48khz_hr.meta.json', sha256: null },
   { file: 'fastenhancer_s.onnx', sha256: manifest.permissive?.fastenhancer?.sha256 },
+  { file: 'fastenhancer_t.onnx', sha256: manifest.permissive?.fastenhancer_t?.sha256 },
+  { file: 'fastenhancer_m.onnx', sha256: manifest.permissive?.fastenhancer_m?.sha256 },
+  { file: 'gtcrn_simple.onnx', sha256: manifest.permissive?.gtcrn?.sha256 },
 ];
 
 for (const item of requiredPermissive) {
@@ -98,6 +103,8 @@ for (const target of targets) {
     define: {
       'process.env.NODE_ENV': '"production"',
       __MOBILE_TARGET__: JSON.stringify(target),
+      __APP_PLATFORM__: '"mobile"',
+      __DEFAULT_MODEL__: '"fastenhancer"',
     },
   });
 
@@ -143,8 +150,8 @@ for (const target of targets) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, entry.name);
       if (entry.isDirectory()) walkCheck(p);
-      else if (/^(stemgen|fastenhancer_t|fastenhancer_m|gtcrn|dpdfnet8).*\.onnx$/i.test(entry.name)) {
-        throw new Error(`SECURITY/LICENSE VIOLATION: optional/NC model ${p} leaked into ${outDir}`);
+      else if (/^stemgen.*\.onnx$/i.test(entry.name)) {
+        throw new Error(`SECURITY/LICENSE VIOLATION: non-commercial model ${p} leaked into ${outDir}`);
       }
     }
   };

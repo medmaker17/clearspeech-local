@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MOBILE_VERSION = '0.2.0';
+const MOBILE_VERSION = '0.2.1';
 
 execFileSync('node', [path.join(ROOT, 'scripts/build-mobile.mjs')], { stdio: 'inherit' });
 

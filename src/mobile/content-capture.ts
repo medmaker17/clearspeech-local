@@ -237,7 +237,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
 
     const spec = MODEL_CATALOG[modelId];
     const contextSampleRate = handle.audioCtx.sampleRate;
-    const workletHopSize = computeWorkletHopSize(modelId, contextSampleRate);
+    const workletHopSize = computeWorkletHopSize(modelId, contextSampleRate, backend);
     const channel = new MessageChannel();
 
     let telemetry: WorkerTelemetry | undefined;

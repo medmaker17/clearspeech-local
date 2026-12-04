@@ -215,12 +215,26 @@ async function run() {
     await waitForStats(popup, (s) => s.backend === 'wasm', 'mobile WASM restore');
     report.checks.webgpuCardUnlocked = true;
 
-    // 4. Optional model drawer (GTCRN link + invalid file rejection)
+    // 4. Switch directly to bundled GTCRN (16 kHz with automatic 48<->16 kHz FIR resampling, zero import!)
     await popup.click('[data-model-id="gtcrn"]');
-    await popup.waitForSelector('#nc-gate:not(.hidden)');
-    const dlHref = await popup.getAttribute('#opt-download-link', 'href');
-    assert.ok(dlHref && dlHref.includes('gtcrn_simple.onnx'));
-    report.checks.optionalModelDrawerVisible = true;
+    const stGtcrn = await waitForStats(
+      popup,
+      (s) =>
+        s.active &&
+        s.telemetry?.modelId === 'gtcrn' &&
+        s.telemetry.resampled === true &&
+        s.telemetry.totalHops > 15 &&
+        s.audioMetrics?.outputRms > 0.002,
+      'mobile bundled gtcrn 16kHz live audio'
+    );
+    report.engines.gtcrn = {
+      rtf: +stGtcrn.telemetry.rtf.toFixed(4),
+      resampled: stGtcrn.telemetry.resampled,
+      measuredLatencyMs: +stGtcrn.measuredLatencyMs.toFixed(1),
+      outputRms: +stGtcrn.audioMetrics.outputRms.toFixed(4),
+    };
+    console.log('[MOBILE E2E] bundled gtcrn OK:', report.engines.gtcrn);
+    report.checks.allPermissiveModelsBundledZeroImport = true;
 
     // 5. If local StemgenRT ONNX exists on disk, test real IndexedDB import + 48k<->44.1k resampled switch
     if (fs.existsSync(STEMGEN_ONNX)) {

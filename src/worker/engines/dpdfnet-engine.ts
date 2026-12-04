@@ -84,7 +84,7 @@ export class DpdfNetEngine implements StreamingAudioEngine {
     if (opts.backend === 'webgpu') {
       try {
         this.session = await ort.InferenceSession.create(bytes, {
-          executionProviders: ['webgpu'],
+          executionProviders: [{ name: 'webgpu', preferredLayout: 'NCHW' }, 'wasm'],
           graphOptimizationLevel: 'all',
         });
         this.activeBackend = 'webgpu';
@@ -94,6 +94,9 @@ export class DpdfNetEngine implements StreamingAudioEngine {
         this.session = await ort.InferenceSession.create(bytes, {
           executionProviders: ['wasm'],
           graphOptimizationLevel: 'all',
+          enableMemPattern: true,
+          enableCpuMemArena: true,
+          executionMode: 'sequential',
         });
         this.activeBackend = 'wasm';
       }
@@ -101,6 +104,9 @@ export class DpdfNetEngine implements StreamingAudioEngine {
       this.session = await ort.InferenceSession.create(bytes, {
         executionProviders: ['wasm'],
         graphOptimizationLevel: 'all',
+        enableMemPattern: true,
+        enableCpuMemArena: true,
+        executionMode: 'sequential',
       });
       this.activeBackend = 'wasm';
       this.fallbackReason = null;

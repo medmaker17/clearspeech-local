@@ -87,7 +87,7 @@ function startStaticServer() {
           return out;
         };
 
-        window.runModelBench = async function({ modelId, backend, modelUrl, metaUrl, ortBaseUrl, durationSec }) {
+        window.runModelBench = async function({ modelId, backend, modelUrl, metaUrl, ortBaseUrl, durationSec, workletHopSize }) {
           const modelBytes = await (await fetch(modelUrl)).arrayBuffer();
           const meta = metaUrl ? await (await fetch(metaUrl)).json() : undefined;
           const worker = new Worker('/worker/inference-worker.js', { type: 'module' });
@@ -101,11 +101,11 @@ function startStaticServer() {
               if (ev.data?.type === 'READY') { clearTimeout(t); resolve(ev.data.telemetry); }
               else if (ev.data?.type === 'ERROR') { clearTimeout(t); reject(new Error(ev.data.error)); }
             };
-            worker.postMessage({ type: 'INIT', modelId, backend, modelBytes, meta, ortBaseUrl, audioPort: ch.port1 }, [modelBytes, ch.port1]);
+            worker.postMessage({ type: 'INIT', modelId, backend, modelBytes, meta, workletHopSize, ortBaseUrl, audioPort: ch.port1 }, [modelBytes, ch.port1]);
           });
 
           const sr = telemetry.sampleRate;
-          const hop = telemetry.hopSize;
+          const hop = workletHopSize || telemetry.hopSize;
           const totalHops = Math.floor((durationSec * sr) / hop);
           const times = [];
           const outSamples = [];
@@ -132,8 +132,8 @@ function startStaticServer() {
             ch.port2.onmessage = (ev) => {
               if (ev.data?.type !== 'HOP_OUT') return;
               times.push(performance.now() - hopStart);
-              if (received < 10) {
-                outSamples.push(...Array.from(ev.data.left).slice(0, 16));
+              if (outSamples.length < 256) {
+                outSamples.push(...Array.from(ev.data.left));
               }
               received++;
               if (received >= totalHops) {
@@ -246,6 +246,23 @@ async function main() {
       modelId: 'fastenhancer',
       modelUrl: `${baseUrl}/models/permissive/fastenhancer_s.onnx`,
     },
+    {
+      modelId: 'fastenhancer_t',
+      modelUrl: `${baseUrl}/models/permissive/fastenhancer_t.onnx`,
+    },
+    {
+      modelId: 'fastenhancer_m',
+      modelUrl: `${baseUrl}/models/permissive/fastenhancer_m.onnx`,
+    },
+    {
+      modelId: 'gtcrn',
+      modelUrl: `${baseUrl}/models/permissive/gtcrn_simple.onnx`,
+    },
+    {
+      modelId: 'dpdfnet8_hr',
+      modelUrl: `${baseUrl}/models/permissive/dpdfnet8_48khz_hr.onnx`,
+      metaUrl: `${baseUrl}/models/permissive/dpdfnet8_48khz_hr.meta.json`,
+    },
   ];
 
   const results = {
@@ -276,8 +293,9 @@ async function main() {
           {
             ...m,
             backend,
+            workletHopSize: m.modelId === 'stemgen_rt' && backend === 'webgpu' ? 512 : undefined,
             ortBaseUrl: `${baseUrl}/ort/`,
-            durationSec: backend === 'webgpu' ? 1.0 : 3.0,
+            durationSec: backend === 'webgpu' ? 1.0 : 2.0,
           }
         );
       } catch (err) {
@@ -318,8 +336,9 @@ async function main() {
     const w = results.runs.find((r) => r.modelId === m.modelId && r.activeBackend === 'wasm' && !r.error);
     const g = results.runs.find((r) => r.modelId === m.modelId && r.activeBackend === 'webgpu' && !r.error);
     if (w && g && w.sampleProbe && g.sampleProbe) {
+      const len = Math.min(w.sampleProbe.length, g.sampleProbe.length);
       let maxDiff = 0;
-      for (let i = 0; i < w.sampleProbe.length; i++) {
+      for (let i = 0; i < len; i++) {
         maxDiff = Math.max(maxDiff, Math.abs(w.sampleProbe[i] - g.sampleProbe[i]));
       }
       g.webgpuVsWasmMaxDiff = +maxDiff.toExponential(3);

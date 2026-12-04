@@ -10,14 +10,21 @@
 
 ## التثبيت السريع للمستخدم (Brave / Chrome / Edge) — بدون Node أو Python
 
-1. افتح صفحة الإصدارات: **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** وحمّل ملف **`clearspeech-local-v0.2.0.zip`**.
+1. افتح صفحة الإصدارات: **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** وحمّل ملف **`clearspeech-local-v0.2.1.zip`** *(يضم جميع المحركات المتساهلة الـ 6 جاهزة فوراً بدون أي استيراد يدوي: `FastEnhancer-S/T/M`, `DPDFNet-2/8 HR`, `GTCRN`)*.
+   - *(اختياري للاستخدام غير التجاري فقط: حمّل **`clearspeech-local-all-models-nc-v0.2.1.zip`** إذا أردت **`StemgenRT`** مضمّناً مباشرةً؛ لاحظ أن أوزانه تخضع لترخيص `CC BY-NC-SA 4.0` غير تجاري).*
 2. فكّ الضغط عن الملف (سينتج مجلد باسم `clearspeech-local`).
 3. افتح `brave://extensions` في **Brave** (أو `chrome://extensions` في Chrome، أو `edge://extensions` في Edge) ← فعّل **Developer mode** ← اضغط **Load unpacked** واختر مجلد `clearspeech-local`.
 4. افتح أي فيديو، اضغط أيقونة الإضافة في شريط الأدوات، ثم اضغط **«ابدأ على هذا التبويب»**.
 
+### التثبيت على Firefox للكمبيوتر (MV3 — تجربة محلية)
+
+1. حمّل من **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** ملف **`clearspeech-local-firefox-desktop-v0.2.1.xpi`** (أو **`.zip`**).
+2. للتجربة السريعة: افتح `about:debugging#/runtime/this-firefox` ← **Load Temporary Add-on** واختر ملف `manifest.json` بعد فك ضغط `.zip` (أو استخدم Firefox Developer Edition / Nightly مع `xpinstall.signatures.required = false` لتثبيت `.xpi` غير الموقّع).
+3. *(تنبيه أمانة الاختبار: تم التحقق من بناء الحزمة ومخطط `manifest.json` واختبار منطقها على Chromium، لكن لم يتوفر ثنائي Firefox على جهاز الاختبار لتشغيلها حياً داخل محرك Gecko).*
+
 > **ملاحظة حول النماذج والترخيص:**
-> - الحزمة الجاهزة تضم محركي **`DPDFNet-2 HR`** (`Apache-2.0`) و**`FastEnhancer-S`** (`MIT`) وتعمل محلياً بالكامل بدون إنترنت أو إعداد إضافي.
-> - تتوفر **5 خيارات عصبية إضافية مفتوحة المصدر** بدون تضمين أوزانها في الحزمة الافتراضية (`StemgenRT` بترخيص `CC BY-NC-SA 4.0` غير تجاري، و`FastEnhancer-T`، `FastEnhancer-M`، `GTCRN` بترخيص `MIT`، و`DPDFNet-8 HR` بترخيص `Apache-2.0`). يمكنك استيراد أي ملف `.onnx` رسمي من داخل نافذة الإضافة محلياً إلى `IndexedDB` مع التحقق التلقائي من بصمة `SHA-256`.
+> - الحزمة الجاهزة (`clearspeech-local-v0.2.1.zip`) تضم **6 محركات عصبية متساهلة جاهزة فوراً** (`FastEnhancer-S/T/M` و`GTCRN` بترخيص `MIT`، و`DPDFNet-2 HR` و`DPDFNet-8 HR` بترخيص `Apache-2.0`) وتعمل محلياً بالكامل بدون إنترنت أو استيراد يدوي.
+> - المحرك السابع **`StemgenRT`** (`CC BY-NC-SA 4.0` غير تجاري) متاح اختيارياً عبر الاستيراد المحلي في `IndexedDB` أو عبر حزمة `clearspeech-local-all-models-nc-v0.2.1.zip`.
 
 ---
 
@@ -39,7 +46,7 @@
 
 ### خطوات تثبيت إصدار الجوال (بدون Node أو Python)
 
-1. حمّل من **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** ملف **`clearspeech-local-mobile-chromium-v0.2.0.crx`** (لـ **Edge Canary** / **Lemur**)، أو **`.zip`** (للاستيراد المباشر في **Lemur**).
+1. حمّل من **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** ملف **`clearspeech-local-mobile-chromium-v0.2.1.crx`** (لـ **Edge Canary** / **Lemur**)، أو **`.zip`** (للاستيراد المباشر في **Lemur**).
 2. **على Edge Canary (Android):**
    - افتح `edge://flags` ← فعّل **Android extensions v3** ثم أعد التشغيل.
    - افتح **Settings** ← **About Microsoft Edge** ← اضغط رقم الإصدار **5 مرات** لتفعيل **Developer options**.
@@ -47,6 +54,23 @@
 3. **على Lemur Browser (Android):**
    - من قائمة الإضافات اختر **Local Import** وحدد ملف `.crx` أو `.zip`.
 4. افتح أي فيديو في المتصفح (مثل YouTube)، اضغط أيقونة الإضافة ← **«ابدأ على هذا التبويب»**. *(يستخدم إصدار الجوال صلاحية `host_permissions` لـ `http://*/*` و`https://*/*` لحقن مسار الصوت عند الطلب فقط بعد ضغط البدء، ولا يعمل على البث المحمي بـ DRM أو فيديوهات النطاقات الخارجية التي تمنع CORS).*
+
+---
+
+## تطبيقات النظام التجريبية (خارج المتصفح — `.AppImage` / `.exe` / `.apk`)
+
+تطبيقات محلية تجريبية تعالج صوت **أي تطبيق** على الجهاز (وليس المتصفح فقط) باستخدام محركات `FastEnhancer-S/T` و`GTCRN` عبر `ONNX Runtime 1.22.0` (`MIT`)، مع تضمين الأوزان المتساهلة جاهزة داخل التطبيق:
+
+| المنصة | الملف في GitHub Releases | طريقة التقاط الصوت | حالة الاختبار الفعلية |
+|---|---|---|---|
+| **Linux (x64)** | `ClearSpeech-Local-0.2.1-x86_64.AppImage` | PipeWire / PulseAudio (`parec` + `pacat` أو واجهة سطر الأوامر) | **مختبَر:** فحص الاستدلال `--self-test` على WAV نجح (`fastenhancer_t RTF=0.0326`, `gtcrn RTF=0.0447`, `fastenhancer_s RTF=0.0927`) |
+| **Windows (x64)** | `ClearSpeech-Local-0.2.1-windows-x64.exe` | WASAPI Loopback (`winmm` / CoreAudio) | **مختبَر جزئياً:** فحص الاستدلال `--self-test` عبر Wine نجح (`fastenhancer_s RTF=0.1237`)؛ التقاط WASAPI الحقيقي على عتاد Windows لم يُختبر هنا |
+| **Android (ARM64)** | `ClearSpeech-Local-0.2.1-android.apk` | `AudioPlaybackCapture` (`MediaProjection` API 29+) | **مختبَر جزئياً:** تم التوقيع بـ `apksigner` (Scheme v3) وفحصه بـ `aapt2`؛ التشغيل الحي على هاتف Android فعلي لم يُختبر لعدم توفر جهاز |
+
+### تشغيل سريع (Linux / Windows)
+- **Linux:** `chmod +x ClearSpeech-Local-0.2.1-x86_64.AppImage && ./ClearSpeech-Local-0.2.1-x86_64.AppImage` (أو `--self-test` لاختبار المعالجة بدون جهاز صوت).
+- **Windows:** شغّل `ClearSpeech-Local-0.2.1-windows-x64.exe` (يتطلب **CABLE Input / Virtual Audio Cable** لإخراج الصوت المنقّى إلى تطبيق آخر، أو استخدم وضع `WAV`).
+- **Android:** ثبّت `ClearSpeech-Local-0.2.1-android.apk` وامنح إذن تسجيل الصوت والتقاط الشاشة (`MediaProjection`) لمعالجة صوت التطبيقات المسموح بالتقاطها.
 
 ---
 
@@ -123,7 +147,7 @@ BRAVE_PATH=/opt/brave-origin-bin/brave npm run test:e2e
   - `storage`: لحفظ تفضيلات اللغة والمحرك والمزج وموافقة الترخيص محلياً.
 - **القيود المعروفة:**
   - صفحات المتصفح الداخلية (`chrome://`, `edge://`, `brave://`, متجر الإضافات) أو الصفحات المحمية بـ DRM لا يسمح المتصفح بالتقاط صوتها.
-  - **WebGPU (مفتوح كخيار تجريبي):** تم اختباره فعلياً على بطاقة `NVIDIA GeForce RTX 4060 Ti` داخل `Brave Origin (157.0.8103.39)` **دون أي أعلام غير آمنة**: تتهيأ النماذج وتعمل عبر `WebGPU` دون أخطاء وبتطابق عددي كامل (`maxDiff <= 3.5e-6`)، لكن تكلفة المزامنة لكل قفزة تجعله أبطأ من الزمن الحقيقي (`StemgenRT: RTF=5.895`, `DPDFNet-HR: RTF=1.554`, `FastEnhancer-S: RTF=1.710`) مقارنةً بـ `WASM SIMD` (`RTF=0.16–0.51`). بطاقة **WebGPU (تجريبي)** مفتوحة الآن في الواجهة لمن يرغب بتجربتها مع رجوع تلقائي لـ `WASM` عند التعذر، بينما يبقى **WASM SIMD** الخيار الافتراضي. راجع [SECURITY.md](SECURITY.md) لسياسة الأمان.
+  - **WebGPU (مُفعّل ومُسرَّع بـ GraphCapture في `0.2.1`):** تم اختباره فعلياً على بطاقة `NVIDIA GeForce RTX 4060 Ti` داخل `Brave Origin (157.0.8103.39)` **دون أي أعلام غير آمنة**. في `StemgenRT` خفّض تجميع 4 قفزات مع `enableGraphCapture` و`GPUBuffer` زمنَ التنفيذ **14.2×** ليصبح أسرع من الزمن الحقيقي (`RTF=0.4156`، `maxDiff=8.848e-8` مقابل `WASM`)؛ بينما في النماذج الأصغر ذات القفزة الواحدة (`FastEnhancer` / `DPDFNet`) يبقى `WASM SIMD` أسرع (`RTF=0.086–0.628`)، وفي `GTCRN` يرجع تلقائياً إلى `WASM SIMD` (`RTF=0.0905`) لتفادي خلل `ScatterND` في مترجم WGSL بـ ORT-Web 1.24.3. راجع [SECURITY.md](SECURITY.md) لسياسة الأمان.
 
 ---
 
@@ -147,12 +171,14 @@ BRAVE_PATH=/opt/brave-origin-bin/brave npm run test:e2e
   - `DPDFNet-HR`: حوار وحده `19.78 dB`، مزيج `0 dB` تحسّن `ΔSI-SDR = +10.95 dB` (`12.04 dB` تخفيض موسيقى).
   - `FastEnhancer-S`: حوار وحده `42.49 dB`، مزيج `0 dB` تحسّن `ΔSI-SDR = +5.64 dB` (`7.36 dB` تخفيض موسيقى).
 
-### 2. الأداء والذاكرة والتأخير الفعلي داخل Brave Origin (`157.0.8103.39` — بدون أعلام غير آمنة)
+### 2. الأداء الفعلي في `0.2.1` داخل Brave Origin (`157.0.8103.39` — بدون أعلام غير آمنة)
 
-| المحرك | `WASM SIMD` زمن القفزة (متوسط / `p95`) | `WASM` (`RTF`) | `WebGPU` (`RTF`) | `E2E` فيديو حي (`RTF`) | التأخير المضاف المقاس في E2E | ذاكرة `JS Heap` |
-|---|---|---|---|---|---|---|
-| **StemgenRT** | `1.481 ms` / `2.8 ms` | `0.5103` | `5.8954` | `0.4758` | **`8.7 ms`** | `2.6–3.2 MB` |
-| **DPDFNet-HR** | `2.593 ms` / `3.7 ms` | `0.2593` | `1.5536` | `0.6106` | **`102.7 ms`** | `2.7–4.6 MB` |
-| **FastEnhancer-S** | `1.709 ms` / `2.9 ms` | `0.1602` | `1.7099` | `0.3580` | **`21.3 ms`** | `2.9–6.3 MB` |
-
-*(اختبارات الوحدة `npm test`: 6/6 ملفات، 11/11 اختباراً ناجحاً. اختبار Brave Origin الحي `npm run test:e2e`: جميع المسارات ناجحة باستخدام نافذة الإضافة وأزرارها الفعلية، مع التحقق من الصوت الخارج `outputRms > 0` وتأثير المعالجة `diffRms > 0` والتجاوز الفوري `diffRms = 0` والرجوع الآمن للمحرك السابق عند فشل التبديل).*
+| المحرك | `WASM SIMD` (`RTF`) | `WebGPU` (`RTF`) | التطابق العددي `maxDiff` | ملاحظة الأداء |
+|---|---|---|---|---|
+| **StemgenRT** (`CC BY-NC-SA 4.0`) | `0.3027` (`0.879 ms`/قفزة) | **`0.4156`** (`4.825 ms`/4 قفزات) | `8.848e-8` | أسرع **14.2×** عبر `enableGraphCapture` + `GPUBuffer` |
+| **FastEnhancer-T** (`MIT`) | **`0.0861`** | `1.2624` | `1.747e-7` | أسرع محرك مضمّن جاهز |
+| **GTCRN** (`MIT`) | **`0.0905`** | يرجع لـ `WASM` (`0.1252`) | — | رجوع تلقائي لتفادي خلل `ScatterND` في WGSL |
+| **FastEnhancer-S** (`MIT`) | **`0.1769`** | `1.4250` | `1.02e-7` | متوازن وسريع على CPU |
+| **DPDFNet-2 HR** (`Apache-2.0`) | **`0.2813`** | `1.5915` | `0` | دقة عالية لتحسين الكلام |
+| **FastEnhancer-M** (`MIT`) | **`0.4954`** | `2.7125` | `1.344e-8` | جودة أعلى من `S` |
+| **DPDFNet-8 HR** (`Apache-2.0`) | **`0.6283`** | `3.1709` | `0` | أعلى سعة بين النماذج المتساهلة |

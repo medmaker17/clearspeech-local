@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ClearSpeech Local — كلام واضح",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local, open-source desktop extension that reduces background music from video tab audio while keeping spoken dialogue clear.",
   "action": {
     "default_popup": "popup.html",

@@ -122,7 +122,7 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
   const graphId = nextGraphId++;
   const ctxSampleRate = spec.sampleRate === 16000 ? 48000 : spec.sampleRate;
   const audioCtx = new AudioContext({ sampleRate: ctxSampleRate, latencyHint: 'interactive' });
-  const workletHopSize = computeWorkletHopSize(modelId, audioCtx.sampleRate);
+  const workletHopSize = computeWorkletHopSize(modelId, audioCtx.sampleRate, backend);
 
   let sourceNode: MediaStreamAudioSourceNode | null = null;
   let workletNode: AudioWorkletNode | null = null;

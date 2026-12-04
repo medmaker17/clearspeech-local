@@ -50,15 +50,11 @@
     "fastenhancer": {
       "id": "fastenhancer",
       "file": "fastenhancer_s.onnx",
-      "convstftFile": "fastenhancer_s_convstft.onnx",
       "sourceUrl": "https://github.com/aask1357/fastenhancer/releases/download/onnx-48khz-v1/fastenhancer_s.onnx",
-      "convstftSourceUrl": "https://github.com/aask1357/fastenhancer/releases/download/onnx-48khz-convstft-v0.1.0/s.onnx",
       "license": "MIT",
       "licenseFile": "licenses/MIT-FastEnhancer.txt",
       "sha256": "f04ece2beed330da367264c54cedded62f65a117fbde5c005d3a88fc796d0ba3",
       "bytes": 875885,
-      "convstftSha256": "e084d61a1b47d8dac48b8f56065fe15cd7bd1f7cf459382e3ba8e2e0c8534cae",
-      "convstftBytes": 5069451,
       "sampleRate": 48000,
       "hopSize": 512,
       "v1Inputs": [
@@ -155,6 +151,10 @@
           ]
         }
       ],
+      "convstftFile": "fastenhancer_s_convstft.onnx",
+      "convstftSourceUrl": "https://github.com/aask1357/fastenhancer/releases/download/onnx-48khz-convstft-v0.1.0/s.onnx",
+      "convstftSha256": "e084d61a1b47d8dac48b8f56065fe15cd7bd1f7cf459382e3ba8e2e0c8534cae",
+      "convstftBytes": 5069451,
       "convstftInputs": [
         {
           "name": "wav_in",
@@ -246,6 +246,354 @@
             1,
             48,
             48
+          ]
+        }
+      ]
+    },
+    "dpdfnet8_hr": {
+      "id": "dpdfnet8_hr",
+      "file": "dpdfnet8_48khz_hr.onnx",
+      "metaFile": "dpdfnet8_48khz_hr.meta.json",
+      "sourceUrl": "https://huggingface.co/Ceva-IP/DPDFNet/resolve/main/onnx/dpdfnet8_48khz_hr.onnx",
+      "license": "Apache-2.0",
+      "licenseFile": "licenses/Apache-2.0-DPDFNet.txt",
+      "sha256": "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631",
+      "bytes": 14857107,
+      "sampleRate": 48000,
+      "hopSize": 480,
+      "winLen": 960,
+      "inputs": [
+        {
+          "name": "spec",
+          "shape": [
+            1,
+            1,
+            481,
+            2
+          ]
+        },
+        {
+          "name": "state_in",
+          "shape": [
+            90228
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "spec_e",
+          "shape": [
+            1,
+            1,
+            481,
+            2
+          ]
+        },
+        {
+          "name": "state_out",
+          "shape": [
+            90228
+          ]
+        }
+      ]
+    },
+    "fastenhancer_t": {
+      "id": "fastenhancer_t",
+      "file": "fastenhancer_t.onnx",
+      "sourceUrl": "https://github.com/aask1357/fastenhancer/releases/download/onnx-48khz-v1/fastenhancer_t.onnx",
+      "license": "MIT",
+      "licenseFile": "licenses/MIT-FastEnhancer.txt",
+      "sha256": "1993a3f58ae95d959123b3d28779c2800e0f016d6f4e1177f1213144f301b89c",
+      "bytes": 151147,
+      "sampleRate": 48000,
+      "hopSize": 512,
+      "v1Inputs": [
+        {
+          "name": "wav_in",
+          "shape": [
+            1,
+            512
+          ]
+        },
+        {
+          "name": "cache_in_0",
+          "shape": [
+            1,
+            512
+          ]
+        },
+        {
+          "name": "cache_in_1",
+          "shape": [
+            1,
+            512
+          ]
+        },
+        {
+          "name": "cache_in_2",
+          "shape": [
+            1,
+            24,
+            20
+          ]
+        },
+        {
+          "name": "cache_in_3",
+          "shape": [
+            1,
+            24,
+            20
+          ]
+        }
+      ],
+      "v1Outputs": [
+        {
+          "name": "wav_out",
+          "shape": [
+            1,
+            512
+          ]
+        },
+        {
+          "name": "cache_out_0",
+          "shape": [
+            1,
+            512
+          ]
+        },
+        {
+          "name": "cache_out_1",
+          "shape": [
+            1,
+            512
+          ]
+        },
+        {
+          "name": "cache_out_2",
+          "shape": [
+            1,
+            24,
+            20
+          ]
+        },
+        {
+          "name": "cache_out_3",
+          "shape": [
+            1,
+            24,
+            20
+          ]
+        }
+      ]
+    },
+    "fastenhancer_m": {
+      "id": "fastenhancer_m",
+      "file": "fastenhancer_m.onnx",
+      "sourceUrl": "https://github.com/aask1357/fastenhancer/releases/download/onnx-48khz-v1/fastenhancer_m.onnx",
+      "license": "MIT",
+      "licenseFile": "licenses/MIT-FastEnhancer.txt",
+      "sha256": "c7da800810b583f4734d757c6e14d235f3eec81476121b595743e5866b66efa2",
+      "bytes": 2101876,
+      "sampleRate": 48000,
+      "hopSize": 320,
+      "v1Inputs": [
+        {
+          "name": "wav_in",
+          "shape": [
+            1,
+            320
+          ]
+        },
+        {
+          "name": "cache_in_0",
+          "shape": [
+            1,
+            704
+          ]
+        },
+        {
+          "name": "cache_in_1",
+          "shape": [
+            1,
+            704
+          ]
+        },
+        {
+          "name": "cache_in_2",
+          "shape": [
+            1,
+            72,
+            72
+          ]
+        },
+        {
+          "name": "cache_in_3",
+          "shape": [
+            1,
+            72,
+            72
+          ]
+        },
+        {
+          "name": "cache_in_4",
+          "shape": [
+            1,
+            72,
+            72
+          ]
+        },
+        {
+          "name": "cache_in_5",
+          "shape": [
+            1,
+            72,
+            72
+          ]
+        }
+      ],
+      "v1Outputs": [
+        {
+          "name": "wav_out",
+          "shape": [
+            1,
+            320
+          ]
+        },
+        {
+          "name": "cache_out_0",
+          "shape": [
+            1,
+            704
+          ]
+        },
+        {
+          "name": "cache_out_1",
+          "shape": [
+            1,
+            704
+          ]
+        },
+        {
+          "name": "cache_out_2",
+          "shape": [
+            1,
+            72,
+            72
+          ]
+        },
+        {
+          "name": "cache_out_3",
+          "shape": [
+            1,
+            72,
+            72
+          ]
+        },
+        {
+          "name": "cache_out_4",
+          "shape": [
+            1,
+            72,
+            72
+          ]
+        },
+        {
+          "name": "cache_out_5",
+          "shape": [
+            1,
+            72,
+            72
+          ]
+        }
+      ]
+    },
+    "gtcrn": {
+      "id": "gtcrn",
+      "file": "gtcrn_simple.onnx",
+      "sourceUrl": "https://raw.githubusercontent.com/Xiaobin-Rong/gtcrn/main/stream/onnx_models/gtcrn_simple.onnx",
+      "license": "MIT",
+      "licenseFile": "licenses/MIT-GTCRN.txt",
+      "sha256": "b4718df6228e7bdf1a8a435cf98f838636eb2fd331acabf86ba87c5192ebcb87",
+      "bytes": 535190,
+      "sampleRate": 16000,
+      "hopSize": 256,
+      "inputs": [
+        {
+          "name": "mix",
+          "shape": [
+            1,
+            257,
+            1,
+            2
+          ]
+        },
+        {
+          "name": "conv_cache",
+          "shape": [
+            2,
+            1,
+            16,
+            16,
+            33
+          ]
+        },
+        {
+          "name": "tra_cache",
+          "shape": [
+            2,
+            3,
+            1,
+            1,
+            16
+          ]
+        },
+        {
+          "name": "inter_cache",
+          "shape": [
+            2,
+            1,
+            33,
+            16
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "enh",
+          "shape": [
+            1,
+            257,
+            1,
+            2
+          ]
+        },
+        {
+          "name": "conv_cache_out",
+          "shape": [
+            2,
+            1,
+            16,
+            16,
+            33
+          ]
+        },
+        {
+          "name": "tra_cache_out",
+          "shape": [
+            2,
+            3,
+            1,
+            1,
+            16
+          ]
+        },
+        {
+          "name": "inter_cache_out",
+          "shape": [
+            2,
+            1,
+            33,
+            16
           ]
         }
       ]

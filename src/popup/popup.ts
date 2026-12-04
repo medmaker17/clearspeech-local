@@ -164,15 +164,9 @@ function render(): void {
   list.replaceChildren();
 
   const bundledOrder: ModelId[] = isMobile
-    ? ['fastenhancer', 'dpdfnet_hr']
-    : ['dpdfnet_hr', 'fastenhancer'];
-  const optionalOrder: OptionalModelId[] = [
-    'stemgen_rt',
-    'fastenhancer_t',
-    'gtcrn',
-    'fastenhancer_m',
-    'dpdfnet8_hr',
-  ];
+    ? ['fastenhancer', 'fastenhancer_t', 'gtcrn', 'dpdfnet_hr', 'fastenhancer_m', 'dpdfnet8_hr']
+    : ['dpdfnet_hr', 'fastenhancer', 'fastenhancer_t', 'gtcrn', 'fastenhancer_m', 'dpdfnet8_hr'];
+  const optionalOrder: OptionalModelId[] = ['stemgen_rt'];
 
   const appendGroup = (label: string, ids: ModelId[]) => {
     const grp = document.createElement('div');

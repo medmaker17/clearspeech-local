@@ -5,31 +5,31 @@
   "engines": {
     "dpdfnet_hr": {
       "totalHops": 140,
-      "rtf": 0.5135,
-      "measuredLatencyMs": 92,
-      "inputRms": 0.1686,
-      "outputRms": 0.1067,
-      "diffRms": 0.2013,
-      "underruns": 0,
+      "rtf": 0.5357,
+      "measuredLatencyMs": 94.7,
+      "inputRms": 0.1691,
+      "outputRms": 0.0966,
+      "diffRms": 0.1898,
+      "underruns": 1,
       "heapMb": 2.9
     },
     "fastenhancer": {
-      "totalHops": 31,
-      "rtf": 0.326,
-      "measuredLatencyMs": 92,
-      "inputRms": 0.1686,
-      "outputRms": 0.1067,
-      "diffRms": 0.2013,
-      "underruns": 0,
+      "totalHops": 30,
+      "rtf": 0.3266,
+      "measuredLatencyMs": 94.7,
+      "inputRms": 0.1691,
+      "outputRms": 0.0966,
+      "diffRms": 0.1898,
+      "underruns": 1,
       "heapMb": 3.1
     },
     "stemgen_rt": {
-      "totalHops": 99,
-      "rtf": 0.4834,
+      "totalHops": 97,
+      "rtf": 0.4266,
       "measuredLatencyMs": 21.3,
-      "inputRms": 0.1465,
-      "outputRms": 0.1142,
-      "diffRms": 0.1373,
+      "inputRms": 0.1763,
+      "outputRms": 0.1453,
+      "diffRms": 0.172,
       "underruns": 0,
       "heapMb": 2.7
     }
@@ -40,9 +40,9 @@
     "ncConsentGateBlocked": true,
     "ncConsentAccepted": true,
     "instantBypassAudioVerified": {
-      "outputRms": 0.1702,
+      "outputRms": 0.1809,
       "diffRms": 0,
-      "preservedLatencyMs": 17.4
+      "preservedLatencyMs": 11.6
     },
     "dryWetMix50": true,
     "webgpuCardUnlocked": true,
@@ -55,7 +55,7 @@
     "failedSwitchRollbackPreservesAudio": {
       "keptModel": "dpdfnet_hr",
       "error": "STEMGEN_WEIGHTS_NOT_FOUND",
-      "outputRms": 0.1845
+      "outputRms": 0.0682
     }
   },
   "extensionId": "icahbmgefneihmagiochchmnneigeeob"

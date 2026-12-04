@@ -10,11 +10,13 @@ import { loadModelWeights } from '../worker/model-store';
 import type { ExecutionBackend, ModelId } from '../worker/engines/types';
 
 declare const __MOBILE_TARGET__: 'chromium' | 'firefox';
+declare const __APP_PLATFORM__: 'desktop' | 'mobile';
+declare const __DEFAULT_MODEL__: ModelId;
 
 const extApi = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
 const VALID_MODELS = new Set<ModelId>(ALL_MODEL_IDS);
 
-let state: ExtensionState = createInitialState('fastenhancer', 'mobile');
+let state: ExtensionState = createInitialState(__DEFAULT_MODEL__, __APP_PLATFORM__);
 const pendingFrameTokens = new Set<string>();
 
 async function loadPersistedPrefs(): Promise<void> {
@@ -41,7 +43,7 @@ async function loadPersistedPrefs(): Promise<void> {
     state.language = stored.language;
   }
   if (state.modelId === 'stemgen_rt' && !state.stemgenLicenseAccepted) {
-    state.modelId = 'fastenhancer';
+    state.modelId = __DEFAULT_MODEL__;
   }
 }
 

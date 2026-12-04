@@ -12,6 +12,7 @@ export interface ExtensionState {
   stemgenLicenseAccepted: boolean;
   status: 'idle' | 'starting' | 'active' | 'error';
   error: string | null;
+  warning: string | null;
   stopReason: string | null;
   measuredLatencyMs: number | null;
   measuredDelaySamples: number | null;
@@ -20,21 +21,26 @@ export interface ExtensionState {
   audioMetrics: { inputRms: number; outputRms: number; diffRms: number } | null;
   telemetry: WorkerTelemetry | null;
   language: 'ar' | 'en';
+  platform: 'desktop' | 'mobile';
 }
 
-export function createInitialState(): ExtensionState {
+export function createInitialState(
+  defaultModelId: ModelId = 'dpdfnet_hr',
+  platform: 'desktop' | 'mobile' = 'desktop'
+): ExtensionState {
   return {
     active: false,
     capturedTabId: null,
     capturedOrigin: null,
     capturedTitle: null,
-    modelId: 'dpdfnet_hr',
+    modelId: defaultModelId,
     backend: 'wasm',
     bypass: false,
     wetMix: 1.0,
     stemgenLicenseAccepted: false,
     status: 'idle',
     error: null,
+    warning: null,
     stopReason: null,
     measuredLatencyMs: null,
     measuredDelaySamples: null,
@@ -43,6 +49,7 @@ export function createInitialState(): ExtensionState {
     audioMetrics: null,
     telemetry: null,
     language: 'ar',
+    platform,
   };
 }
 

@@ -1,19 +1,28 @@
 import { MESSAGES } from '../i18n/messages';
-import { loadStemgenWeights, saveStemgenWeights } from '../worker/model-store';
+import {
+  isOptionalModelId,
+  MODEL_CATALOG,
+  type ModelId,
+  type OptionalModelId,
+} from '../worker/model-catalog';
+import {
+  deleteModelWeights,
+  listStoredModelIds,
+  saveModelWeights,
+} from '../worker/model-store';
 import type { ExtensionState } from '../background/lifecycle';
-import type { ExecutionBackend, ModelId } from '../worker/engines/types';
+import type { ExecutionBackend } from '../worker/engines/types';
 
 let currentState: ExtensionState | null = null;
 let currentTab: { id: number | null; title: string; url?: string } | null = null;
-let pendingStemgenSelect = false;
+let pendingOptionalModel: OptionalModelId | null = null;
 let hasPackagedStemgen = false;
-let hasStoredStemgen = false;
+let storedOptionalIds = new Set<OptionalModelId>();
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
-async function checkStemgenAvailability(): Promise<void> {
-  const stored = await loadStemgenWeights();
-  hasStoredStemgen = stored !== null;
+async function refreshAvailability(): Promise<void> {
+  storedOptionalIds = await listStoredModelIds().catch(() => new Set<OptionalModelId>());
   try {
     const resp = await fetch(chrome.runtime.getURL('models/non-commercial/stemgen_rt_vocals.onnx'), {
       method: 'HEAD',
@@ -24,10 +33,39 @@ async function checkStemgenAvailability(): Promise<void> {
   }
 }
 
+function hasWeightsReady(id: ModelId): boolean {
+  if (!isOptionalModelId(id)) return true;
+  if (id === 'stemgen_rt' && hasPackagedStemgen) return true;
+  return storedOptionalIds.has(id);
+}
+
 async function sendBg<T = { ok: boolean; state?: ExtensionState; error?: string }>(
   msg: Record<string, unknown>
 ): Promise<T> {
   return chrome.runtime.sendMessage(msg) as Promise<T>;
+}
+
+function resolveErrorText(err: string, lang: 'ar' | 'en'): string {
+  const t = MESSAGES[lang];
+  switch (err) {
+    case 'RESTRICTED_PAGE':
+      return t.errRestricted;
+    case 'NC_LICENSE_REQUIRED':
+      return t.errNcRequired;
+    case 'STEMGEN_WEIGHTS_NOT_FOUND':
+      return t.errNoWeights;
+    case 'MODEL_WEIGHTS_NOT_FOUND':
+      return t.errNoOptionalWeights;
+    case 'NO_MEDIA_ELEMENT':
+      return t.errNoMediaElement;
+    case 'DRM_PROTECTED':
+      return t.errDrmProtected;
+    case 'CSP_WORKLET_BLOCKED':
+    case 'CSP_FRAME_BLOCKED':
+      return t.errCspBlocked;
+    default:
+      return err;
+  }
 }
 
 function render(): void {
@@ -35,12 +73,14 @@ function render(): void {
   const s = currentState;
   const lang = s.language;
   const t = MESSAGES[lang];
+  const isMobile = s.platform === 'mobile';
 
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  document.body.classList.toggle('is-mobile', isMobile);
 
   el('app-name').textContent = t.appName;
-  el('app-subtitle').textContent = t.subtitle;
+  el('app-subtitle').textContent = isMobile ? t.subtitleMobile : t.subtitle;
   el('lang-btn').textContent = t.langSwitch;
 
   const pill = el('status-pill');
@@ -89,15 +129,20 @@ function render(): void {
   const alertBox = el('alert-box');
   if (s.error) {
     alertBox.classList.remove('hidden');
-    if (s.error === 'RESTRICTED_PAGE') alertBox.textContent = t.errRestricted;
-    else if (s.error === 'NC_LICENSE_REQUIRED') alertBox.textContent = t.errNcRequired;
-    else if (s.error === 'STEMGEN_WEIGHTS_NOT_FOUND') alertBox.textContent = t.errNoWeights;
-    else alertBox.textContent = s.error;
+    alertBox.textContent = resolveErrorText(s.error, lang);
   } else if (!s.active && s.stopReason === 'cross_origin_navigation') {
     alertBox.classList.remove('hidden');
     alertBox.textContent = t.stopCrossOrigin;
   } else {
     alertBox.classList.add('hidden');
+  }
+
+  const warningBox = el('warning-box');
+  if (s.warning === 'CROSS_ORIGIN_SILENCE') {
+    warningBox.classList.remove('hidden');
+    warningBox.textContent = t.warnCrossOriginSilence;
+  } else {
+    warningBox.classList.add('hidden');
   }
 
   const bypassBtn = el<HTMLButtonElement>('bypass-btn');
@@ -117,68 +162,141 @@ function render(): void {
   el('engine-heading').textContent = t.engineHeading;
   const list = el('engine-list');
   list.replaceChildren();
-  const ids: ModelId[] = ['stemgen_rt', 'dpdfnet_hr', 'fastenhancer'];
-  for (const id of ids) {
-    const info = t.engines[id];
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'engine-item' + (s.modelId === id ? ' selected' : '');
-    btn.dataset.modelId = id;
-    btn.setAttribute('role', 'radio');
-    btn.setAttribute('aria-checked', String(s.modelId === id));
 
-    const titleEl = document.createElement('span');
-    titleEl.className = 'engine-item-title';
-    titleEl.textContent = info.name;
-    const badgeEl = document.createElement('span');
-    badgeEl.className = 'engine-item-badge';
-    badgeEl.textContent = info.badge;
-    const descEl = document.createElement('span');
-    descEl.className = 'engine-item-desc';
-    descEl.textContent = info.desc;
+  const bundledOrder: ModelId[] = isMobile
+    ? ['fastenhancer', 'dpdfnet_hr']
+    : ['dpdfnet_hr', 'fastenhancer'];
+  const optionalOrder: OptionalModelId[] = [
+    'stemgen_rt',
+    'fastenhancer_t',
+    'gtcrn',
+    'fastenhancer_m',
+    'dpdfnet8_hr',
+  ];
 
-    btn.append(titleEl, badgeEl, descEl);
-    btn.addEventListener('click', () => onSelectModel(id));
-    list.appendChild(btn);
-  }
+  const appendGroup = (label: string, ids: ModelId[]) => {
+    const grp = document.createElement('div');
+    grp.className = 'engine-group-label';
+    grp.textContent = label;
+    list.appendChild(grp);
 
-  // CC BY-NC-SA 4.0 Gate
-  const showNcGate =
-    pendingStemgenSelect ||
-    s.modelId === 'stemgen_rt' && (!s.stemgenLicenseAccepted || (!hasPackagedStemgen && !hasStoredStemgen));
+    for (const id of ids) {
+      const info = t.engines[id];
+      const ready = hasWeightsReady(id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'engine-item' + (s.modelId === id ? ' selected' : '');
+      btn.dataset.modelId = id;
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(s.modelId === id));
+
+      const header = document.createElement('div');
+      header.className = 'engine-item-header';
+
+      const titleEl = document.createElement('span');
+      titleEl.className = 'engine-item-title';
+      titleEl.textContent = info.name;
+
+      const statusPill = document.createElement('span');
+      statusPill.className = 'engine-status-pill' + (ready ? ' ready' : '');
+      if (!isOptionalModelId(id)) {
+        statusPill.textContent = t.pillBundled;
+      } else if (ready) {
+        statusPill.textContent = t.pillLoaded;
+      } else {
+        statusPill.textContent = t.pillImport;
+      }
+      header.append(titleEl, statusPill);
+
+      const badgeEl = document.createElement('span');
+      badgeEl.className = 'engine-item-badge';
+      badgeEl.textContent = info.badge;
+
+      const descEl = document.createElement('span');
+      descEl.className = 'engine-item-desc';
+      descEl.textContent = info.desc;
+
+      btn.append(header, badgeEl, descEl);
+      btn.addEventListener('click', () => void onSelectModel(id));
+      list.appendChild(btn);
+    }
+  };
+
+  appendGroup(t.bundledGroupLabel, bundledOrder);
+  appendGroup(t.optionalGroupLabel, optionalOrder);
+
+  // Unified Optional Model / License Gate Drawer
+  const drawerModel: OptionalModelId | null =
+    pendingOptionalModel ??
+    (s.modelId === 'stemgen_rt' && (!s.stemgenLicenseAccepted || !hasWeightsReady('stemgen_rt'))
+      ? 'stemgen_rt'
+      : isOptionalModelId(s.modelId) && !hasWeightsReady(s.modelId)
+        ? s.modelId
+        : null);
+
   const ncGate = el('nc-gate');
-  if (showNcGate && (!s.stemgenLicenseAccepted || (!hasPackagedStemgen && !hasStoredStemgen))) {
+  if (drawerModel) {
+    const spec = MODEL_CATALOG[drawerModel];
+    const isStemgen = drawerModel === 'stemgen_rt';
+    const isStored = storedOptionalIds.has(drawerModel);
+    const isReady = hasWeightsReady(drawerModel);
+
     ncGate.classList.remove('hidden');
-    el('nc-gate-title').textContent = t.ncGateTitle;
-    el('nc-gate-body').textContent = t.ncGateBody;
+    el('nc-gate-title').textContent = isStemgen
+      ? t.ncGateTitle
+      : `${t.optGateTitlePrefix}${t.engines[drawerModel].name}`;
+    el('nc-gate-body').textContent = isStemgen ? t.ncGateBody : t.optGateBody;
+
+    const dlLink = el<HTMLAnchorElement>('opt-download-link');
+    dlLink.href = spec.officialUrl;
+    dlLink.textContent = `${t.optDownloadLink} (${spec.fileName} • ${spec.sizeLabel})`;
+    dlLink.classList.remove('hidden');
+
+    const shaHint = el('opt-sha-hint');
+    shaHint.textContent = `${t.optShaHintPrefix}${spec.expectedSha256.slice(0, 16)}…`;
+    shaHint.classList.remove('hidden');
+
     const accBtn = el<HTMLButtonElement>('nc-accept-btn');
     accBtn.textContent = t.ncAcceptBtn;
-    accBtn.classList.toggle('hidden', s.stemgenLicenseAccepted);
+    accBtn.classList.toggle('hidden', !isStemgen || s.stemgenLicenseAccepted);
 
     const impWrap = el('nc-import-wrap');
-    if (!hasPackagedStemgen) {
+    if (isStemgen && hasPackagedStemgen) {
+      impWrap.classList.add('hidden');
+    } else {
       impWrap.classList.remove('hidden');
       el('nc-import-label').textContent = t.ncImportLabel;
-      el('nc-weights-status').textContent = hasStoredStemgen ? t.ncWeightsReady : t.ncWeightsMissing;
-    } else {
-      impWrap.classList.add('hidden');
+      el('nc-weights-status').textContent = isReady
+        ? t.ncWeightsReady
+        : isStemgen
+          ? t.ncWeightsMissing
+          : t.optWeightsMissing;
+      const removeBtn = el<HTMLButtonElement>('nc-remove-btn');
+      removeBtn.textContent = t.optRemoveBtn;
+      removeBtn.classList.toggle('hidden', !isStored);
     }
   } else {
     ncGate.classList.add('hidden');
   }
 
-  // Backend selector
+  // Unlocked Backend Selector (WASM SIMD + Experimental WebGPU with automatic fallback)
   el('backend-heading').textContent = t.backendHeading;
-  el('backend-wasm').textContent = t.backendWasm;
+  const wasmBtn = el<HTMLButtonElement>('backend-wasm');
   const webgpuBtn = el<HTMLButtonElement>('backend-webgpu');
+  wasmBtn.textContent = t.backendWasm;
   webgpuBtn.textContent = t.backendWebgpu;
-  webgpuBtn.disabled = true;
-  el('backend-wasm').classList.toggle('active', true);
-  webgpuBtn.classList.toggle('active', false);
+  webgpuBtn.disabled = false;
+  wasmBtn.classList.toggle('active', s.backend === 'wasm');
+  webgpuBtn.classList.toggle('active', s.backend === 'webgpu');
 
   const backendNote = el('backend-note');
   backendNote.classList.remove('hidden');
-  backendNote.textContent = s.telemetry?.fallbackReason ?? t.backendWebgpuNote;
+  if (s.telemetry?.fallbackReason) {
+    backendNote.textContent = s.telemetry.fallbackReason;
+  } else {
+    backendNote.textContent =
+      s.backend === 'webgpu' ? t.backendWebgpuNoteExperimental : t.backendWebgpuNoteWasm;
+  }
 
   // Live Telemetry
   const telCard = el('telemetry-card');
@@ -209,27 +327,31 @@ function render(): void {
     telCard.classList.add('hidden');
   }
 
-  el('privacy-note').textContent = t.privacyNote;
+  el('privacy-note').textContent = isMobile ? t.privacyNoteMobile : t.privacyNote;
 }
 
 async function onSelectModel(id: ModelId): Promise<void> {
   if (!currentState) return;
-  if (id === 'stemgen_rt') {
-    await checkStemgenAvailability();
-    if (!currentState.stemgenLicenseAccepted || (!hasPackagedStemgen && !hasStoredStemgen)) {
-      pendingStemgenSelect = true;
+  await refreshAvailability();
+
+  if (isOptionalModelId(id)) {
+    const needsConsent = id === 'stemgen_rt' && !currentState.stemgenLicenseAccepted;
+    const needsWeights = !hasWeightsReady(id);
+    if (needsConsent || needsWeights) {
+      pendingOptionalModel = id;
       render();
       return;
     }
   }
-  pendingStemgenSelect = false;
+
+  pendingOptionalModel = null;
   const resp = await sendBg({ type: 'SET_MODEL', modelId: id });
   if (resp.state) currentState = resp.state;
   render();
 }
 
 async function init(): Promise<void> {
-  await checkStemgenAvailability();
+  await refreshAvailability();
   const resp = await sendBg<{ state: ExtensionState; currentTab: typeof currentTab }>({ type: 'GET_STATE' });
   currentState = resp.state;
   currentTab = resp.currentTab;
@@ -281,8 +403,8 @@ async function init(): Promise<void> {
   el('nc-accept-btn').addEventListener('click', async () => {
     const r = await sendBg({ type: 'ACCEPT_STEMGEN_LICENSE' });
     if (r.state) currentState = r.state;
-    if (hasPackagedStemgen || hasStoredStemgen) {
-      pendingStemgenSelect = false;
+    if (hasWeightsReady('stemgen_rt')) {
+      pendingOptionalModel = null;
       const r2 = await sendBg({ type: 'SET_MODEL', modelId: 'stemgen_rt' });
       if (r2.state) currentState = r2.state;
     }
@@ -292,23 +414,37 @@ async function init(): Promise<void> {
   el<HTMLInputElement>('nc-file-input').addEventListener('change', async (ev) => {
     const inputEl = ev.target as HTMLInputElement;
     const file = inputEl.files?.[0];
+    const targetId = pendingOptionalModel ?? 'stemgen_rt';
     if (!file) return;
     try {
       const buf = await file.arrayBuffer();
-      await saveStemgenWeights(buf, file.name);
-      hasStoredStemgen = true;
-      if (currentState?.stemgenLicenseAccepted) {
-        pendingStemgenSelect = false;
-        const r2 = await sendBg({ type: 'SET_MODEL', modelId: 'stemgen_rt' });
+      await saveModelWeights(targetId, buf, file.name);
+      await refreshAvailability();
+      const canActivate = targetId !== 'stemgen_rt' || Boolean(currentState?.stemgenLicenseAccepted);
+      if (canActivate) {
+        pendingOptionalModel = null;
+        const r2 = await sendBg({ type: 'SET_MODEL', modelId: targetId });
         if (r2.state) currentState = r2.state;
       }
       render();
     } catch {
-      hasStoredStemgen = false;
       inputEl.value = '';
       const lang = currentState?.language ?? 'ar';
       el('nc-weights-status').textContent = MESSAGES[lang].ncWeightsInvalid;
     }
+  });
+
+  el('nc-remove-btn').addEventListener('click', async () => {
+    const targetId = pendingOptionalModel;
+    if (!targetId) return;
+    await deleteModelWeights(targetId);
+    await refreshAvailability();
+    if (currentState?.modelId === targetId) {
+      const fallback: ModelId = currentState.platform === 'mobile' ? 'fastenhancer' : 'dpdfnet_hr';
+      const r = await sendBg({ type: 'SET_MODEL', modelId: fallback });
+      if (r.state) currentState = r.state;
+    }
+    render();
   });
 
   el('backend-wasm').addEventListener('click', async () => {

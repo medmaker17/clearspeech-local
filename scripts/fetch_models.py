@@ -289,10 +289,13 @@ def load_existing_manifest() -> dict:
         try:
             data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                return {
+                out = {
                     "permissive": dict(data.get("permissive") or {}),
                     "nonCommercial": dict(data.get("nonCommercial") or {}),
                 }
+                if "optionalExternal" in data and isinstance(data["optionalExternal"], dict):
+                    out["optionalExternal"] = dict(data["optionalExternal"])
+                return out
         except Exception:
             pass
     return {"permissive": {}, "nonCommercial": {"stemgen_rt": DEFAULT_STEMGEN_METADATA}}

@@ -1,15 +1,20 @@
 import { StemgenEngine } from './engines/stemgen-engine';
 import { DpdfNetEngine } from './engines/dpdfnet-engine';
 import { FastEnhancerEngine } from './engines/fastenhancer-engine';
+import { GtcrnEngine } from './engines/gtcrn-engine';
+import { StreamingStereoResampler } from '../dsp/resampler';
 import type { ExecutionBackend, ModelId, StreamingAudioEngine, WorkerTelemetry } from './engines/types';
 
 let engine: StreamingAudioEngine | null = null;
+let resampler: StreamingStereoResampler | null = null;
 let audioPort: MessagePort | null = null;
 let inferTimes: number[] = [];
 let totalHops = 0;
 let lastTelemetryAt = 0;
 let dualMonoActive = false;
 let requestedBackend: ExecutionBackend = 'wasm';
+let contextSampleRate = 48000;
+let workletHopSize = 480;
 let processingQueue: Promise<void> = Promise.resolve();
 
 function createEngine(modelId: ModelId): StreamingAudioEngine {
@@ -17,10 +22,27 @@ function createEngine(modelId: ModelId): StreamingAudioEngine {
     case 'stemgen_rt':
       return new StemgenEngine();
     case 'dpdfnet_hr':
-      return new DpdfNetEngine();
+      return new DpdfNetEngine('dpdfnet_hr');
+    case 'dpdfnet8_hr':
+      return new DpdfNetEngine('dpdfnet8_hr');
     case 'fastenhancer':
-      return new FastEnhancerEngine();
+      return new FastEnhancerEngine('fastenhancer');
+    case 'fastenhancer_t':
+      return new FastEnhancerEngine('fastenhancer_t');
+    case 'fastenhancer_m':
+      return new FastEnhancerEngine('fastenhancer_m');
+    case 'gtcrn':
+      return new GtcrnEngine();
   }
+}
+
+function getEffectiveDelaySamples(): number {
+  if (!engine) return 0;
+  const scaledModelDelay = Math.round(
+    (engine.algorithmicDelaySamples * contextSampleRate) / engine.sampleRate
+  );
+  const resamplerDelay = resampler ? resampler.getAdditionalDelaySamplesAtContextRate() : 0;
+  return scaledModelDelay + resamplerDelay;
 }
 
 function computeTelemetry(): WorkerTelemetry | null {
@@ -29,7 +51,7 @@ function computeTelemetry(): WorkerTelemetry | null {
   const sum = inferTimes.reduce((a, b) => a + b, 0);
   const avg = inferTimes.length ? sum / inferTimes.length : 0;
   const p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0;
-  const hopDurationMs = (engine.hopSize / engine.sampleRate) * 1000;
+  const hopDurationMs = (workletHopSize / contextSampleRate) * 1000;
   return {
     modelId: engine.id,
     requestedBackend,
@@ -38,6 +60,8 @@ function computeTelemetry(): WorkerTelemetry | null {
     sampleRate: engine.sampleRate,
     hopSize: engine.hopSize,
     algorithmicDelaySamples: engine.algorithmicDelaySamples,
+    effectiveAlgorithmicDelaySamples: getEffectiveDelaySamples(),
+    resampled: resampler !== null,
     avgInferMs: avg,
     p95InferMs: p95,
     rtf: hopDurationMs > 0 ? avg / hopDurationMs : 0,
@@ -59,7 +83,12 @@ function attachAudioPort(port: MessagePort): void {
     processingQueue = processingQueue.then(async () => {
       if (!engine || !audioPort) return;
       try {
-        const res = await engine.processHop(msg.left as Float32Array, msg.right as Float32Array);
+        const inL = msg.left as Float32Array;
+        const inR = msg.right as Float32Array;
+        const res = resampler
+          ? await resampler.processWorkletHop(inL, inR, (engL, engR) => engine!.processHop(engL, engR))
+          : await engine.processHop(inL, inR);
+
         dualMonoActive = res.dualMonoDeduped;
         totalHops += 1;
         inferTimes.push(res.inferenceMs);
@@ -101,6 +130,7 @@ self.onmessage = async (ev: MessageEvent) => {
         await engine.dispose();
         engine = null;
       }
+      resampler = null;
       inferTimes = [];
       totalHops = 0;
       dualMonoActive = false;
@@ -114,6 +144,24 @@ self.onmessage = async (ev: MessageEvent) => {
         ortBaseUrl: msg.ortBaseUrl as string,
       });
       engine = next;
+
+      contextSampleRate =
+        typeof msg.contextSampleRate === 'number' && msg.contextSampleRate > 0
+          ? msg.contextSampleRate
+          : next.sampleRate;
+      workletHopSize =
+        typeof msg.workletHopSize === 'number' && msg.workletHopSize > 0
+          ? msg.workletHopSize
+          : next.hopSize;
+
+      if (contextSampleRate !== next.sampleRate) {
+        resampler = new StreamingStereoResampler(
+          contextSampleRate,
+          next.sampleRate,
+          workletHopSize,
+          next.hopSize
+        );
+      }
 
       if (msg.audioPort) {
         attachAudioPort(msg.audioPort as MessagePort);
@@ -133,6 +181,7 @@ self.onmessage = async (ev: MessageEvent) => {
     attachAudioPort(msg.audioPort as MessagePort);
   } else if (msg.type === 'RESET') {
     engine?.reset();
+    resampler?.reset();
     inferTimes = [];
   } else if (msg.type === 'DISPOSE') {
     if (audioPort) {
@@ -140,6 +189,7 @@ self.onmessage = async (ev: MessageEvent) => {
       audioPort.close();
       audioPort = null;
     }
+    resampler = null;
     if (engine) {
       await engine.dispose();
       engine = null;

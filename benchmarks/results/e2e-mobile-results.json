@@ -1,0 +1,41 @@
+{
+  "browserPath": "/opt/brave-origin-bin/brave",
+  "browser": "Brave (157.0.8103.39) [Mobile 390x844 emulation]",
+  "hardwareTested": "Desktop Linux Chromium emulation only (no physical Android device attached)",
+  "engines": {
+    "fastenhancer": {
+      "rtf": 0.3963,
+      "measuredLatencyMs": 42.7,
+      "outputRms": 0.0115,
+      "diffRms": 0.0981,
+      "underruns": 0
+    },
+    "dpdfnet_hr": {
+      "rtf": 0.5807,
+      "measuredLatencyMs": 42.7,
+      "outputRms": 0.1861
+    },
+    "stemgen_rt_imported": {
+      "rtf": 0.3938,
+      "resampled": true,
+      "measuredLatencyMs": 13.7,
+      "outputRms": 0.0968
+    }
+  },
+  "checks": {
+    "mobileResponsiveUi": true,
+    "instantBypass": {
+      "outputRms": 0.1638,
+      "diffRms": 0
+    },
+    "webgpuCardUnlocked": true,
+    "optionalModelDrawerVisible": true,
+    "stopAndRestartSameVideo": true,
+    "strictCspBypassedViaExtensionOrigin": {
+      "outputRms": 0.0034,
+      "diffRms": 0.1033
+    },
+    "crossOriginAutoStop": true,
+    "zeroServiceWorkerErrors": true
+  }
+}

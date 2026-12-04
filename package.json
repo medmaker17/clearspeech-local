@@ -1,6 +1,6 @@
 {
   "name": "clearspeech-local",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
   "type": "module",
   "license": "MIT",
@@ -13,11 +13,14 @@
     "prepare-audio": "uv run --with numpy --with scipy python3 scripts/prepare_test_audio.py",
     "build": "node scripts/build-extension.mjs --mode=permissive",
     "build:local-nc": "node scripts/build-extension.mjs --mode=local-nc",
+    "build:mobile": "node scripts/build-mobile.mjs",
     "package:release": "node scripts/package-release.mjs",
+    "package:mobile": "node scripts/package-mobile.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/*.test.ts",
     "bench": "uv run --with onnxruntime --with numpy --with scipy python3 benchmarks/evaluate_models.py && node benchmarks/bench_browser.mjs",
     "test:e2e": "node tests/e2e/extension.spec.mjs",
+    "test:e2e:mobile": "node tests/e2e/mobile.spec.mjs",
     "test:zip": "node tests/e2e/release-zip.spec.mjs"
   },
   "dependencies": {

@@ -87,7 +87,7 @@ async function openRealPopupWindow(context, sw, extId) {
   }, `chrome-extension://${extId}/popup.html`);
   const popup = await pagePromise;
   await popup.waitForSelector('#primary-btn');
-  await popup.waitForFunction(() => document.querySelectorAll('#engine-list button').length === 3);
+  await popup.waitForFunction(() => document.querySelectorAll('#engine-list button').length === 7);
   return popup;
 }
 
@@ -273,6 +273,14 @@ async function run() {
     });
     await waitForStats(popup, (s) => s.wetMix === 0.5, 'wetMix 50%');
     report.checks.dryWetMix50 = true;
+
+    // 5b. Unlocked WebGPU card: verify #backend-webgpu is enabled, clickable, and switches back to WASM
+    assert.equal(await popup.isDisabled('#backend-webgpu'), false);
+    await popup.click('#backend-webgpu');
+    await waitForStats(popup, (s) => s.backend === 'webgpu', 'WebGPU experimental backend selected');
+    await popup.click('#backend-wasm');
+    await waitForStats(popup, (s) => s.backend === 'wasm', 'WASM backend restored');
+    report.checks.webgpuCardUnlocked = true;
 
     // 6. Tab switching -> Tab A stays pinned, #move-btn visible
     const tabB = await context.newPage();

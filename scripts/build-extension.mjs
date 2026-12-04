@@ -161,8 +161,8 @@ if (mode === 'permissive') {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, entry.name);
       if (entry.isDirectory()) walkCheck(p);
-      else if (/stemgen.*\.onnx$/i.test(entry.name)) {
-        throw new Error(`SECURITY/LICENSE VIOLATION: ${p} leaked into permissive dist/`);
+      else if (/^(stemgen|fastenhancer_t|fastenhancer_m|gtcrn|dpdfnet8).*\.onnx$/i.test(entry.name)) {
+        throw new Error(`SECURITY/LICENSE VIOLATION: optional/NC model ${p} leaked into permissive dist/`);
       }
     }
   };

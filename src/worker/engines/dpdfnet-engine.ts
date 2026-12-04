@@ -1,15 +1,11 @@
 import * as ort from 'onnxruntime-web';
 import { createVorbisWindow, FFT_LEN_960, Fft960, FREQ_BINS_960 } from '../../dsp/fft960';
+import { extractDpdfNetMetaFromOnnx, type DpdfNetMeta } from '../../dsp/onnx-meta';
 import { DualMonoTracker } from '../../dsp/dual-mono';
 import type { EngineInitOptions, ExecutionBackend, HopResult, StreamingAudioEngine } from './types';
 
-export interface DpdfNetMeta {
-  state_size: number;
-  erb_norm_state_size: number;
-  spec_norm_state_size: number;
-  erb_norm_init: number[];
-  spec_norm_init: number[];
-}
+export type { DpdfNetMeta };
+export type DpdfNetVariant = 'dpdfnet_hr' | 'dpdfnet8_hr';
 
 class DpdfChannelState {
   state: Float32Array;
@@ -34,7 +30,7 @@ class DpdfChannelState {
 }
 
 export class DpdfNetEngine implements StreamingAudioEngine {
-  readonly id = 'dpdfnet_hr' as const;
+  readonly id: DpdfNetVariant;
   readonly sampleRate = 48000;
   readonly hopSize = 480;
   // Measured via scripts/measure_delays.py: 2400 samples (50.00 ms @ 48 kHz)
@@ -63,10 +59,15 @@ export class DpdfNetEngine implements StreamingAudioEngine {
   private outSpecName = 'spec_e';
   private outStateName = 'state_out';
 
+  constructor(variant: DpdfNetVariant = 'dpdfnet_hr') {
+    this.id = variant;
+  }
+
   async init(opts: EngineInitOptions): Promise<void> {
-    const meta = opts.meta as DpdfNetMeta | undefined;
+    const bytes = new Uint8Array(opts.modelBytes);
+    const meta = (opts.meta as DpdfNetMeta | undefined) ?? extractDpdfNetMetaFromOnnx(bytes);
     if (!meta || !meta.state_size) {
-      throw new Error('DpdfNetEngine requires metadata JSON (state_size, erb_norm_init, spec_norm_init)');
+      throw new Error('DpdfNetEngine requires metadata (state_size, erb_norm_init, spec_norm_init)');
     }
 
     this.initState = new Float32Array(meta.state_size);
@@ -80,7 +81,6 @@ export class DpdfNetEngine implements StreamingAudioEngine {
     ort.env.wasm.simd = true;
     ort.env.wasm.proxy = false;
 
-    const bytes = new Uint8Array(opts.modelBytes);
     if (opts.backend === 'webgpu') {
       try {
         this.session = await ort.InferenceSession.create(bytes, {
@@ -120,7 +120,6 @@ export class DpdfNetEngine implements StreamingAudioEngine {
   }
 
   private async runChannel(ch: DpdfChannelState, hopIn: Float32Array, hopOut: Float32Array): Promise<void> {
-    // Shift previous 480 samples left and append new 480-sample hop
     ch.inBuf.copyWithin(0, 480, 960);
     ch.inBuf.set(hopIn, 480);
 
@@ -148,7 +147,7 @@ export class DpdfNetEngine implements StreamingAudioEngine {
   }
 
   async processHop(left: Float32Array, right: Float32Array): Promise<HopResult> {
-    if (!this.session) throw new Error('DpdfNetEngine not initialized');
+    if (!this.session) throw new Error(`${this.id} not initialized`);
 
     const { runRight, syncRightFromLeft } = this.dualMono.step(left, right);
     if (syncRightFromLeft) {

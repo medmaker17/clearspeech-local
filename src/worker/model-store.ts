@@ -1,14 +1,15 @@
+import { MODEL_CATALOG, OPTIONAL_MODEL_IDS, type OptionalModelId } from './model-catalog';
+
 /**
- * Local IndexedDB store for user-imported non-commercial StemgenRT weights
- * (CC BY-NC-SA 4.0) so the permissive MIT `dist/` build can run StemgenRT
- * completely offline once the user accepts the license and picks the local file.
+ * Local IndexedDB store for user-imported optional ONNX weights
+ * (StemgenRT CC BY-NC-SA 4.0, FastEnhancer-T/M, GTCRN, DPDFNet-8 HR)
+ * so permissive and mobile builds never bundle their weights while still
+ * running them 100% locally after SHA-256 verification.
  */
 const DB_NAME = 'clearspeech_local_models_v1';
 const STORE_NAME = 'weights';
-const STEMGEN_KEY = 'stemgen_rt_vocals';
 
-export const EXPECTED_STEMGEN_VOCALS_SHA256 =
-  '924e59ac14833483cefc870fbad11f2a048ad4903bac32139ae0285c039e835f';
+export const EXPECTED_STEMGEN_VOCALS_SHA256 = MODEL_CATALOG.stemgen_rt.expectedSha256;
 export const MAX_MODEL_BYTES = 32 * 1024 * 1024;
 
 export interface StoredWeightRecord {
@@ -40,21 +41,27 @@ export async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
     .join('');
 }
 
-export async function validateStemgenWeights(bytes: ArrayBuffer): Promise<string> {
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_MODEL_BYTES) {
+export async function validateOptionalModelWeights(modelId: OptionalModelId, bytes: ArrayBuffer): Promise<string> {
+  const spec = MODEL_CATALOG[modelId];
+  const limit = spec?.maxBytes ?? MAX_MODEL_BYTES;
+  if (bytes.byteLength === 0 || bytes.byteLength > limit) {
     throw new Error('INVALID_WEIGHTS_SIZE');
   }
   const sha256 = await sha256Hex(bytes);
-  if (sha256 !== EXPECTED_STEMGEN_VOCALS_SHA256) {
+  if (sha256 !== spec.expectedSha256) {
     throw new Error('INVALID_WEIGHTS_SHA256');
   }
   return sha256;
 }
 
-export async function saveStemgenWeights(bytes: ArrayBuffer, fileName: string): Promise<StoredWeightRecord> {
-  const sha256 = await validateStemgenWeights(bytes);
+export async function saveModelWeights(
+  modelId: OptionalModelId,
+  bytes: ArrayBuffer,
+  fileName: string
+): Promise<StoredWeightRecord> {
+  const sha256 = await validateOptionalModelWeights(modelId, bytes);
   const record: StoredWeightRecord = {
-    id: STEMGEN_KEY,
+    id: MODEL_CATALOG[modelId].storageKey,
     bytes,
     sha256,
     fileName,
@@ -75,11 +82,12 @@ export async function saveStemgenWeights(bytes: ArrayBuffer, fileName: string): 
   });
 }
 
-export async function loadStemgenWeights(): Promise<StoredWeightRecord | null> {
+export async function loadModelWeights(modelId: OptionalModelId): Promise<StoredWeightRecord | null> {
   const db = await openDb();
+  const key = MODEL_CATALOG[modelId].storageKey;
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).get(STEMGEN_KEY);
+    const req = tx.objectStore(STORE_NAME).get(key);
     req.onsuccess = () => {
       db.close();
       resolve((req.result as StoredWeightRecord | undefined) ?? null);
@@ -91,11 +99,12 @@ export async function loadStemgenWeights(): Promise<StoredWeightRecord | null> {
   });
 }
 
-export async function deleteStemgenWeights(): Promise<void> {
+export async function deleteModelWeights(modelId: OptionalModelId): Promise<void> {
   const db = await openDb();
+  const key = MODEL_CATALOG[modelId].storageKey;
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(STEMGEN_KEY);
+    tx.objectStore(STORE_NAME).delete(key);
     tx.oncomplete = () => {
       db.close();
       resolve();
@@ -105,4 +114,44 @@ export async function deleteStemgenWeights(): Promise<void> {
       reject(tx.error);
     };
   });
+}
+
+export async function listStoredModelIds(): Promise<Set<OptionalModelId>> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAllKeys();
+    req.onsuccess = () => {
+      db.close();
+      const keys = new Set((req.result as IDBValidKey[]).map((k) => String(k)));
+      const out = new Set<OptionalModelId>();
+      for (const id of OPTIONAL_MODEL_IDS) {
+        if (keys.has(MODEL_CATALOG[id].storageKey)) {
+          out.add(id);
+        }
+      }
+      resolve(out);
+    };
+    req.onerror = () => {
+      db.close();
+      reject(req.error);
+    };
+  });
+}
+
+// Backwards-compatible StemgenRT wrappers
+export function validateStemgenWeights(bytes: ArrayBuffer): Promise<string> {
+  return validateOptionalModelWeights('stemgen_rt', bytes);
+}
+
+export function saveStemgenWeights(bytes: ArrayBuffer, fileName: string): Promise<StoredWeightRecord> {
+  return saveModelWeights('stemgen_rt', bytes, fileName);
+}
+
+export function loadStemgenWeights(): Promise<StoredWeightRecord | null> {
+  return loadModelWeights('stemgen_rt');
+}
+
+export function deleteStemgenWeights(): Promise<void> {
+  return deleteModelWeights('stemgen_rt');
 }

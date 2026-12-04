@@ -28,6 +28,7 @@
         <strong id="tab-info-title" class="tab-info-title"></strong>
       </div>
       <div id="alert-box" class="alert hidden" role="status"></div>
+      <div id="warning-box" class="warning-box hidden" role="status"></div>
       <div class="capture-actions">
         <button id="primary-btn" type="button" class="btn-primary"></button>
         <button id="move-btn" type="button" class="btn-secondary hidden"></button>
@@ -63,12 +64,15 @@
       <div id="nc-gate" class="nc-gate hidden">
         <h3 id="nc-gate-title"></h3>
         <p id="nc-gate-body"></p>
+        <a id="opt-download-link" class="opt-link hidden" target="_blank" rel="noopener noreferrer"></a>
+        <p id="opt-sha-hint" class="hint mono hidden"></p>
         <div class="nc-actions">
           <button id="nc-accept-btn" type="button" class="btn-warning"></button>
           <div id="nc-import-wrap" class="nc-import hidden">
             <label for="nc-file-input" id="nc-import-label"></label>
             <input id="nc-file-input" type="file" accept=".onnx" />
             <span id="nc-weights-status" class="hint"></span>
+            <button id="nc-remove-btn" type="button" class="btn-ghost btn-remove hidden"></button>
           </div>
         </div>
       </div>

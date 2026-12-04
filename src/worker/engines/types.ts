@@ -1,4 +1,6 @@
-export type ModelId = 'stemgen_rt' | 'dpdfnet_hr' | 'fastenhancer';
+import type { ModelId, OptionalModelId } from '../model-catalog';
+
+export type { ModelId, OptionalModelId };
 export type ExecutionBackend = 'wasm' | 'webgpu';
 
 export interface EngineInitOptions {
@@ -6,6 +8,8 @@ export interface EngineInitOptions {
   meta?: unknown;
   backend: ExecutionBackend;
   ortBaseUrl: string;
+  contextSampleRate?: number;
+  workletHopSize?: number;
 }
 
 export interface HopResult {
@@ -38,6 +42,8 @@ export interface WorkerTelemetry {
   sampleRate: number;
   hopSize: number;
   algorithmicDelaySamples: number;
+  effectiveAlgorithmicDelaySamples?: number;
+  resampled?: boolean;
   avgInferMs: number;
   p95InferMs: number;
   rtf: number;

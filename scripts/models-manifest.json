@@ -357,5 +357,51 @@
         }
       ]
     }
+  },
+  "optionalExternal": {
+    "fastenhancer_t": {
+      "id": "fastenhancer_t",
+      "file": "fastenhancer_t.onnx",
+      "sourceUrl": "https://github.com/aask1357/fastenhancer/releases/download/onnx-48khz-v1/fastenhancer_t.onnx",
+      "license": "MIT",
+      "licenseFile": "licenses/MIT-FastEnhancer.txt",
+      "sha256": "1993a3f58ae95d959123b3d28779c2800e0f016d6f4e1177f1213144f301b89c",
+      "bytes": 151147,
+      "sampleRate": 48000,
+      "hopSize": 512
+    },
+    "fastenhancer_m": {
+      "id": "fastenhancer_m",
+      "file": "fastenhancer_m.onnx",
+      "sourceUrl": "https://github.com/aask1357/fastenhancer/releases/download/onnx-48khz-v1/fastenhancer_m.onnx",
+      "license": "MIT",
+      "licenseFile": "licenses/MIT-FastEnhancer.txt",
+      "sha256": "c7da800810b583f4734d757c6e14d235f3eec81476121b595743e5866b66efa2",
+      "bytes": 2101876,
+      "sampleRate": 48000,
+      "hopSize": 320
+    },
+    "gtcrn": {
+      "id": "gtcrn",
+      "file": "gtcrn_simple.onnx",
+      "sourceUrl": "https://raw.githubusercontent.com/Xiaobin-Rong/gtcrn/main/stream/onnx_models/gtcrn_simple.onnx",
+      "license": "MIT",
+      "licenseFile": "licenses/MIT-GTCRN.txt",
+      "sha256": "b4718df6228e7bdf1a8a435cf98f838636eb2fd331acabf86ba87c5192ebcb87",
+      "bytes": 535190,
+      "sampleRate": 16000,
+      "hopSize": 256
+    },
+    "dpdfnet8_hr": {
+      "id": "dpdfnet8_hr",
+      "file": "dpdfnet8_48khz_hr.onnx",
+      "sourceUrl": "https://huggingface.co/Ceva-IP/DPDFNet/resolve/main/onnx/dpdfnet8_48khz_hr.onnx",
+      "license": "Apache-2.0",
+      "licenseFile": "licenses/Apache-2.0-DPDFNet.txt",
+      "sha256": "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631",
+      "bytes": 14857107,
+      "sampleRate": 48000,
+      "hopSize": 480
+    }
   }
 }

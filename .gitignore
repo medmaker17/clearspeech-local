@@ -1,6 +1,8 @@
 node_modules/
 dist/
 dist-local-nc/
+dist-mobile-chromium/
+dist-mobile-firefox/
 release/
 models/
 .venv/

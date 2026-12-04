@@ -124,7 +124,7 @@ async function run() {
       }, `chrome-extension://${extId}/popup.html`);
       const popup = await pagePromise;
       await popup.waitForSelector('#primary-btn');
-      await popup.waitForFunction(() => document.querySelectorAll('#engine-list button').length === 3);
+      await popup.waitForFunction(() => document.querySelectorAll('#engine-list button').length === 7);
 
       // 1. Start -> DPDFNet-HR live audio
       await popup.click('#primary-btn');

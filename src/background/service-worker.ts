@@ -5,11 +5,13 @@ import {
   isRestrictedTabUrl,
   type ExtensionState,
 } from './lifecycle';
+import { ALL_MODEL_IDS } from '../worker/model-catalog';
 import type { ExecutionBackend, ModelId } from '../worker/engines/types';
 
-let state: ExtensionState = createInitialState();
+let state: ExtensionState = createInitialState('dpdfnet_hr', 'desktop');
 let offscreenCreating: Promise<void> | null = null;
 const OFFSCREEN_URL = 'offscreen.html';
+const VALID_MODELS = new Set<ModelId>(ALL_MODEL_IDS);
 
 async function loadPersistedPrefs(): Promise<void> {
   const stored = await chrome.storage.local.get([
@@ -19,8 +21,8 @@ async function loadPersistedPrefs(): Promise<void> {
     'stemgenLicenseAccepted',
     'language',
   ]);
-  if (stored.modelId === 'stemgen_rt' || stored.modelId === 'dpdfnet_hr' || stored.modelId === 'fastenhancer') {
-    state.modelId = stored.modelId;
+  if (typeof stored.modelId === 'string' && VALID_MODELS.has(stored.modelId as ModelId)) {
+    state.modelId = stored.modelId as ModelId;
   }
   if (stored.backend === 'wasm' || stored.backend === 'webgpu') {
     state.backend = stored.backend;
@@ -200,8 +202,6 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }
 });
 
-const VALID_MODELS = new Set<ModelId>(['stemgen_rt', 'dpdfnet_hr', 'fastenhancer']);
-
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
   if (!msg || typeof msg !== 'object') return false;
@@ -316,17 +316,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'SET_BACKEND') {
-      if (msg.backend !== 'wasm') {
-        sendResponse({ ok: false, error: 'WEBGPU_DISABLED', state });
-        return;
-      }
-      state.backend = 'wasm' as ExecutionBackend;
-      await chrome.storage.local.set({ backend: state.backend });
+      const nextBackend: ExecutionBackend = msg.backend === 'webgpu' ? 'webgpu' : 'wasm';
       if (state.active) {
-        await chrome.runtime
-          .sendMessage({ type: 'OFFSCREEN_SWITCH_ENGINE', modelId: state.modelId, backend: state.backend })
-          .catch(() => {});
+        const prevBackend = state.backend;
+        const resp = await chrome.runtime
+          .sendMessage({ type: 'OFFSCREEN_SWITCH_ENGINE', modelId: state.modelId, backend: nextBackend })
+          .catch(() => ({ ok: false, error: 'BACKEND_SWITCH_FAILED' }));
+        if (!resp?.ok) {
+          state.backend = prevBackend;
+          state.error = resp?.error || 'BACKEND_SWITCH_FAILED';
+          broadcastState();
+          sendResponse({ ok: false, error: state.error, state });
+          return;
+        }
       }
+      state.backend = nextBackend;
+      state.error = null;
+      await chrome.storage.local.set({ backend: state.backend });
       broadcastState();
       sendResponse({ ok: true, state });
       return;

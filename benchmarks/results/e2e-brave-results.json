@@ -5,32 +5,32 @@
   "engines": {
     "dpdfnet_hr": {
       "totalHops": 140,
-      "rtf": 0.6127,
-      "measuredLatencyMs": 105.3,
-      "inputRms": 0.17,
-      "outputRms": 0.0791,
-      "diffRms": 0.1692,
-      "underruns": 1,
-      "heapMb": 2.8
+      "rtf": 0.5135,
+      "measuredLatencyMs": 92,
+      "inputRms": 0.1686,
+      "outputRms": 0.1067,
+      "diffRms": 0.2013,
+      "underruns": 0,
+      "heapMb": 2.9
     },
     "fastenhancer": {
-      "totalHops": 30,
-      "rtf": 0.4653,
-      "measuredLatencyMs": 21.3,
-      "inputRms": 0.1726,
-      "outputRms": 0.1427,
-      "diffRms": 0.2125,
+      "totalHops": 31,
+      "rtf": 0.326,
+      "measuredLatencyMs": 92,
+      "inputRms": 0.1686,
+      "outputRms": 0.1067,
+      "diffRms": 0.2013,
       "underruns": 0,
-      "heapMb": 3
+      "heapMb": 3.1
     },
     "stemgen_rt": {
-      "totalHops": 225,
-      "rtf": 0.5826,
-      "measuredLatencyMs": 78.4,
-      "inputRms": 0.1125,
-      "outputRms": 0.0668,
-      "diffRms": 0.0907,
-      "underruns": 5,
+      "totalHops": 99,
+      "rtf": 0.4834,
+      "measuredLatencyMs": 21.3,
+      "inputRms": 0.1465,
+      "outputRms": 0.1142,
+      "diffRms": 0.1373,
+      "underruns": 0,
       "heapMb": 2.7
     }
   },
@@ -40,11 +40,12 @@
     "ncConsentGateBlocked": true,
     "ncConsentAccepted": true,
     "instantBypassAudioVerified": {
-      "outputRms": 0.1554,
+      "outputRms": 0.1702,
       "diffRms": 0,
-      "preservedLatencyMs": 81.3
+      "preservedLatencyMs": 17.4
     },
     "dryWetMix50": true,
+    "webgpuCardUnlocked": true,
     "tabPinningAcrossSwitch": true,
     "sameOriginSpaAndFullNav": true,
     "crossOriginAutoStop": true,
@@ -54,7 +55,7 @@
     "failedSwitchRollbackPreservesAudio": {
       "keptModel": "dpdfnet_hr",
       "error": "STEMGEN_WEIGHTS_NOT_FOUND",
-      "outputRms": 0.0194
+      "outputRms": 0.1845
     }
   },
   "extensionId": "icahbmgefneihmagiochchmnneigeeob"

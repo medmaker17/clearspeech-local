@@ -1,30 +1,6 @@
-import { loadStemgenWeights } from '../worker/model-store';
+import { computeWorkletHopSize, isOptionalModelId, MODEL_CATALOG } from '../worker/model-catalog';
+import { loadModelWeights } from '../worker/model-store';
 import type { ExecutionBackend, ModelId, WorkerTelemetry } from '../worker/engines/types';
-
-const MODEL_SPEC: Record<
-  ModelId,
-  { sampleRate: number; hopSize: number; algorithmicDelaySamples: number; url: string; metaUrl?: string }
-> = {
-  stemgen_rt: {
-    sampleRate: 44100,
-    hopSize: 128,
-    algorithmicDelaySamples: 128,
-    url: 'models/non-commercial/stemgen_rt_vocals.onnx',
-  },
-  dpdfnet_hr: {
-    sampleRate: 48000,
-    hopSize: 480,
-    algorithmicDelaySamples: 2400,
-    url: 'models/permissive/dpdfnet2_48khz_hr.onnx',
-    metaUrl: 'models/permissive/dpdfnet2_48khz_hr.meta.json',
-  },
-  fastenhancer: {
-    sampleRate: 48000,
-    hopSize: 512,
-    algorithmicDelaySamples: 512,
-    url: 'models/permissive/fastenhancer_s.onnx',
-  },
-};
 
 interface ActiveGraph {
   id: number;
@@ -45,37 +21,39 @@ let currentBypass = false;
 let currentWetMix = 1.0;
 
 async function fetchModelAsset(modelId: ModelId): Promise<{ modelBytes: ArrayBuffer; meta?: unknown }> {
-  const spec = MODEL_SPEC[modelId];
+  const spec = MODEL_CATALOG[modelId];
   let modelBytes: ArrayBuffer | null = null;
 
-  if (modelId === 'stemgen_rt') {
-    const stored = await loadStemgenWeights();
+  if (isOptionalModelId(modelId)) {
+    const stored = await loadModelWeights(modelId);
     if (stored) {
       modelBytes = stored.bytes.slice(0);
-    } else {
+    } else if (spec.bundledUrl) {
       try {
-        const resp = await fetch(chrome.runtime.getURL(spec.url));
+        const resp = await fetch(chrome.runtime.getURL(spec.bundledUrl));
         if (!resp.ok) {
-          throw new Error('STEMGEN_WEIGHTS_NOT_FOUND');
+          throw new Error(modelId === 'stemgen_rt' ? 'STEMGEN_WEIGHTS_NOT_FOUND' : 'MODEL_WEIGHTS_NOT_FOUND');
         }
         modelBytes = await resp.arrayBuffer();
       } catch {
-        throw new Error('STEMGEN_WEIGHTS_NOT_FOUND');
+        throw new Error(modelId === 'stemgen_rt' ? 'STEMGEN_WEIGHTS_NOT_FOUND' : 'MODEL_WEIGHTS_NOT_FOUND');
       }
+    } else {
+      throw new Error('MODEL_WEIGHTS_NOT_FOUND');
     }
   } else {
-    const resp = await fetch(chrome.runtime.getURL(spec.url));
+    const resp = await fetch(chrome.runtime.getURL(spec.bundledUrl!));
     if (!resp.ok) {
-      throw new Error(`Model file missing (${spec.url}): HTTP ${resp.status}`);
+      throw new Error(`Model file missing (${spec.bundledUrl}): HTTP ${resp.status}`);
     }
     modelBytes = await resp.arrayBuffer();
   }
 
   let meta: unknown;
-  if (spec.metaUrl) {
-    const mResp = await fetch(chrome.runtime.getURL(spec.metaUrl));
+  if (spec.bundledMetaUrl) {
+    const mResp = await fetch(chrome.runtime.getURL(spec.bundledMetaUrl));
     if (!mResp.ok) {
-      throw new Error(`Model metadata missing (${spec.metaUrl}): HTTP ${mResp.status}`);
+      throw new Error(`Model metadata missing (${spec.bundledMetaUrl}): HTTP ${mResp.status}`);
     }
     meta = await mResp.json();
   }
@@ -138,11 +116,14 @@ async function teardownAll(): Promise<void> {
 async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Promise<ActiveGraph> {
   if (!captureStream) throw new Error('No active capture stream');
 
-  const spec = MODEL_SPEC[modelId];
+  const spec = MODEL_CATALOG[modelId];
   const { modelBytes, meta } = await fetchModelAsset(modelId);
 
   const graphId = nextGraphId++;
-  const audioCtx = new AudioContext({ sampleRate: spec.sampleRate, latencyHint: 'interactive' });
+  const ctxSampleRate = spec.sampleRate === 16000 ? 48000 : spec.sampleRate;
+  const audioCtx = new AudioContext({ sampleRate: ctxSampleRate, latencyHint: 'interactive' });
+  const workletHopSize = computeWorkletHopSize(modelId, audioCtx.sampleRate);
+
   let sourceNode: MediaStreamAudioSourceNode | null = null;
   let workletNode: AudioWorkletNode | null = null;
   let worker: Worker | null = null;
@@ -150,25 +131,10 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
   try {
     await audioCtx.audioWorklet.addModule(chrome.runtime.getURL('worklet/audio-bridge-processor.js'));
 
-    sourceNode = audioCtx.createMediaStreamSource(captureStream);
-    workletNode = new AudioWorkletNode(audioCtx, 'audio-bridge-processor', {
-      numberOfInputs: 1,
-      numberOfOutputs: 1,
-      outputChannelCount: [2],
-      channelCount: 2,
-      channelCountMode: 'explicit',
-      processorOptions: {
-        hopSize: spec.hopSize,
-        algorithmicDelaySamples: spec.algorithmicDelaySamples,
-        bypass: currentBypass,
-        wetMix: currentWetMix,
-      },
-    });
-
     worker = new Worker(chrome.runtime.getURL('worker/inference-worker.js'), { type: 'module' });
     const channel = new MessageChannel();
 
-    await new Promise<void>((resolve, reject) => {
+    const readyTelemetry = await new Promise<WorkerTelemetry | undefined>((resolve, reject) => {
       if (!worker) return reject(new Error('Worker missing'));
       const timer = setTimeout(() => reject(new Error('Worker initialization timeout')), 20000);
       worker.onmessage = (ev: MessageEvent) => {
@@ -178,7 +144,7 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
           if (msg.telemetry) {
             sendStatus({ telemetry: msg.telemetry as WorkerTelemetry, heapMb: getHeapMb() });
           }
-          resolve();
+          resolve(msg.telemetry as WorkerTelemetry | undefined);
         } else if (msg?.type === 'TELEMETRY') {
           if (activeGraph?.id === graphId) {
             sendStatus({ telemetry: msg.telemetry as WorkerTelemetry, heapMb: getHeapMb() });
@@ -203,11 +169,31 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
           backend,
           modelBytes,
           meta,
+          contextSampleRate: audioCtx.sampleRate,
+          workletHopSize,
           ortBaseUrl: chrome.runtime.getURL('ort/'),
           audioPort: channel.port1,
         },
         [modelBytes, channel.port1]
       );
+    });
+
+    const effectiveDelaySamples =
+      readyTelemetry?.effectiveAlgorithmicDelaySamples ?? spec.algorithmicDelaySamples;
+
+    sourceNode = audioCtx.createMediaStreamSource(captureStream);
+    workletNode = new AudioWorkletNode(audioCtx, 'audio-bridge-processor', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+      channelCount: 2,
+      channelCountMode: 'explicit',
+      processorOptions: {
+        hopSize: workletHopSize,
+        algorithmicDelaySamples: effectiveDelaySamples,
+        bypass: currentBypass,
+        wetMix: currentWetMix,
+      },
     });
 
     workletNode.port.onmessage = (ev: MessageEvent) => {
@@ -274,7 +260,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (typeof msg.streamId !== 'string' || msg.streamId.length === 0) {
           throw new Error('INVALID_STREAM_ID');
         }
-        if (!(msg.modelId in MODEL_SPEC)) {
+        if (!(msg.modelId in MODEL_CATALOG)) {
           throw new Error('INVALID_MODEL');
         }
         await teardownAll();
@@ -315,7 +301,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'OFFSCREEN_SWITCH_ENGINE') {
-      if (!(msg.modelId in MODEL_SPEC)) {
+      if (!(msg.modelId in MODEL_CATALOG)) {
         sendResponse({ ok: false, error: 'INVALID_MODEL', activeModelId: activeGraph?.modelId ?? null });
         return;
       }
@@ -323,7 +309,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await switchAudioGraph(msg.modelId as ModelId, msg.backend as ExecutionBackend);
         sendResponse({ ok: true, activeModelId: activeGraph?.modelId ?? null });
       } catch (err) {
-        // Previous activeGraph remains intact and playing audio!
         sendResponse({
           ok: false,
           error: err instanceof Error ? err.message : String(err),

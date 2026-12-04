@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClearSpeech Local</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/icon32.png" alt="" class="logo" width="24" height="24" />
+        <div>
+          <h1 id="app-name">ClearSpeech Local</h1>
+          <p id="app-subtitle" class="subtitle"></p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="status-pill" class="pill pill-idle"></span>
+        <button id="lang-btn" type="button" class="btn-ghost" aria-label="Switch language">EN</button>
+      </div>
+    </header>
+
+    <section class="card capture-card">
+      <div id="tab-info" class="tab-info hidden">
+        <span id="tab-info-label" class="tab-info-label"></span>
+        <strong id="tab-info-title" class="tab-info-title"></strong>
+      </div>
+      <div id="alert-box" class="alert hidden" role="status"></div>
+      <div class="capture-actions">
+        <button id="primary-btn" type="button" class="btn-primary"></button>
+        <button id="move-btn" type="button" class="btn-secondary hidden"></button>
+      </div>
+    </section>
+
+    <section class="card controls-card">
+      <div class="bypass-row">
+        <button id="bypass-btn" type="button" class="btn-bypass" aria-pressed="false">
+          <span class="dot"></span>
+          <span id="bypass-label"></span>
+        </button>
+        <p id="bypass-hint" class="hint"></p>
+      </div>
+
+      <div class="mix-row">
+        <div class="mix-header">
+          <label for="wet-slider" id="mix-label"></label>
+          <span id="mix-readout" class="mono">100%</span>
+        </div>
+        <input id="wet-slider" type="range" min="0" max="100" step="1" value="100" />
+        <div class="mix-ends">
+          <span id="mix-orig"></span>
+          <span id="mix-proc"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 id="engine-heading" class="section-title"></h2>
+      <div id="engine-list" class="engine-list" role="radiogroup"></div>
+
+      <div id="nc-gate" class="nc-gate hidden">
+        <h3 id="nc-gate-title"></h3>
+        <p id="nc-gate-body"></p>
+        <div class="nc-actions">
+          <button id="nc-accept-btn" type="button" class="btn-warning"></button>
+          <div id="nc-import-wrap" class="nc-import hidden">
+            <label for="nc-file-input" id="nc-import-label"></label>
+            <input id="nc-file-input" type="file" accept=".onnx" />
+            <span id="nc-weights-status" class="hint"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="backend-row">
+        <span id="backend-heading" class="section-title"></span>
+        <div class="segmented" role="group">
+          <button id="backend-wasm" type="button" class="seg-btn active"></button>
+          <button id="backend-webgpu" type="button" class="seg-btn"></button>
+        </div>
+      </div>
+      <p id="backend-note" class="hint hidden"></p>
+    </section>
+
+    <section id="telemetry-card" class="card telemetry-card hidden">
+      <h2 id="telemetry-heading" class="section-title"></h2>
+      <dl class="metrics-grid">
+        <div class="metric">
+          <dt id="lbl-latency"></dt>
+          <dd id="val-latency" class="mono">—</dd>
+        </div>
+        <div class="metric">
+          <dt id="lbl-rtf"></dt>
+          <dd id="val-rtf" class="mono">—</dd>
+        </div>
+        <div class="metric">
+          <dt id="lbl-infer"></dt>
+          <dd id="val-infer" class="mono">—</dd>
+        </div>
+        <div class="metric">
+          <dt id="lbl-underruns"></dt>
+          <dd id="val-underruns" class="mono">0</dd>
+        </div>
+        <div class="metric">
+          <dt id="lbl-heap"></dt>
+          <dd id="val-heap" class="mono">—</dd>
+        </div>
+        <div class="metric">
+          <dt id="lbl-mono"></dt>
+          <dd id="val-mono" class="mono">—</dd>
+        </div>
+      </dl>
+    </section>
+
+    <footer class="footer">
+      <p id="privacy-note"></p>
+    </footer>
+  </main>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

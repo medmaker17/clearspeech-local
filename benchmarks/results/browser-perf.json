@@ -1,0 +1,84 @@
+{
+  "environment": {
+    "os": "Linux 7.3.6-arch1-1 (x64)",
+    "cpu": "Intel(R) Core(TM) i7-14700K",
+    "cpuThreads": 28,
+    "ramGiB": 31.1,
+    "nodeVersion": "v26.13.1",
+    "browser": "Brave (157.0.8103.39)"
+  },
+  "runs": [
+    {
+      "modelId": "stemgen_rt",
+      "requestedBackend": "wasm",
+      "activeBackend": "wasm",
+      "fallbackReason": null,
+      "sampleRate": 44100,
+      "hopSize": 128,
+      "hopDurationMs": 2.9,
+      "totalHops": 1033,
+      "avgHopMs": 1.014,
+      "p95HopMs": 1.6,
+      "rtf": 0.3494,
+      "heapMb": 2.9,
+      "browserProcessCpuPct": 288.8
+    },
+    {
+      "modelId": "dpdfnet_hr",
+      "requestedBackend": "wasm",
+      "activeBackend": "wasm",
+      "fallbackReason": null,
+      "sampleRate": 48000,
+      "hopSize": 480,
+      "hopDurationMs": 10,
+      "totalHops": 300,
+      "avgHopMs": 3.219,
+      "p95HopMs": 6,
+      "rtf": 0.3219,
+      "heapMb": 4.3,
+      "browserProcessCpuPct": 323.6
+    },
+    {
+      "modelId": "fastenhancer",
+      "requestedBackend": "wasm",
+      "activeBackend": "wasm",
+      "fallbackReason": null,
+      "sampleRate": 48000,
+      "hopSize": 512,
+      "hopDurationMs": 10.67,
+      "totalHops": 281,
+      "avgHopMs": 1.797,
+      "p95HopMs": 3.2,
+      "rtf": 0.1684,
+      "heapMb": 6,
+      "browserProcessCpuPct": 406.3
+    },
+    {
+      "modelId": "stemgen_rt",
+      "requestedBackend": "webgpu",
+      "activeBackend": "failed",
+      "error": "page.evaluate: Error: WebGPU/Inference run timeout (>15s)\n    at http://127.0.0.1:44707/bench.html:61:54"
+    },
+    {
+      "modelId": "dpdfnet_hr",
+      "requestedBackend": "webgpu",
+      "activeBackend": "failed",
+      "error": "page.evaluate: Error: WebGPU/Inference run timeout (>15s)\n    at http://127.0.0.1:44707/bench.html:61:54"
+    },
+    {
+      "modelId": "fastenhancer",
+      "requestedBackend": "webgpu",
+      "activeBackend": "wasm",
+      "fallbackReason": "WebGPU init failed: no available backend found. ERR: [webgpu] Error: Failed to get GPU adapter. You may need to enable flag \"--enable-unsafe-webgpu\" if you are using Chrome.",
+      "sampleRate": 48000,
+      "hopSize": 512,
+      "hopDurationMs": 10.67,
+      "totalHops": 281,
+      "avgHopMs": 1.633,
+      "p95HopMs": 2.1,
+      "rtf": 0.1531,
+      "heapMb": 2.8,
+      "browserProcessCpuPct": 115.1
+    }
+  ]
+}

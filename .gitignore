@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-local-nc/
+models/
+.venv/
+test-audio/downloaded/
+test-audio/real/
+test-audio/synthetic/
+test-audio/*.webm
+test-audio/*.mp4
+benchmarks/results/*.wav
+.playwright-profile/
+__pycache__/
+*.pyc
+.DS_Store
+.env*
+*.log

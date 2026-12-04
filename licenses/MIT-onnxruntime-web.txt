@@ -1,0 +1,2 @@
+ONNX Runtime Web (1.31.1) - License: MIT
+Repository: https://github.com/Microsoft/onnxruntime.git

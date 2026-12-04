@@ -1,0 +1,28 @@
+{
+  "name": "clearspeech-local",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "description": "Local, open-source Manifest V3 browser extension for near-real-time background music removal/reduction from video tab audio while preserving spoken dialogue.",
+  "scripts": {
+    "fetch-models": "uv run --with onnx --with onnxruntime --with numpy python3 scripts/fetch_models.py",
+    "prepare-audio": "uv run --with numpy --with scipy python3 scripts/prepare_test_audio.py",
+    "build": "node scripts/build-extension.mjs --mode=permissive",
+    "build:local-nc": "node scripts/build-extension.mjs --mode=local-nc",
+    "test": "vitest run tests/*.test.ts",
+    "bench": "uv run --with onnxruntime --with numpy --with scipy python3 benchmarks/evaluate_models.py && node benchmarks/bench_browser.mjs",
+    "test:e2e": "node tests/e2e/extension.spec.mjs"
+  },
+  "dependencies": {
+    "onnxruntime-web": "^1.24.3"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.14",
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.28.0",
+    "playwright": "^1.52.0",
+    "typescript": "^5.8.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,346 @@
+import {
+  createInitialState,
+  evaluateCapturedTabUpdate,
+  extractOrigin,
+  isRestrictedTabUrl,
+  type ExtensionState,
+} from './lifecycle';
+import type { ExecutionBackend, ModelId } from '../worker/engines/types';
+
+let state: ExtensionState = createInitialState();
+let offscreenCreating: Promise<void> | null = null;
+const OFFSCREEN_URL = 'offscreen.html';
+
+async function loadPersistedPrefs(): Promise<void> {
+  const stored = await chrome.storage.local.get([
+    'modelId',
+    'backend',
+    'wetMix',
+    'stemgenLicenseAccepted',
+    'language',
+  ]);
+  if (stored.modelId === 'stemgen_rt' || stored.modelId === 'dpdfnet_hr' || stored.modelId === 'fastenhancer') {
+    state.modelId = stored.modelId;
+  }
+  if (stored.backend === 'wasm' || stored.backend === 'webgpu') {
+    state.backend = stored.backend;
+  }
+  if (typeof stored.wetMix === 'number') {
+    state.wetMix = Math.max(0, Math.min(1, stored.wetMix));
+  }
+  if (typeof stored.stemgenLicenseAccepted === 'boolean') {
+    state.stemgenLicenseAccepted = stored.stemgenLicenseAccepted;
+  }
+  if (stored.language === 'ar' || stored.language === 'en') {
+    state.language = stored.language;
+  }
+  // Never leave StemgenRT active if license not accepted
+  if (state.modelId === 'stemgen_rt' && !state.stemgenLicenseAccepted) {
+    state.modelId = 'dpdfnet_hr';
+  }
+}
+
+const prefsReady = loadPersistedPrefs();
+
+async function ensureOffscreen(): Promise<void> {
+  const contexts = await chrome.runtime.getContexts({
+    contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+  });
+  if (contexts.length > 0) return;
+  if (offscreenCreating) {
+    await offscreenCreating;
+    return;
+  }
+  offscreenCreating = chrome.offscreen
+    .createDocument({
+      url: OFFSCREEN_URL,
+      reasons: [chrome.offscreen.Reason.USER_MEDIA, chrome.offscreen.Reason.AUDIO_PLAYBACK],
+      justification: 'Capture active tab audio and run local neural speech/music separation.',
+    })
+    .finally(() => {
+      offscreenCreating = null;
+    });
+  await offscreenCreating;
+}
+
+async function closeOffscreenIfOpen(): Promise<void> {
+  try {
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+    });
+    if (contexts.length > 0) {
+      await chrome.offscreen.closeDocument();
+    }
+  } catch {
+    // Ignore if already closed
+  }
+}
+
+function broadcastState(): void {
+  chrome.runtime.sendMessage({ type: 'STATE_UPDATE', state }).catch(() => {});
+}
+
+async function stopCapture(reason: string): Promise<void> {
+  try {
+    await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP' }).catch(() => {});
+  } finally {
+    await closeOffscreenIfOpen();
+    state.active = false;
+    state.capturedTabId = null;
+    state.capturedOrigin = null;
+    state.capturedTitle = null;
+    state.status = 'idle';
+    state.stopReason = reason;
+    state.measuredLatencyMs = null;
+    state.measuredDelaySamples = null;
+    state.underruns = 0;
+    state.heapMb = null;
+    state.telemetry = null;
+    broadcastState();
+  }
+}
+
+async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; error?: string }> {
+  await prefsReady;
+  if (!tab.id) {
+    return { ok: false, error: 'NO_ACTIVE_TAB' };
+  }
+  if (isRestrictedTabUrl(tab.url)) {
+    state.status = 'error';
+    state.error = 'RESTRICTED_PAGE';
+    broadcastState();
+    return { ok: false, error: 'RESTRICTED_PAGE' };
+  }
+  if (state.modelId === 'stemgen_rt' && !state.stemgenLicenseAccepted) {
+    state.status = 'error';
+    state.error = 'NC_LICENSE_REQUIRED';
+    broadcastState();
+    return { ok: false, error: 'NC_LICENSE_REQUIRED' };
+  }
+
+  if (state.active) {
+    await stopCapture('restarting');
+  }
+
+  state.status = 'starting';
+  state.error = null;
+  state.stopReason = null;
+  broadcastState();
+
+  try {
+    const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+    await ensureOffscreen();
+
+    const resp = await chrome.runtime.sendMessage({
+      type: 'OFFSCREEN_START',
+      streamId,
+      modelId: state.modelId,
+      backend: state.backend,
+      bypass: state.bypass,
+      wetMix: state.wetMix,
+    });
+
+    if (!resp?.ok) {
+      throw new Error(resp?.error || 'OFFSCREEN_START_FAILED');
+    }
+
+    state.active = true;
+    state.capturedTabId = tab.id;
+    state.capturedOrigin = extractOrigin(tab.url);
+    state.capturedTitle = tab.title ?? 'Active Tab';
+    state.status = 'active';
+    state.error = null;
+    broadcastState();
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await closeOffscreenIfOpen();
+    state.active = false;
+    state.capturedTabId = null;
+    state.capturedOrigin = null;
+    state.capturedTitle = null;
+    state.status = 'error';
+    state.error = msg;
+    broadcastState();
+    return { ok: false, error: msg };
+  }
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (state.active && state.capturedTabId === tabId) {
+    void stopCapture('tab_closed');
+  }
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const decision = evaluateCapturedTabUpdate(state, tabId, changeInfo, tab);
+  if (decision.action === 'ignore') return;
+  if (decision.action === 'stop') {
+    void stopCapture(decision.reason);
+    return;
+  }
+  if (decision.title && decision.title !== state.capturedTitle) {
+    state.capturedTitle = decision.title;
+    broadcastState();
+  }
+  if (decision.softReset) {
+    chrome.runtime.sendMessage({ type: 'OFFSCREEN_SOFT_RESET' }).catch(() => {});
+  }
+});
+
+const VALID_MODELS = new Set<ModelId>(['stemgen_rt', 'dpdfnet_hr', 'fastenhancer']);
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id) return false;
+  if (!msg || typeof msg !== 'object') return false;
+
+  (async () => {
+    await prefsReady;
+
+    if (msg.type === 'GET_STATE') {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      sendResponse({
+        state,
+        currentTab: activeTab
+          ? { id: activeTab.id ?? null, title: activeTab.title ?? '', url: activeTab.url }
+          : null,
+      });
+      return;
+    }
+
+    if (msg.type === 'START_CAPTURE') {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (!activeTab) {
+        sendResponse({ ok: false, error: 'NO_ACTIVE_TAB' });
+        return;
+      }
+      const res = await startCaptureOnTab(activeTab);
+      sendResponse({ ...res, state });
+      return;
+    }
+
+    if (msg.type === 'MOVE_CAPTURE') {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (!activeTab) {
+        sendResponse({ ok: false, error: 'NO_ACTIVE_TAB' });
+        return;
+      }
+      const res = await startCaptureOnTab(activeTab);
+      sendResponse({ ...res, state });
+      return;
+    }
+
+    if (msg.type === 'STOP_CAPTURE') {
+      await stopCapture('user_stopped');
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'SET_BYPASS') {
+      state.bypass = Boolean(msg.bypass);
+      if (state.active) {
+        await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_BYPASS', bypass: state.bypass }).catch(() => {});
+      }
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'SET_WET_MIX') {
+      const raw = Number(msg.wetMix);
+      if (!Number.isFinite(raw)) {
+        sendResponse({ ok: false, error: 'INVALID_WET_MIX', state });
+        return;
+      }
+      state.wetMix = Math.max(0, Math.min(1, raw));
+      await chrome.storage.local.set({ wetMix: state.wetMix });
+      if (state.active) {
+        await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_WET_MIX', wetMix: state.wetMix }).catch(() => {});
+      }
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'ACCEPT_STEMGEN_LICENSE') {
+      state.stemgenLicenseAccepted = true;
+      await chrome.storage.local.set({ stemgenLicenseAccepted: true });
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'SET_MODEL') {
+      const nextModel = msg.modelId as ModelId;
+      if (!VALID_MODELS.has(nextModel)) {
+        sendResponse({ ok: false, error: 'INVALID_MODEL', state });
+        return;
+      }
+      if (nextModel === 'stemgen_rt' && !state.stemgenLicenseAccepted) {
+        sendResponse({ ok: false, error: 'NC_LICENSE_REQUIRED', state });
+        return;
+      }
+      state.modelId = nextModel;
+      await chrome.storage.local.set({ modelId: nextModel });
+      if (state.active) {
+        const resp = await chrome.runtime
+          .sendMessage({ type: 'OFFSCREEN_SWITCH_ENGINE', modelId: state.modelId, backend: state.backend })
+          .catch(() => ({ ok: false, error: 'SWITCH_FAILED' }));
+        if (!resp?.ok) {
+          state.status = 'error';
+          state.error = resp?.error || 'SWITCH_FAILED';
+        }
+      }
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'SET_BACKEND') {
+      if (msg.backend !== 'wasm') {
+        sendResponse({ ok: false, error: 'WEBGPU_DISABLED', state });
+        return;
+      }
+      state.backend = 'wasm' as ExecutionBackend;
+      await chrome.storage.local.set({ backend: state.backend });
+      if (state.active) {
+        await chrome.runtime
+          .sendMessage({ type: 'OFFSCREEN_SWITCH_ENGINE', modelId: state.modelId, backend: state.backend })
+          .catch(() => {});
+      }
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'SET_LANGUAGE') {
+      state.language = msg.language === 'en' ? 'en' : 'ar';
+      await chrome.storage.local.set({ language: state.language });
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'OFFSCREEN_STATUS') {
+      if (msg.telemetry) state.telemetry = msg.telemetry;
+      if (typeof msg.measuredLatencyMs === 'number') state.measuredLatencyMs = msg.measuredLatencyMs;
+      if (typeof msg.measuredDelaySamples === 'number') state.measuredDelaySamples = msg.measuredDelaySamples;
+      if (typeof msg.underruns === 'number') state.underruns = msg.underruns;
+      if (typeof msg.heapMb === 'number') state.heapMb = msg.heapMb;
+      if (msg.error) {
+        await stopCapture('stream_error');
+        state.status = 'error';
+        state.error = String(msg.error);
+      }
+      broadcastState();
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'OFFSCREEN_KEEPALIVE') {
+      sendResponse({ ok: true });
+    }
+  })();
+
+  return true;
+});

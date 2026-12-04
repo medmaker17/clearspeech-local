@@ -1,0 +1,46 @@
+{
+  "browser": "Brave 157 (Chromium MV3)",
+  "engines": {
+    "stemgen_rt": {
+      "totalHops": 475,
+      "avgInferMs": 1.006,
+      "p95InferMs": 1.3,
+      "rtf": 0.3466,
+      "measuredLatencyMs": 29,
+      "underruns": 0,
+      "heapMb": 2.6
+    },
+    "dpdfnet_hr": {
+      "totalHops": 111,
+      "avgInferMs": 5.654,
+      "p95InferMs": 7.9,
+      "rtf": 0.5654,
+      "measuredLatencyMs": 70.7,
+      "underruns": 0,
+      "heapMb": 2.8
+    },
+    "fastenhancer": {
+      "totalHops": 106,
+      "avgInferMs": 3.013,
+      "p95InferMs": 3.4,
+      "rtf": 0.2825,
+      "measuredLatencyMs": 21.3,
+      "underruns": 0,
+      "heapMb": 3.1
+    }
+  },
+  "checks": {
+    "bilingualRtlLtr": true,
+    "ncConsentGateBlocked": true,
+    "ncConsentAccepted": true,
+    "videoStayedUnmutedAndPlaying": true,
+    "instantBypassAndDryWet": true,
+    "tabPinningAcrossSwitch": true,
+    "sameOriginSpaAndFullNav": true,
+    "crossOriginAutoStop": true,
+    "manualStop": true,
+    "zeroServiceWorkerErrors": true,
+    "permissiveBundleLoadsCleanly": true
+  },
+  "extensionId": "icahbmgefneihmagiochchmnneigeeob"
+}

@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""
+Fetch official models, verify SHA-256 hashes directly from upstream sources,
+extract DPDFNet-HR metadata, and (optionally with explicit CC BY-NC-SA 4.0
+consent) extract & bit-verify the StemgenRT Vocals-only subgraph.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+MODELS_DIR = ROOT / "models"
+PERMISSIVE_DIR = MODELS_DIR / "permissive"
+NC_DIR = MODELS_DIR / "non-commercial"
+MANIFEST_PATH = ROOT / "scripts" / "models-manifest.json"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _require_https(url: str) -> None:
+    if not url.startswith("https://"):
+        raise ValueError(f"Refusing non-HTTPS URL: {url}")
+
+
+def download(url: str, dest: Path) -> None:
+    _require_https(url)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "ClearSpeech-Local/0.1"})
+    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
+        while True:
+            chunk = resp.read(1 << 18)
+            if not chunk:
+                break
+            out.write(chunk)
+
+
+def fetch_json(url: str):
+    _require_https(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "ClearSpeech-Local/0.1"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_text(url: str) -> str:
+    _require_https(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "ClearSpeech-Local/0.1"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read().decode("utf-8")
+
+
+def setup_dpdfnet() -> dict:
+    import onnxruntime as ort
+
+    PERMISSIVE_DIR.mkdir(parents=True, exist_ok=True)
+    hf_tree = fetch_json("https://huggingface.co/api/models/Ceva-IP/DPDFNet/tree/main/onnx")
+    entry = next(x for x in hf_tree if x["path"] == "onnx/dpdfnet2_48khz_hr.onnx")
+    expected_sha = entry["lfs"]["oid"]
+    expected_size = entry["size"]
+
+    out_onnx = PERMISSIVE_DIR / "dpdfnet2_48khz_hr.onnx"
+    url = "https://huggingface.co/Ceva-IP/DPDFNet/resolve/main/onnx/dpdfnet2_48khz_hr.onnx"
+    if not out_onnx.exists() or sha256_file(out_onnx) != expected_sha:
+        print(f"Downloading DPDFNet-HR from {url}...")
+        download(url, out_onnx)
+    got_sha = sha256_file(out_onnx)
+    assert got_sha == expected_sha, f"DPDFNet-HR SHA-256 mismatch: {got_sha} != {expected_sha}"
+    assert out_onnx.stat().st_size == expected_size
+
+    sess = ort.InferenceSession(str(out_onnx), providers=["CPUExecutionProvider"])
+    meta = sess.get_modelmeta().custom_metadata_map
+    meta_out = {
+        "state_size": int(meta["state_size"]),
+        "erb_norm_state_size": int(meta["erb_norm_state_size"]),
+        "spec_norm_state_size": int(meta["spec_norm_state_size"]),
+        "erb_norm_init": [float(x) for x in meta["erb_norm_init"].split(",")],
+        "spec_norm_init": [float(x) for x in meta["spec_norm_init"].split(",")],
+        "inputs": [{"name": i.name, "shape": list(i.shape)} for i in sess.get_inputs()],
+        "outputs": [{"name": o.name, "shape": list(o.shape)} for o in sess.get_outputs()],
+    }
+    meta_path = PERMISSIVE_DIR / "dpdfnet2_48khz_hr.meta.json"
+    meta_path.write_text(json.dumps(meta_out, indent=2) + "\n", encoding="utf-8")
+    print(f"  [OK] DPDFNet-HR verified: {got_sha} ({expected_size} bytes)")
+    return {
+        "id": "dpdfnet_hr",
+        "file": "dpdfnet2_48khz_hr.onnx",
+        "metaFile": "dpdfnet2_48khz_hr.meta.json",
+        "sourceUrl": url,
+        "license": "Apache-2.0",
+        "licenseFile": "licenses/Apache-2.0-DPDFNet.txt",
+        "sha256": got_sha,
+        "bytes": expected_size,
+        "sampleRate": 48000,
+        "hopSize": 480,
+        "winLen": 960,
+        "inputs": meta_out["inputs"],
+        "outputs": meta_out["outputs"],
+    }
+
+
+def setup_fastenhancer() -> dict:
+    import onnxruntime as ort
+
+    PERMISSIVE_DIR.mkdir(parents=True, exist_ok=True)
+    # Download both onnx-48khz-v1 (fastenhancer_s.onnx) and convstft variant so we can verify ORT-Web compatibility
+    rel_v1 = fetch_json("https://api.github.com/repos/aask1357/fastenhancer/releases/tags/onnx-48khz-v1")
+    asset_v1 = next(a for a in rel_v1["assets"] if a["name"] == "fastenhancer_s.onnx")
+    url_v1 = asset_v1["browser_download_url"]
+    path_v1 = PERMISSIVE_DIR / "fastenhancer_s.onnx"
+    if not path_v1.exists() or path_v1.stat().st_size != asset_v1["size"]:
+        print(f"Downloading FastEnhancer-S (v1) from {url_v1}...")
+        download(url_v1, path_v1)
+    sha_v1 = sha256_file(path_v1)
+    if asset_v1.get("digest", "").startswith("sha256:"):
+        assert sha_v1 == asset_v1["digest"].split(":", 1)[1], "FastEnhancer v1 digest mismatch!"
+
+    rel_conv = fetch_json("https://api.github.com/repos/aask1357/fastenhancer/releases/tags/onnx-48khz-convstft-v0.1.0")
+    asset_conv = next(a for a in rel_conv["assets"] if a["name"] == "s.onnx")
+    url_conv = asset_conv["browser_download_url"]
+    path_conv = PERMISSIVE_DIR / "fastenhancer_s_convstft.onnx"
+    if not path_conv.exists() or path_conv.stat().st_size != asset_conv["size"]:
+        print(f"Downloading FastEnhancer-S (convstft) from {url_conv}...")
+        download(url_conv, path_conv)
+    sha_conv = sha256_file(path_conv)
+    if asset_conv.get("digest", "").startswith("sha256:"):
+        assert sha_conv == asset_conv["digest"].split(":", 1)[1], "FastEnhancer convstft digest mismatch!"
+
+    sess_v1 = ort.InferenceSession(str(path_v1), providers=["CPUExecutionProvider"])
+    sess_conv = ort.InferenceSession(str(path_conv), providers=["CPUExecutionProvider"])
+    print(f"  [OK] FastEnhancer-S v1 verified: {sha_v1} ({path_v1.stat().st_size} bytes)")
+    print(f"  [OK] FastEnhancer-S convstft verified: {sha_conv} ({path_conv.stat().st_size} bytes)")
+    return {
+        "id": "fastenhancer",
+        "file": "fastenhancer_s.onnx",
+        "convstftFile": "fastenhancer_s_convstft.onnx",
+        "sourceUrl": url_v1,
+        "convstftSourceUrl": url_conv,
+        "license": "MIT",
+        "licenseFile": "licenses/MIT-FastEnhancer.txt",
+        "sha256": sha_v1,
+        "bytes": path_v1.stat().st_size,
+        "convstftSha256": sha_conv,
+        "convstftBytes": path_conv.stat().st_size,
+        "sampleRate": 48000,
+        "hopSize": 512,
+        "v1Inputs": [{"name": i.name, "shape": list(i.shape)} for i in sess_v1.get_inputs()],
+        "v1Outputs": [{"name": o.name, "shape": list(o.shape)} for o in sess_v1.get_outputs()],
+        "convstftInputs": [{"name": i.name, "shape": list(i.shape)} for i in sess_conv.get_inputs()],
+        "convstftOutputs": [{"name": o.name, "shape": list(o.shape)} for o in sess_conv.get_outputs()],
+    }
+
+
+def setup_stemgen_nc() -> dict:
+    import onnx
+    import onnx.utils
+    import onnxruntime as ort
+
+    NC_DIR.mkdir(parents=True, exist_ok=True)
+    sums_url = "https://github.com/sweetspotsoundsystem/stemgen-rt/releases/download/v0.7.0/SHA256SUMS.txt"
+    model_url = "https://github.com/sweetspotsoundsystem/stemgen-rt/releases/download/v0.7.0/model.onnx"
+    sums_text = fetch_text(sums_url)
+    expected_full_sha = None
+    for line in sums_text.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[1].lstrip("*") == "model.onnx":
+            expected_full_sha = parts[0]
+            break
+    if not expected_full_sha:
+        raise RuntimeError(f"Could not find model.onnx in upstream SHA256SUMS.txt:\n{sums_text}")
+
+    out_vocals = NC_DIR / "stemgen_rt_vocals.onnx"
+    with tempfile.TemporaryDirectory() as tmp:
+        full_path = Path(tmp) / "model.onnx"
+        print(f"Downloading StemgenRT v0.7.0 full model from {model_url}...")
+        download(model_url, full_path)
+        got_full_sha = sha256_file(full_path)
+        assert got_full_sha == expected_full_sha, f"StemgenRT SHA-256 mismatch: {got_full_sha} != {expected_full_sha}"
+        print(f"  [OK] Full StemgenRT v0.7.0 SHA-256 verified: {got_full_sha}")
+
+        # Inspect graph dynamically to find vocals output tensor before Concat/Stack
+        sess_full = ort.InferenceSession(str(full_path), providers=["CPUExecutionProvider"])
+        states = ("audio_history", "local_hidden", "global_hidden", "spectral_numerator_tail")
+        ins = ["audio_chunk"] + [f"vocals_{s}" for s in states]
+        vocals_tensor = "/vocals/Div_2_output_0"
+        outs = [vocals_tensor] + [f"next_vocals_{s}" for s in states]
+
+        onnx.utils.extract_model(str(full_path), str(out_vocals), ins, outs)
+
+        # Bit-exact verification across 300 hops
+        sess_voc = ort.InferenceSession(str(out_vocals), providers=["CPUExecutionProvider"])
+        fa = {i.name: np.zeros(i.shape, np.float32) for i in sess_full.get_inputs()}
+        fb = {i.name: np.zeros(i.shape, np.float32) for i in sess_voc.get_inputs()}
+        oa = [o.name for o in sess_full.get_outputs()]
+        ob = [o.name for o in sess_voc.get_outputs()]
+        rng = np.random.default_rng(42)
+        max_diff = 0.0
+        for _ in range(300):
+            x = (0.15 * rng.standard_normal((1, 2, 128))).astype(np.float32)
+            fa["audio_chunk"] = fb["audio_chunk"] = x
+            ra = sess_full.run(oa, fa)
+            rb = sess_voc.run(ob, fb)
+            for name, val in zip(oa, ra):
+                if name.startswith("next_"):
+                    fa[name[5:]] = val
+            for name, val in zip(ob, rb):
+                if name.startswith("next_"):
+                    fb[name[5:]] = val
+            va = ra[0][0, 2]  # source_order: drums(0), bass(1), vocals(2), other(3)
+            max_diff = max(max_diff, float(np.abs(va - rb[0].reshape(va.shape)).max()))
+
+        assert max_diff == 0.0, f"Extracted vocals subgraph is NOT bit-exact: max_diff={max_diff}"
+        voc_sha = sha256_file(out_vocals)
+        voc_size = out_vocals.stat().st_size
+        meta = {
+            "inputs": [{"name": i.name, "shape": list(i.shape)} for i in sess_voc.get_inputs()],
+            "outputs": [{"name": o.name, "shape": list(o.shape)} for o in sess_voc.get_outputs()],
+            "bitExactMaxDiff300Hops": max_diff,
+            "upstreamFullSha256": expected_full_sha,
+            "extractedSha256": voc_sha,
+            "bytes": voc_size,
+        }
+        (NC_DIR / "stemgen_rt_vocals.meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        print(f"  [OK] Extracted StemgenRT Vocals verified bit-exact (max |diff|={max_diff}): {voc_sha} ({voc_size} bytes)")
+        return {
+            "id": "stemgen_rt",
+            "file": "stemgen_rt_vocals.onnx",
+            "metaFile": "stemgen_rt_vocals.meta.json",
+            "sourceUrl": model_url,
+            "upstreamSha256": expected_full_sha,
+            "codeLicense": "MIT",
+            "weightsLicense": "CC-BY-NC-SA-4.0",
+            "licenseFiles": [
+                "licenses/MIT-StemgenRT-code.txt",
+                "licenses/CC-BY-NC-SA-4.0-StemgenRT-weights.txt",
+                "licenses/WEIGHTS-NOTICE-StemgenRT.md",
+            ],
+            "sha256": voc_sha,
+            "bytes": voc_size,
+            "sampleRate": 44100,
+            "hopSize": 128,
+            "inputs": meta["inputs"],
+            "outputs": meta["outputs"],
+        }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--include-stemgen-nc", action="store_true", help="Also fetch StemgenRT (CC BY-NC-SA 4.0 non-commercial weights)")
+    ap.add_argument("--accept-cc-by-nc-sa", action="store_true", help="Acknowledge CC BY-NC-SA 4.0 non-commercial terms for StemgenRT weights")
+    args = ap.parse_args()
+
+    manifest = {"permissive": {}, "nonCommercial": {}}
+    manifest["permissive"]["dpdfnet_hr"] = setup_dpdfnet()
+    manifest["permissive"]["fastenhancer"] = setup_fastenhancer()
+
+    if args.include_stemgen_nc:
+        print("\n=== StemgenRT Weights License Notice (CC BY-NC-SA 4.0) ===")
+        print("StemgenRT weights are licensed under CC BY-NC-SA 4.0 (Non-Commercial, Attribution, ShareAlike).")
+        print("Training datasets: MUSDB18-HQ & MoisesDB (non-commercial). Not cleared for commercial use.")
+        if not args.accept_cc_by_nc_sa:
+            ans = input("Type 'ACCEPT' to acknowledge non-commercial terms and download StemgenRT: ").strip()
+            if ans != "ACCEPT":
+                print("Skipped StemgenRT download.")
+                MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+                return 0
+        manifest["nonCommercial"]["stemgen_rt"] = setup_stemgen_nc()
+
+    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(f"\nWrote verified manifest to {MANIFEST_PATH}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

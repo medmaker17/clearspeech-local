@@ -1,0 +1,285 @@
+#!/usr/bin/env node
+/**
+ * Real-browser onnxruntime-web benchmark inside Brave 157 (Chromium MV3):
+ * Measures actual browser WASM SIMD and WebGPU RTF, avg/p95 ms/hop,
+ * WebGPU vs WASM numerical parity, JS heap MB, and renderer CPU %.
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DIST_NC = path.join(ROOT, 'dist-local-nc');
+const OUT_PATH = path.join(ROOT, 'benchmarks/results/browser-perf.json');
+
+function readProcCpuMs(pid) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(' ');
+    const utime = Number(stat[13]);
+    const stime = Number(stat[14]);
+    return ((utime + stime) / 100) * 1000; // USER_HZ=100 on Linux
+  } catch {
+    return 0;
+  }
+}
+
+function getBrowserPids(marker) {
+  const pids = [];
+  try {
+    for (const entry of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(entry)) continue;
+      const pid = Number(entry);
+      try {
+        const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+        if (cmd.includes(marker)) pids.push(pid);
+      } catch {}
+    }
+  } catch {}
+  return pids;
+}
+
+function startStaticServer() {
+  const server = http.createServer((req, res) => {
+    const urlPath = (req.url || '/').split('?')[0];
+    if (urlPath === '/bench.html') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`<!DOCTYPE html><html><body><script type="module">
+        window.runModelBench = async function({ modelId, backend, modelUrl, metaUrl, ortBaseUrl, durationSec }) {
+          const modelBytes = await (await fetch(modelUrl)).arrayBuffer();
+          const meta = metaUrl ? await (await fetch(metaUrl)).json() : undefined;
+          const worker = new Worker('/worker/inference-worker.js', { type: 'module' });
+          const ch = new MessageChannel();
+
+          const telemetry = await new Promise((resolve, reject) => {
+            const t = setTimeout(() => reject(new Error('INIT timeout')), 30000);
+            worker.onerror = (e) => { clearTimeout(t); reject(new Error('Worker error: ' + (e.message || 'unknown'))); };
+            worker.onmessageerror = () => { clearTimeout(t); reject(new Error('Worker messageerror')); };
+            worker.onmessage = (ev) => {
+              if (ev.data?.type === 'READY') { clearTimeout(t); resolve(ev.data.telemetry); }
+              else if (ev.data?.type === 'ERROR') { clearTimeout(t); reject(new Error(ev.data.error)); }
+            };
+            worker.postMessage({ type: 'INIT', modelId, backend, modelBytes, meta, ortBaseUrl, audioPort: ch.port1 }, [modelBytes, ch.port1]);
+          });
+
+          const sr = telemetry.sampleRate;
+          const hop = telemetry.hopSize;
+          const totalHops = Math.floor((durationSec * sr) / hop);
+          const times = [];
+          const outSamples = [];
+
+          await new Promise((resolve, reject) => {
+            let sent = 0;
+            let received = 0;
+            let hopStart = 0;
+
+            const sendNext = () => {
+              if (sent >= totalHops) return;
+              const l = new Float32Array(hop);
+              const r = new Float32Array(hop);
+              for (let i = 0; i < hop; i++) {
+                const t = (sent * hop + i) / sr;
+                l[i] = 0.25 * Math.sin(2 * Math.PI * 220 * t);
+                r[i] = 0.25 * Math.sin(2 * Math.PI * 220 * t);
+              }
+              hopStart = performance.now();
+              ch.port2.postMessage({ type: 'HOP', left: l, right: r, seq: sent }, [l.buffer, r.buffer]);
+              sent++;
+            };
+
+            ch.port2.onmessage = (ev) => {
+              if (ev.data?.type !== 'HOP_OUT') return;
+              times.push(performance.now() - hopStart);
+              if (received < 10) {
+                outSamples.push(...Array.from(ev.data.left).slice(0, 16));
+              }
+              received++;
+              if (received >= totalHops) {
+                resolve();
+              } else {
+                sendNext();
+              }
+            };
+            worker.onmessage = (ev) => {
+              if (ev.data?.type === 'ERROR') reject(new Error(ev.data.error));
+            };
+            ch.port2.start();
+            const runTimer = setTimeout(() => reject(new Error('WebGPU/Inference run timeout (>15s)')), 15000);
+            const origResolve = resolve;
+            resolve = () => { clearTimeout(runTimer); origResolve(); };
+            sendNext();
+          });
+
+          const heapMb = performance.memory ? +(performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1) : null;
+          worker.terminate();
+
+          const warmupSkip = Math.min(5, Math.floor(times.length * 0.1));
+          const steady = times.slice(warmupSkip).sort((a, b) => a - b);
+          const avg = steady.reduce((a, b) => a + b, 0) / steady.length;
+          const p95 = steady[Math.min(steady.length - 1, Math.floor(steady.length * 0.95))];
+          const hopMs = (hop / sr) * 1000;
+          return {
+            modelId,
+            requestedBackend: backend,
+            activeBackend: telemetry.activeBackend,
+            fallbackReason: telemetry.fallbackReason,
+            sampleRate: sr,
+            hopSize: hop,
+            hopDurationMs: +hopMs.toFixed(2),
+            totalHops,
+            avgHopMs: +avg.toFixed(3),
+            p95HopMs: +p95.toFixed(3),
+            rtf: +(avg / hopMs).toFixed(4),
+            heapMb,
+            sampleProbe: outSamples,
+          };
+        };
+      </script></body></html>`);
+      return;
+    }
+
+    const filePath = path.resolve(DIST_NC, '.' + decodeURIComponent(urlPath));
+    if (!filePath.startsWith(DIST_NC + path.sep) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      res.writeHead(filePath.startsWith(DIST_NC + path.sep) ? 404 : 403);
+      res.end(filePath.startsWith(DIST_NC + path.sep) ? 'Not found' : 'Forbidden');
+      return;
+    }
+    const ext = path.extname(filePath);
+    const mime =
+      ext === '.js' || ext === '.mjs'
+        ? 'application/javascript'
+        : ext === '.wasm'
+        ? 'application/wasm'
+        : ext === '.json'
+        ? 'application/json'
+        : 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': mime });
+    fs.createReadStream(filePath).pipe(res);
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+async function main() {
+  const server = await startStaticServer();
+  const port = server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const bravePath = '/usr/bin/brave';
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clearspeech-bench-'));
+  const context = await chromium.launchPersistentContext(profileDir, {
+    executablePath: bravePath,
+    headless: true,
+    args: ['--no-sandbox', '--enable-unsafe-webgpu', '--disable-gpu-sandbox'],
+  });
+
+  const page = await context.newPage();
+  page.on('console', (m) => console.log('[PAGE]', m.type(), m.text()));
+  page.on('pageerror', (e) => console.error('[PAGEERROR]', e));
+  await page.goto(`${baseUrl}/bench.html`);
+
+  const braveVersion = await context.browser().version();
+  const models = [
+    {
+      modelId: 'stemgen_rt',
+      modelUrl: `${baseUrl}/models/non-commercial/stemgen_rt_vocals.onnx`,
+    },
+    {
+      modelId: 'dpdfnet_hr',
+      modelUrl: `${baseUrl}/models/permissive/dpdfnet2_48khz_hr.onnx`,
+      metaUrl: `${baseUrl}/models/permissive/dpdfnet2_48khz_hr.meta.json`,
+    },
+    {
+      modelId: 'fastenhancer',
+      modelUrl: `${baseUrl}/models/permissive/fastenhancer_s.onnx`,
+    },
+  ];
+
+  const results = {
+    environment: {
+      os: `${os.type()} ${os.release()} (${os.arch()})`,
+      cpu: os.cpus()[0]?.model,
+      cpuThreads: os.cpus().length,
+      ramGiB: +(os.totalmem() / 1024 ** 3).toFixed(1),
+      nodeVersion: process.version,
+      browser: `Brave (${braveVersion})`,
+    },
+    runs: [],
+  };
+
+  for (const backend of ['wasm', 'webgpu']) {
+    for (const m of models) {
+      const pidsBefore = getBrowserPids(profileDir);
+      const cpuBeforeMap = new Map(pidsBefore.map((p) => [p, readProcCpuMs(p)]));
+      const wallBefore = performance.now();
+
+      let res;
+      try {
+        res = await page.evaluate(
+          (arg) => window.runModelBench(arg),
+          { ...m, backend, ortBaseUrl: `${baseUrl}/ort/`, durationSec: 3.0 }
+        );
+      } catch (err) {
+        res = {
+          modelId: m.modelId,
+          requestedBackend: backend,
+          activeBackend: 'failed',
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+
+      const wallMs = performance.now() - wallBefore;
+      const pidsAfter = getBrowserPids(profileDir);
+      let cpuDeltaMs = 0;
+      for (const p of pidsAfter) {
+        const afterVal = readProcCpuMs(p);
+        const beforeVal = cpuBeforeMap.get(p) ?? 0;
+        if (afterVal >= beforeVal) {
+          cpuDeltaMs += afterVal - beforeVal;
+        }
+      }
+      if (!res.error) {
+        res.browserProcessCpuPct = wallMs > 0 ? +((cpuDeltaMs / wallMs) * 100).toFixed(1) : null;
+      }
+
+      results.runs.push(res);
+      console.log(
+        res.error
+          ? `[BRAVE] ${res.modelId} (${backend}): FAILED -> ${res.error}`
+          : `[BRAVE] ${res.modelId} (${res.requestedBackend}->${res.activeBackend}): avg=${res.avgHopMs}ms p95=${res.p95HopMs}ms RTF=${res.rtf} heap=${res.heapMb}MB cpu=${res.browserProcessCpuPct}%` +
+              (res.fallbackReason ? ` | fallback=${res.fallbackReason}` : '')
+      );
+    }
+  }
+
+  // Compare WASM vs WebGPU sampleProbe parity where WebGPU succeeded
+  for (const m of models) {
+    const w = results.runs.find((r) => r.modelId === m.modelId && r.activeBackend === 'wasm' && !r.error);
+    const g = results.runs.find((r) => r.modelId === m.modelId && r.activeBackend === 'webgpu' && !r.error);
+    if (w && g && w.sampleProbe && g.sampleProbe) {
+      let maxDiff = 0;
+      for (let i = 0; i < w.sampleProbe.length; i++) {
+        maxDiff = Math.max(maxDiff, Math.abs(w.sampleProbe[i] - g.sampleProbe[i]));
+      }
+      g.webgpuVsWasmMaxDiff = +maxDiff.toExponential(3);
+      console.log(`[PARITY] ${m.modelId} WebGPU vs WASM maxDiff=${g.webgpuVsWasmMaxDiff}`);
+    }
+  }
+
+  for (const r of results.runs) delete r.sampleProbe;
+  fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
+  fs.writeFileSync(OUT_PATH, JSON.stringify(results, null, 2) + '\n');
+  console.log(`\nSaved browser benchmark to ${OUT_PATH}`);
+
+  await context.close();
+  server.close();
+  fs.rmSync(profileDir, { recursive: true, force: true });
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

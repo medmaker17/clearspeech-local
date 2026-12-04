@@ -1,0 +1,118 @@
+import type { ExecutionBackend, ModelId, WorkerTelemetry } from '../worker/engines/types';
+
+export interface ExtensionState {
+  active: boolean;
+  capturedTabId: number | null;
+  capturedOrigin: string | null;
+  capturedTitle: string | null;
+  modelId: ModelId;
+  backend: ExecutionBackend;
+  bypass: boolean;
+  wetMix: number;
+  stemgenLicenseAccepted: boolean;
+  status: 'idle' | 'starting' | 'active' | 'error';
+  error: string | null;
+  stopReason: string | null;
+  measuredLatencyMs: number | null;
+  measuredDelaySamples: number | null;
+  underruns: number;
+  heapMb: number | null;
+  telemetry: WorkerTelemetry | null;
+  language: 'ar' | 'en';
+}
+
+export function createInitialState(): ExtensionState {
+  return {
+    active: false,
+    capturedTabId: null,
+    capturedOrigin: null,
+    capturedTitle: null,
+    modelId: 'dpdfnet_hr',
+    backend: 'wasm',
+    bypass: false,
+    wetMix: 1.0,
+    stemgenLicenseAccepted: false,
+    status: 'idle',
+    error: null,
+    stopReason: null,
+    measuredLatencyMs: null,
+    measuredDelaySamples: null,
+    underruns: 0,
+    heapMb: null,
+    telemetry: null,
+    language: 'ar',
+  };
+}
+
+export function isRestrictedTabUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  return (
+    lower.startsWith('chrome://') ||
+    lower.startsWith('edge://') ||
+    lower.startsWith('brave://') ||
+    lower.startsWith('chrome-extension://') ||
+    lower.startsWith('extension://') ||
+    lower.startsWith('about:') ||
+    lower.startsWith('view-source:') ||
+    lower.startsWith('https://chromewebstore.google.com') ||
+    lower.startsWith('https://chrome.google.com/webstore') ||
+    lower.startsWith('https://microsoftedge.microsoft.com/addons')
+  );
+}
+
+export function extractOrigin(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+export type TabUpdateAction =
+  | { action: 'ignore' }
+  | { action: 'keep'; title?: string; softReset?: boolean }
+  | { action: 'stop'; reason: 'cross_origin_navigation' };
+
+/**
+ * Pure decision function for chrome.tabs.onUpdated on the captured tab.
+ * Empirical testing in Brave 157 showed `activeTab` alone does not guarantee
+ * `tab.url` visibility across all invocation paths, so minimal read-only `"tabs"`
+ * permission is used strictly in RAM for `capturedTabId` origin comparison and
+ * tab title display (never stored or transmitted).
+ */
+export function evaluateCapturedTabUpdate(
+  state: Pick<ExtensionState, 'active' | 'capturedTabId' | 'capturedOrigin'>,
+  tabId: number,
+  changeInfo: { status?: string; url?: string; title?: string },
+  tab: { url?: string; title?: string }
+): TabUpdateAction {
+  if (!state.active || state.capturedTabId !== tabId) {
+    return { action: 'ignore' };
+  }
+
+  const candidateUrl = changeInfo.url ?? tab.url;
+  if (candidateUrl) {
+    const newOrigin = extractOrigin(candidateUrl);
+    if (newOrigin && state.capturedOrigin && newOrigin !== state.capturedOrigin) {
+      return { action: 'stop', reason: 'cross_origin_navigation' };
+    }
+    return {
+      action: 'keep',
+      title: tab.title ?? changeInfo.title,
+      softReset: changeInfo.status === 'complete',
+    };
+  }
+
+  // activeTab revokes `tab.url` immediately when navigating cross-origin
+  if (state.capturedOrigin !== null && (changeInfo.status === 'loading' || changeInfo.status === 'complete')) {
+    return { action: 'stop', reason: 'cross_origin_navigation' };
+  }
+
+  if (tab.title || changeInfo.title) {
+    return { action: 'keep', title: tab.title ?? changeInfo.title, softReset: false };
+  }
+
+  return { action: 'ignore' };
+}

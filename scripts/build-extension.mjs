@@ -1,17 +1,85 @@
 #!/usr/bin/env node
 import * as esbuild from 'esbuild';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const modeArg = process.argv.find((a) => a.startsWith('--mode='));
-const mode = modeArg ? modeArg.split('=')[1] : 'permissive';
+
+function getArg(prefix) {
+  const found = process.argv.find((a) => a.startsWith(prefix));
+  return found ? found.slice(prefix.length) : null;
+}
+
+const mode = getArg('--mode=') ?? 'permissive';
 if (mode !== 'permissive' && mode !== 'local-nc') {
   throw new Error(`Invalid --mode=${mode}. Expected permissive or local-nc.`);
 }
 
-const outDir = path.join(ROOT, mode === 'permissive' ? 'dist' : 'dist-local-nc');
+const modelsDir = path.resolve(ROOT, getArg('--models-dir=') ?? 'models');
+const outDir = path.resolve(ROOT, getArg('--out-dir=') ?? (mode === 'permissive' ? 'dist' : 'dist-local-nc'));
+const manifestPath = path.join(ROOT, 'scripts/models-manifest.json');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+function assertFileValid(filePath, expectedSha256, setupHint) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Missing required model file: ${filePath}\nRun: ${setupHint}`);
+  }
+  const stat = fs.statSync(filePath);
+  if (stat.size === 0) {
+    throw new Error(`Empty model file: ${filePath}\nRe-run: ${setupHint}`);
+  }
+  if (expectedSha256) {
+    const got = sha256File(filePath);
+    if (got !== expectedSha256) {
+      throw new Error(
+        `SHA-256 mismatch for ${path.basename(filePath)}: expected ${expectedSha256}, got ${got}\nRe-run: ${setupHint}`
+      );
+    }
+  }
+}
+
+// Validate required models BEFORE creating/overwriting output directory
+const permSrc = path.join(modelsDir, 'permissive');
+const requiredPermissive = [
+  {
+    file: 'dpdfnet2_48khz_hr.onnx',
+    sha256: manifest.permissive?.dpdfnet_hr?.sha256,
+  },
+  {
+    file: 'dpdfnet2_48khz_hr.meta.json',
+    sha256: null,
+  },
+  {
+    file: 'fastenhancer_s.onnx',
+    sha256: manifest.permissive?.fastenhancer?.sha256,
+  },
+];
+
+for (const item of requiredPermissive) {
+  assertFileValid(
+    path.join(permSrc, item.file),
+    item.sha256,
+    'npm run setup (or npm run fetch-models)'
+  );
+}
+
+const ncSrc = path.join(modelsDir, 'non-commercial/stemgen_rt_vocals.onnx');
+if (mode === 'local-nc') {
+  assertFileValid(
+    ncSrc,
+    manifest.nonCommercial?.stemgen_rt?.sha256,
+    'npm run fetch-stemgen-nc (after reviewing and accepting CC BY-NC-SA 4.0 terms)'
+  );
+}
+
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -54,25 +122,23 @@ fs.copyFileSync(path.join(ROOT, 'src/popup/popup.html'), path.join(outDir, 'popu
 fs.copyFileSync(path.join(ROOT, 'src/popup/popup.css'), path.join(outDir, 'popup.css'));
 copyDir(path.join(ROOT, 'public/icons'), path.join(outDir, 'icons'));
 
-// 3. Copy local onnxruntime-web WASM & MJS files (zero CDN!)
+// 3. Copy local onnxruntime-web WASM & MJS files actually required at runtime (zero CDN!)
 const ortSrc = path.join(ROOT, 'node_modules/onnxruntime-web/dist');
 const ortDst = path.join(outDir, 'ort');
 fs.mkdirSync(ortDst, { recursive: true });
-for (const f of fs.readdirSync(ortSrc)) {
-  if (/^ort-wasm-simd-threaded.*\.(wasm|mjs)$/.test(f)) {
-    fs.copyFileSync(path.join(ortSrc, f), path.join(ortDst, f));
+for (const f of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) {
+  const srcFile = path.join(ortSrc, f);
+  if (!fs.existsSync(srcFile)) {
+    throw new Error(`Missing required ORT runtime file: ${srcFile}`);
   }
+  fs.copyFileSync(srcFile, path.join(ortDst, f));
 }
 
-// 4. Copy permissive models (DPDFNet-HR Apache-2.0 + FastEnhancer MIT)
-const permSrc = path.join(ROOT, 'models/permissive');
+// 4. Copy verified permissive models (DPDFNet-HR Apache-2.0 + FastEnhancer MIT)
 const permDst = path.join(outDir, 'models/permissive');
 fs.mkdirSync(permDst, { recursive: true });
-for (const f of ['dpdfnet2_48khz_hr.onnx', 'dpdfnet2_48khz_hr.meta.json', 'fastenhancer_s.onnx']) {
-  const srcFile = path.join(permSrc, f);
-  if (fs.existsSync(srcFile)) {
-    fs.copyFileSync(srcFile, path.join(permDst, f));
-  }
+for (const item of requiredPermissive) {
+  fs.copyFileSync(path.join(permSrc, item.file), path.join(permDst, item.file));
 }
 
 // 5. Copy license notices
@@ -82,10 +148,6 @@ copyDir(path.join(ROOT, 'licenses'), path.join(outDir, 'licenses'));
 
 // 6. Non-commercial StemgenRT weights: ONLY in local-nc mode!
 if (mode === 'local-nc') {
-  const ncSrc = path.join(ROOT, 'models/non-commercial/stemgen_rt_vocals.onnx');
-  if (!fs.existsSync(ncSrc)) {
-    throw new Error('models/non-commercial/stemgen_rt_vocals.onnx missing. Run npm run fetch-models -- --include-stemgen-nc --accept-cc-by-nc-sa');
-  }
   const ncDst = path.join(outDir, 'models/non-commercial');
   fs.mkdirSync(ncDst, { recursive: true });
   fs.copyFileSync(ncSrc, path.join(ncDst, 'stemgen_rt_vocals.onnx'));
@@ -95,6 +157,16 @@ if (mode === 'local-nc') {
 if (mode === 'permissive') {
   const ncExists = fs.existsSync(path.join(outDir, 'models/non-commercial'));
   if (ncExists) throw new Error('SECURITY/LICENSE VIOLATION: non-commercial models leaked into dist/');
+  const walkCheck = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkCheck(p);
+      else if (/stemgen.*\.onnx$/i.test(entry.name)) {
+        throw new Error(`SECURITY/LICENSE VIOLATION: ${p} leaked into permissive dist/`);
+      }
+    }
+  };
+  walkCheck(outDir);
 }
 
 const runtimeFiles = ['background.js', 'offscreen.js', 'popup.js', 'popup.html', 'offscreen.html', 'worklet/audio-bridge-processor.js'];

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-local-nc/
+release/
 models/
 .venv/
 test-audio/downloaded/

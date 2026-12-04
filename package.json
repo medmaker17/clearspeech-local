@@ -6,13 +6,19 @@
   "license": "MIT",
   "description": "Local, open-source Manifest V3 browser extension for near-real-time background music removal/reduction from video tab audio while preserving spoken dialogue.",
   "scripts": {
+    "setup": "npm run fetch-models && npm run build",
     "fetch-models": "uv run --with onnx --with onnxruntime --with numpy python3 scripts/fetch_models.py",
+    "fetch-stemgen-nc": "uv run --with onnx --with onnxruntime --with numpy python3 scripts/fetch_models.py --include-stemgen-nc",
+    "setup:local-nc": "npm run fetch-stemgen-nc && npm run build:local-nc",
     "prepare-audio": "uv run --with numpy --with scipy python3 scripts/prepare_test_audio.py",
     "build": "node scripts/build-extension.mjs --mode=permissive",
     "build:local-nc": "node scripts/build-extension.mjs --mode=local-nc",
+    "package:release": "node scripts/package-release.mjs",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run tests/*.test.ts",
     "bench": "uv run --with onnxruntime --with numpy --with scipy python3 benchmarks/evaluate_models.py && node benchmarks/bench_browser.mjs",
-    "test:e2e": "node tests/e2e/extension.spec.mjs"
+    "test:e2e": "node tests/e2e/extension.spec.mjs",
+    "test:zip": "node tests/e2e/release-zip.spec.mjs"
   },
   "dependencies": {
     "onnxruntime-web": "^1.24.3"

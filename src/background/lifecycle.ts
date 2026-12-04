@@ -17,6 +17,7 @@ export interface ExtensionState {
   measuredDelaySamples: number | null;
   underruns: number;
   heapMb: number | null;
+  audioMetrics: { inputRms: number; outputRms: number; diffRms: number } | null;
   telemetry: WorkerTelemetry | null;
   language: 'ar' | 'en';
 }
@@ -39,6 +40,7 @@ export function createInitialState(): ExtensionState {
     measuredDelaySamples: null,
     underruns: 0,
     heapMb: null,
+    audioMetrics: null,
     telemetry: null,
     language: 'ar',
   };

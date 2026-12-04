@@ -1,4 +1,4 @@
-import { DelayCompensatedMixer } from '../dsp/delay-mix';
+import { DelayCompensatedMixer, type BlockAudioMetrics } from '../dsp/delay-mix';
 
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
@@ -83,6 +83,12 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
   private warmedUp = false;
   private statsCounter = 0;
   private totalWetDelaySamples = 384;
+  private readonly audioMetrics: BlockAudioMetrics = {
+    sumInSq: 0,
+    sumOutSq: 0,
+    sumDiffSq: 0,
+    sampleCount: 0,
+  };
 
   constructor(options?: AudioWorkletNodeOptions) {
     super();
@@ -214,18 +220,28 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
     }
 
     // 3. Delay-compensated Dry/Wet mix & Instant Bypass (preserves delaySamples!)
-    this.mixer.processBlock(inL, inR, wetL, wetR, outL, outR);
+    this.mixer.processBlock(inL, inR, wetL, wetR, outL, outR, this.audioMetrics);
 
     this.statsCounter += 1;
     if (this.statsCounter >= 187) {
       // ~0.5s at 48kHz / 128 samples
       this.statsCounter = 0;
+      const cnt = Math.max(1, this.audioMetrics.sampleCount);
+      const inputRms = Math.sqrt(this.audioMetrics.sumInSq / cnt);
+      const outputRms = Math.sqrt(this.audioMetrics.sumOutSq / cnt);
+      const diffRms = Math.sqrt(this.audioMetrics.sumDiffSq / cnt);
+      this.audioMetrics.sumInSq = 0;
+      this.audioMetrics.sumOutSq = 0;
+      this.audioMetrics.sumDiffSq = 0;
+      this.audioMetrics.sampleCount = 0;
+
       this.port.postMessage({
         type: 'WORKLET_STATS',
         underruns: this.underruns,
         measuredDelaySamples: this.mixer.getDelaySamples(),
         measuredLatencyMs: this.mixer.getMeasuredLatencyMs(sampleRate),
         queuedSamples: this.wetQueue.length,
+        audioMetrics: { inputRms, outputRms, diffRms },
       });
     }
 

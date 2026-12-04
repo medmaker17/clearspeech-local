@@ -5,7 +5,23 @@
     "cpuThreads": 28,
     "ramGiB": 31.1,
     "nodeVersion": "v26.13.1",
-    "browser": "Brave (157.0.8103.39)"
+    "browserPath": "/opt/brave-origin-bin/brave",
+    "browser": "Brave (157.0.8103.39)",
+    "unsafeGpuFlagsUsed": false
+  },
+  "gpuProbe": {
+    "webgl2": {
+      "ok": true,
+      "renderer": "ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 4060 Ti/PCIe/SSE2, OpenGL ES 3.2)"
+    },
+    "webgpu": {
+      "ok": true,
+      "info": {
+        "vendor": "nvidia",
+        "architecture": "lovelace",
+        "isFallbackAdapter": false
+      }
+    }
   },
   "runs": [
     {
@@ -17,11 +33,11 @@
       "hopSize": 128,
       "hopDurationMs": 2.9,
       "totalHops": 1033,
-      "avgHopMs": 1.014,
-      "p95HopMs": 1.6,
-      "rtf": 0.3494,
-      "heapMb": 2.9,
-      "browserProcessCpuPct": 288.8
+      "avgHopMs": 1.481,
+      "p95HopMs": 2.8,
+      "rtf": 0.5103,
+      "heapMb": 3.2,
+      "browserProcessCpuPct": 285.5
     },
     {
       "modelId": "dpdfnet_hr",
@@ -32,11 +48,11 @@
       "hopSize": 480,
       "hopDurationMs": 10,
       "totalHops": 300,
-      "avgHopMs": 3.219,
-      "p95HopMs": 6,
-      "rtf": 0.3219,
-      "heapMb": 4.3,
-      "browserProcessCpuPct": 323.6
+      "avgHopMs": 2.593,
+      "p95HopMs": 3.7,
+      "rtf": 0.2593,
+      "heapMb": 4.6,
+      "browserProcessCpuPct": 314.5
     },
     {
       "modelId": "fastenhancer",
@@ -47,38 +63,59 @@
       "hopSize": 512,
       "hopDurationMs": 10.67,
       "totalHops": 281,
-      "avgHopMs": 1.797,
-      "p95HopMs": 3.2,
-      "rtf": 0.1684,
-      "heapMb": 6,
-      "browserProcessCpuPct": 406.3
+      "avgHopMs": 1.709,
+      "p95HopMs": 2.9,
+      "rtf": 0.1602,
+      "heapMb": 6.3,
+      "browserProcessCpuPct": 415.1
     },
     {
       "modelId": "stemgen_rt",
       "requestedBackend": "webgpu",
-      "activeBackend": "failed",
-      "error": "page.evaluate: Error: WebGPU/Inference run timeout (>15s)\n    at http://127.0.0.1:44707/bench.html:61:54"
+      "activeBackend": "webgpu",
+      "fallbackReason": null,
+      "sampleRate": 44100,
+      "hopSize": 128,
+      "hopDurationMs": 2.9,
+      "totalHops": 344,
+      "avgHopMs": 17.112,
+      "p95HopMs": 21.2,
+      "rtf": 5.8954,
+      "heapMb": 7,
+      "browserProcessCpuPct": 111,
+      "webgpuVsWasmMaxDiff": 0.000003524
     },
     {
       "modelId": "dpdfnet_hr",
       "requestedBackend": "webgpu",
-      "activeBackend": "failed",
-      "error": "page.evaluate: Error: WebGPU/Inference run timeout (>15s)\n    at http://127.0.0.1:44707/bench.html:61:54"
+      "activeBackend": "webgpu",
+      "fallbackReason": null,
+      "sampleRate": 48000,
+      "hopSize": 480,
+      "hopDurationMs": 10,
+      "totalHops": 100,
+      "avgHopMs": 15.536,
+      "p95HopMs": 19.4,
+      "rtf": 1.5536,
+      "heapMb": 6.7,
+      "browserProcessCpuPct": 185.4,
+      "webgpuVsWasmMaxDiff": 3.074e-9
     },
     {
       "modelId": "fastenhancer",
       "requestedBackend": "webgpu",
-      "activeBackend": "wasm",
-      "fallbackReason": "WebGPU init failed: no available backend found. ERR: [webgpu] Error: Failed to get GPU adapter. You may need to enable flag \"--enable-unsafe-webgpu\" if you are using Chrome.",
+      "activeBackend": "webgpu",
+      "fallbackReason": null,
       "sampleRate": 48000,
       "hopSize": 512,
       "hopDurationMs": 10.67,
-      "totalHops": 281,
-      "avgHopMs": 1.633,
-      "p95HopMs": 2.1,
-      "rtf": 0.1531,
-      "heapMb": 2.8,
-      "browserProcessCpuPct": 115.1
+      "totalHops": 93,
+      "avgHopMs": 18.239,
+      "p95HopMs": 22.6,
+      "rtf": 1.7099,
+      "heapMb": 7.1,
+      "browserProcessCpuPct": 120.3,
+      "webgpuVsWasmMaxDiff": 2.98e-7
     }
   ]
 }

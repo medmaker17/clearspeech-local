@@ -10,6 +10,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { resolveBravePath } from '../scripts/resolve-brave.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_NC = path.join(ROOT, 'dist-local-nc');
@@ -47,6 +48,45 @@ function startStaticServer() {
     if (urlPath === '/bench.html') {
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end(`<!DOCTYPE html><html><body><script type="module">
+        window.probeGpu = async function() {
+          const out = { webgl2: null, webgpu: null };
+          try {
+            const c = document.createElement('canvas');
+            const gl = c.getContext('webgl2');
+            if (gl) {
+              const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+              out.webgl2 = {
+                ok: true,
+                renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+              };
+            } else {
+              out.webgl2 = { ok: false };
+            }
+          } catch (e) {
+            out.webgl2 = { ok: false, error: String(e) };
+          }
+          try {
+            if (!navigator.gpu) {
+              out.webgpu = { ok: false, reason: 'navigator.gpu unavailable' };
+            } else {
+              const a = await navigator.gpu.requestAdapter();
+              if (!a) {
+                out.webgpu = { ok: false, reason: 'requestAdapter returned null' };
+              } else {
+                const d = await a.requestDevice();
+                const info = a.info
+                  ? { vendor: a.info.vendor, architecture: a.info.architecture, isFallbackAdapter: a.info.isFallbackAdapter }
+                  : {};
+                d.destroy();
+                out.webgpu = { ok: true, info };
+              }
+            }
+          } catch (e) {
+            out.webgpu = { ok: false, reason: String(e) };
+          }
+          return out;
+        };
+
         window.runModelBench = async function({ modelId, backend, modelUrl, metaUrl, ortBaseUrl, durationSec }) {
           const modelBytes = await (await fetch(modelUrl)).arrayBuffer();
           const meta = metaUrl ? await (await fetch(metaUrl)).json() : undefined;
@@ -106,7 +146,7 @@ function startStaticServer() {
               if (ev.data?.type === 'ERROR') reject(new Error(ev.data.error));
             };
             ch.port2.start();
-            const runTimer = setTimeout(() => reject(new Error('WebGPU/Inference run timeout (>15s)')), 15000);
+            const runTimer = setTimeout(() => reject(new Error('WebGPU/Inference run timeout (>25s)')), 25000);
             const origResolve = resolve;
             resolve = () => { clearTimeout(runTimer); origResolve(); };
             sendNext();
@@ -168,18 +208,28 @@ async function main() {
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  const bravePath = '/usr/bin/brave';
+  const bravePath = resolveBravePath();
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clearspeech-bench-'));
+  const launchArgs = [];
+  if (process.env.WAYLAND_DISPLAY) {
+    launchArgs.push('--ozone-platform=wayland');
+  }
+  // Clean launch: ZERO unsafe GPU/sandbox flags!
   const context = await chromium.launchPersistentContext(profileDir, {
     executablePath: bravePath,
-    headless: true,
-    args: ['--no-sandbox', '--enable-unsafe-webgpu', '--disable-gpu-sandbox'],
+    headless: false,
+    args: launchArgs,
   });
 
   const page = await context.newPage();
-  page.on('console', (m) => console.log('[PAGE]', m.type(), m.text()));
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.log('[PAGE]', m.type(), m.text());
+  });
   page.on('pageerror', (e) => console.error('[PAGEERROR]', e));
   await page.goto(`${baseUrl}/bench.html`);
+
+  const gpuProbe = await page.evaluate(() => window.probeGpu());
+  console.log('[GPU PROBE - NO UNSAFE FLAGS]', JSON.stringify(gpuProbe));
 
   const braveVersion = await context.browser().version();
   const models = [
@@ -205,8 +255,11 @@ async function main() {
       cpuThreads: os.cpus().length,
       ramGiB: +(os.totalmem() / 1024 ** 3).toFixed(1),
       nodeVersion: process.version,
+      browserPath: bravePath,
       browser: `Brave (${braveVersion})`,
+      unsafeGpuFlagsUsed: false,
     },
+    gpuProbe,
     runs: [],
   };
 
@@ -220,7 +273,12 @@ async function main() {
       try {
         res = await page.evaluate(
           (arg) => window.runModelBench(arg),
-          { ...m, backend, ortBaseUrl: `${baseUrl}/ort/`, durationSec: 3.0 }
+          {
+            ...m,
+            backend,
+            ortBaseUrl: `${baseUrl}/ort/`,
+            durationSec: backend === 'webgpu' ? 1.0 : 3.0,
+          }
         );
       } catch (err) {
         res = {

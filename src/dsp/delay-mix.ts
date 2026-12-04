@@ -45,6 +45,13 @@ export function safetyPeakLimit(x: number): number {
   return x < 0 ? -compressed : compressed;
 }
 
+export interface BlockAudioMetrics {
+  sumInSq: number;
+  sumOutSq: number;
+  sumDiffSq: number;
+  sampleCount: number;
+}
+
 export class DelayCompensatedMixer {
   private readonly dryDelay: StereoDelayLine;
   private delaySamples: number;
@@ -101,7 +108,8 @@ export class DelayCompensatedMixer {
     wetL: Float32Array | null,
     wetR: Float32Array | null,
     outL: Float32Array,
-    outR: Float32Array
+    outR: Float32Array,
+    metrics?: BlockAudioMetrics
   ): void {
     const targetWet = this.bypass || wetL === null || wetR === null ? 0.0 : this.wetMix;
     const n = inL.length;
@@ -116,15 +124,28 @@ export class DelayCompensatedMixer {
       }
 
       const g = this.currentWetGain;
+      let oL: number;
+      let oR: number;
       if (g === 0.0) {
         // Exact unmodified delayed original signal (no limiter in steady-state bypass)
-        outL[i] = dL;
-        outR[i] = dR;
+        oL = dL;
+        oR = dR;
       } else {
         const wL = wetL ? wetL[i] : dL;
         const wR = wetR ? wetR[i] : dR;
-        outL[i] = safetyPeakLimit(dL * (1.0 - g) + wL * g);
-        outR[i] = safetyPeakLimit(dR * (1.0 - g) + wR * g);
+        oL = safetyPeakLimit(dL * (1.0 - g) + wL * g);
+        oR = safetyPeakLimit(dR * (1.0 - g) + wR * g);
+      }
+      outL[i] = oL;
+      outR[i] = oR;
+
+      if (metrics) {
+        metrics.sumInSq += 0.5 * (inL[i] * inL[i] + inR[i] * inR[i]);
+        metrics.sumOutSq += 0.5 * (oL * oL + oR * oR);
+        const diffL = oL - dL;
+        const diffR = oR - dR;
+        metrics.sumDiffSq += 0.5 * (diffL * diffL + diffR * diffR);
+        metrics.sampleCount += 1;
       }
     }
   }

@@ -1,46 +1,61 @@
 {
-  "browser": "Brave 157 (Chromium MV3)",
+  "browserPath": "/opt/brave-origin-bin/brave",
+  "browser": "Brave (157.0.8103.39)",
+  "popupMode": "extension_popup_window",
   "engines": {
-    "stemgen_rt": {
-      "totalHops": 475,
-      "avgInferMs": 1.006,
-      "p95InferMs": 1.3,
-      "rtf": 0.3466,
-      "measuredLatencyMs": 29,
-      "underruns": 0,
-      "heapMb": 2.6
-    },
     "dpdfnet_hr": {
-      "totalHops": 111,
-      "avgInferMs": 5.654,
-      "p95InferMs": 7.9,
-      "rtf": 0.5654,
-      "measuredLatencyMs": 70.7,
-      "underruns": 0,
+      "totalHops": 140,
+      "rtf": 0.6127,
+      "measuredLatencyMs": 105.3,
+      "inputRms": 0.17,
+      "outputRms": 0.0791,
+      "diffRms": 0.1692,
+      "underruns": 1,
       "heapMb": 2.8
     },
     "fastenhancer": {
-      "totalHops": 106,
-      "avgInferMs": 3.013,
-      "p95InferMs": 3.4,
-      "rtf": 0.2825,
+      "totalHops": 30,
+      "rtf": 0.4653,
       "measuredLatencyMs": 21.3,
+      "inputRms": 0.1726,
+      "outputRms": 0.1427,
+      "diffRms": 0.2125,
       "underruns": 0,
-      "heapMb": 3.1
+      "heapMb": 3
+    },
+    "stemgen_rt": {
+      "totalHops": 225,
+      "rtf": 0.5826,
+      "measuredLatencyMs": 78.4,
+      "inputRms": 0.1125,
+      "outputRms": 0.0668,
+      "diffRms": 0.0907,
+      "underruns": 5,
+      "heapMb": 2.7
     }
   },
   "checks": {
     "bilingualRtlLtr": true,
+    "videoStayedUnmutedAndPlaying": true,
     "ncConsentGateBlocked": true,
     "ncConsentAccepted": true,
-    "videoStayedUnmutedAndPlaying": true,
-    "instantBypassAndDryWet": true,
+    "instantBypassAudioVerified": {
+      "outputRms": 0.1554,
+      "diffRms": 0,
+      "preservedLatencyMs": 81.3
+    },
+    "dryWetMix50": true,
     "tabPinningAcrossSwitch": true,
     "sameOriginSpaAndFullNav": true,
     "crossOriginAutoStop": true,
-    "manualStop": true,
+    "manualStopButton": true,
     "zeroServiceWorkerErrors": true,
-    "permissiveBundleLoadsCleanly": true
+    "permissiveBundleLoadsCleanly": true,
+    "failedSwitchRollbackPreservesAudio": {
+      "keptModel": "dpdfnet_hr",
+      "error": "STEMGEN_WEIGHTS_NOT_FOUND",
+      "outputRms": 0.0194
+    }
   },
   "extensionId": "icahbmgefneihmagiochchmnneigeeob"
 }

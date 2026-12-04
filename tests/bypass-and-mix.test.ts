@@ -32,8 +32,9 @@ describe('DelayCompensatedMixer & Instant Bypass', () => {
       in2R[i] = Math.cos((2 * Math.PI * 660 * (i + n)) / 48000) * 0.4;
     }
 
+    const metrics = { sumInSq: 0, sumOutSq: 0, sumDiffSq: 0, sampleCount: 0 };
     mixer.setBypass(true);
-    mixer.processBlock(in2L, in2R, wetL, wetR, outL, outR);
+    mixer.processBlock(in2L, in2R, wetL, wetR, outL, outR, metrics);
 
     // After 64-sample anti-click crossfade, output must be bit-exact to delayed original
     // At index i >= 64 of block 2 (sample n + i), delayed by `delay=256`, the sample is `n + i - 256`
@@ -45,6 +46,13 @@ describe('DelayCompensatedMixer & Instant Bypass', () => {
       maxDiff = Math.max(maxDiff, Math.abs(outL[i] - expectedL), Math.abs(outR[i] - expectedR));
     }
     expect(maxDiff).toBe(0);
+    expect(metrics.sampleCount).toBe(n);
+    expect(Math.sqrt(metrics.sumOutSq / metrics.sampleCount)).toBeGreaterThan(0.2);
+
+    // Steady-state bypass block has zero diffRms
+    const steadyMetrics = { sumInSq: 0, sumOutSq: 0, sumDiffSq: 0, sampleCount: 0 };
+    mixer.processBlock(in2L, in2R, wetL, wetR, outL, outR, steadyMetrics);
+    expect(Math.sqrt(steadyMetrics.sumDiffSq / steadyMetrics.sampleCount)).toBe(0);
     // Delay compensation line MUST remain preserved!
     expect(mixer.getDelaySamples()).toBe(delay);
   });

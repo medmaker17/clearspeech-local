@@ -120,23 +120,31 @@ def setup_fastenhancer() -> dict:
     asset_v1 = next(a for a in rel_v1["assets"] if a["name"] == "fastenhancer_s.onnx")
     url_v1 = asset_v1["browser_download_url"]
     path_v1 = PERMISSIVE_DIR / "fastenhancer_s.onnx"
-    if not path_v1.exists() or path_v1.stat().st_size != asset_v1["size"]:
+    expected_v1_sha = (
+        asset_v1["digest"].split(":", 1)[1]
+        if asset_v1.get("digest", "").startswith("sha256:")
+        else "f04ece2beed330da367264c54cedded62f65a117fbde5c005d3a88fc796d0ba3"
+    )
+    if not path_v1.exists() or sha256_file(path_v1) != expected_v1_sha:
         print(f"Downloading FastEnhancer-S (v1) from {url_v1}...")
         download(url_v1, path_v1)
     sha_v1 = sha256_file(path_v1)
-    if asset_v1.get("digest", "").startswith("sha256:"):
-        assert sha_v1 == asset_v1["digest"].split(":", 1)[1], "FastEnhancer v1 digest mismatch!"
+    assert sha_v1 == expected_v1_sha, f"FastEnhancer v1 SHA-256 mismatch: {sha_v1} != {expected_v1_sha}"
 
     rel_conv = fetch_json("https://api.github.com/repos/aask1357/fastenhancer/releases/tags/onnx-48khz-convstft-v0.1.0")
     asset_conv = next(a for a in rel_conv["assets"] if a["name"] == "s.onnx")
     url_conv = asset_conv["browser_download_url"]
     path_conv = PERMISSIVE_DIR / "fastenhancer_s_convstft.onnx"
-    if not path_conv.exists() or path_conv.stat().st_size != asset_conv["size"]:
+    expected_conv_sha = (
+        asset_conv["digest"].split(":", 1)[1]
+        if asset_conv.get("digest", "").startswith("sha256:")
+        else "e084d61a1b47d8dac48b8f56065fe15cd7bd1f7cf459382e3ba8e2e0c8534cae"
+    )
+    if not path_conv.exists() or sha256_file(path_conv) != expected_conv_sha:
         print(f"Downloading FastEnhancer-S (convstft) from {url_conv}...")
         download(url_conv, path_conv)
     sha_conv = sha256_file(path_conv)
-    if asset_conv.get("digest", "").startswith("sha256:"):
-        assert sha_conv == asset_conv["digest"].split(":", 1)[1], "FastEnhancer convstft digest mismatch!"
+    assert sha_conv == expected_conv_sha, f"FastEnhancer convstft SHA-256 mismatch: {sha_conv} != {expected_conv_sha}"
 
     sess_v1 = ort.InferenceSession(str(path_v1), providers=["CPUExecutionProvider"])
     sess_conv = ort.InferenceSession(str(path_conv), providers=["CPUExecutionProvider"])
@@ -256,24 +264,64 @@ def setup_stemgen_nc() -> dict:
         }
 
 
+DEFAULT_STEMGEN_METADATA = {
+    "id": "stemgen_rt",
+    "file": "stemgen_rt_vocals.onnx",
+    "metaFile": "stemgen_rt_vocals.meta.json",
+    "sourceUrl": "https://github.com/sweetspotsoundsystem/stemgen-rt/releases/download/v0.7.0/model.onnx",
+    "upstreamSha256": "0a49388dd2a47986ab9a161c8764c22853b4d601c188ac052eb530f076d513c7",
+    "codeLicense": "MIT",
+    "weightsLicense": "CC-BY-NC-SA-4.0",
+    "licenseFiles": [
+        "licenses/MIT-StemgenRT-code.txt",
+        "licenses/CC-BY-NC-SA-4.0-StemgenRT-weights.txt",
+        "licenses/WEIGHTS-NOTICE-StemgenRT.md",
+    ],
+    "sha256": "924e59ac14833483cefc870fbad11f2a048ad4903bac32139ae0285c039e835f",
+    "bytes": 11068704,
+    "sampleRate": 44100,
+    "hopSize": 128,
+}
+
+
+def load_existing_manifest() -> dict:
+    if MANIFEST_PATH.exists():
+        try:
+            data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {
+                    "permissive": dict(data.get("permissive") or {}),
+                    "nonCommercial": dict(data.get("nonCommercial") or {}),
+                }
+        except Exception:
+            pass
+    return {"permissive": {}, "nonCommercial": {"stemgen_rt": DEFAULT_STEMGEN_METADATA}}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--include-stemgen-nc", action="store_true", help="Also fetch StemgenRT (CC BY-NC-SA 4.0 non-commercial weights)")
     ap.add_argument("--accept-cc-by-nc-sa", action="store_true", help="Acknowledge CC BY-NC-SA 4.0 non-commercial terms for StemgenRT weights")
     args = ap.parse_args()
 
-    manifest = {"permissive": {}, "nonCommercial": {}}
+    manifest = load_existing_manifest()
+    if "stemgen_rt" not in manifest["nonCommercial"]:
+        manifest["nonCommercial"]["stemgen_rt"] = DEFAULT_STEMGEN_METADATA
+
     manifest["permissive"]["dpdfnet_hr"] = setup_dpdfnet()
     manifest["permissive"]["fastenhancer"] = setup_fastenhancer()
 
     if args.include_stemgen_nc:
         print("\n=== StemgenRT Weights License Notice (CC BY-NC-SA 4.0) ===")
-        print("StemgenRT weights are licensed under CC BY-NC-SA 4.0 (Non-Commercial, Attribution, ShareAlike).")
-        print("Training datasets: MUSDB18-HQ & MoisesDB (non-commercial). Not cleared for commercial use.")
+        print("Code license: MIT (licenses/MIT-StemgenRT-code.txt)")
+        print("Weights license: CC BY-NC-SA 4.0 — Non-Commercial, Attribution, ShareAlike")
+        print("  (licenses/CC-BY-NC-SA-4.0-StemgenRT-weights.txt, licenses/WEIGHTS-NOTICE-StemgenRT.md)")
+        print("Attribution: Axel Delafosse / StemgenRT; trained on MUSDB18-HQ & MoisesDB (non-commercial).")
+        print("Modification: Vocals-only subgraph extracted (bit-exact against full graph).")
         if not args.accept_cc_by_nc_sa:
-            ans = input("Type 'ACCEPT' to acknowledge non-commercial terms and download StemgenRT: ").strip()
+            ans = input("Type 'ACCEPT' to acknowledge CC BY-NC-SA 4.0 non-commercial terms and download StemgenRT: ").strip()
             if ans != "ACCEPT":
-                print("Skipped StemgenRT download.")
+                print("Skipped StemgenRT download; existing manifest entry preserved.")
                 MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
                 return 0
         manifest["nonCommercial"]["stemgen_rt"] = setup_stemgen_nc()

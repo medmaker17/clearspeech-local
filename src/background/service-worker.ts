@@ -80,6 +80,17 @@ function broadcastState(): void {
   chrome.runtime.sendMessage({ type: 'STATE_UPDATE', state }).catch(() => {});
 }
 
+async function getTargetNormalTab(): Promise<chrome.tabs.Tab | undefined> {
+  const [focused] = await chrome.tabs.query({
+    active: true,
+    windowType: 'normal',
+    lastFocusedWindow: true,
+  });
+  if (focused) return focused;
+  const [anyNormal] = await chrome.tabs.query({ active: true, windowType: 'normal' });
+  return anyNormal;
+}
+
 async function stopCapture(reason: string): Promise<void> {
   try {
     await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP' }).catch(() => {});
@@ -95,6 +106,7 @@ async function stopCapture(reason: string): Promise<void> {
     state.measuredDelaySamples = null;
     state.underruns = 0;
     state.heapMb = null;
+    state.audioMetrics = null;
     state.telemetry = null;
     broadcastState();
   }
@@ -198,7 +210,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     await prefsReady;
 
     if (msg.type === 'GET_STATE') {
-      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const activeTab = await getTargetNormalTab();
       sendResponse({
         state,
         currentTab: activeTab
@@ -209,7 +221,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'START_CAPTURE') {
-      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const activeTab = await getTargetNormalTab();
       if (!activeTab) {
         sendResponse({ ok: false, error: 'NO_ACTIVE_TAB' });
         return;
@@ -220,7 +232,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'MOVE_CAPTURE') {
-      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const activeTab = await getTargetNormalTab();
       if (!activeTab) {
         sendResponse({ ok: false, error: 'NO_ACTIVE_TAB' });
         return;
@@ -280,17 +292,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false, error: 'NC_LICENSE_REQUIRED', state });
         return;
       }
-      state.modelId = nextModel;
-      await chrome.storage.local.set({ modelId: nextModel });
       if (state.active) {
+        const prevModel = state.modelId;
         const resp = await chrome.runtime
-          .sendMessage({ type: 'OFFSCREEN_SWITCH_ENGINE', modelId: state.modelId, backend: state.backend })
-          .catch(() => ({ ok: false, error: 'SWITCH_FAILED' }));
+          .sendMessage({ type: 'OFFSCREEN_SWITCH_ENGINE', modelId: nextModel, backend: state.backend })
+          .catch(() => ({ ok: false, error: 'SWITCH_FAILED', activeModelId: prevModel }));
         if (!resp?.ok) {
-          state.status = 'error';
+          // Rollback cleanly: previous engine continues playing audio!
+          state.modelId = (resp?.activeModelId as ModelId) ?? prevModel;
+          state.status = 'active';
           state.error = resp?.error || 'SWITCH_FAILED';
+          broadcastState();
+          sendResponse({ ok: false, error: state.error, state });
+          return;
         }
       }
+      state.modelId = nextModel;
+      state.error = null;
+      await chrome.storage.local.set({ modelId: nextModel });
       broadcastState();
       sendResponse({ ok: true, state });
       return;
@@ -327,6 +346,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (typeof msg.measuredDelaySamples === 'number') state.measuredDelaySamples = msg.measuredDelaySamples;
       if (typeof msg.underruns === 'number') state.underruns = msg.underruns;
       if (typeof msg.heapMb === 'number') state.heapMb = msg.heapMb;
+      if (msg.audioMetrics) state.audioMetrics = msg.audioMetrics;
       if (msg.error) {
         await stopCapture('stream_error');
         state.status = 'error';

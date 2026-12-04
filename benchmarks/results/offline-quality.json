@@ -15,7 +15,7 @@
           "high": 0.01,
           "air": -0.02
         },
-        "pythonCpuRtf": 0.15
+        "pythonCpuRtf": 0.136
       },
       "musicOnly": {
         "attenuationDb": 12.6
@@ -27,7 +27,7 @@
           "deltaSiSdrDb": 3.0,
           "musicReductionDb": 4.26,
           "speechCorr": 0.9289,
-          "pythonCpuRtf": 0.147
+          "pythonCpuRtf": 0.134
         },
         "snr_0": {
           "inputSiSdrDb": -0.02,
@@ -35,7 +35,7 @@
           "deltaSiSdrDb": 4.74,
           "musicReductionDb": 7.01,
           "speechCorr": 0.8648,
-          "pythonCpuRtf": 0.15
+          "pythonCpuRtf": 0.135
         },
         "snr_minus5": {
           "inputSiSdrDb": -5.03,
@@ -43,7 +43,7 @@
           "deltaSiSdrDb": 3.81,
           "musicReductionDb": 9.33,
           "speechCorr": 0.6559,
-          "pythonCpuRtf": 0.158
+          "pythonCpuRtf": 0.136
         }
       }
     },
@@ -62,7 +62,7 @@
           "high": -0.5,
           "air": -0.09
         },
-        "pythonCpuRtf": 0.249
+        "pythonCpuRtf": 0.216
       },
       "musicOnly": {
         "attenuationDb": 22.29
@@ -74,7 +74,7 @@
           "deltaSiSdrDb": 6.98,
           "musicReductionDb": 7.64,
           "speechCorr": 0.9698,
-          "pythonCpuRtf": 0.242
+          "pythonCpuRtf": 0.198
         },
         "snr_0": {
           "inputSiSdrDb": -0.01,
@@ -82,7 +82,7 @@
           "deltaSiSdrDb": 10.31,
           "musicReductionDb": 11.24,
           "speechCorr": 0.9564,
-          "pythonCpuRtf": 0.256
+          "pythonCpuRtf": 0.204
         },
         "snr_minus5": {
           "inputSiSdrDb": -5.03,
@@ -90,7 +90,7 @@
           "deltaSiSdrDb": 12.25,
           "musicReductionDb": 13.84,
           "speechCorr": 0.9169,
-          "pythonCpuRtf": 0.251
+          "pythonCpuRtf": 0.208
         }
       }
     },
@@ -109,7 +109,7 @@
           "high": -0.07,
           "air": -0.01
         },
-        "pythonCpuRtf": 0.098
+        "pythonCpuRtf": 0.137
       },
       "musicOnly": {
         "attenuationDb": 24.17
@@ -121,7 +121,7 @@
           "deltaSiSdrDb": 5.89,
           "musicReductionDb": 6.74,
           "speechCorr": 0.9615,
-          "pythonCpuRtf": 0.094
+          "pythonCpuRtf": 0.093
         },
         "snr_0": {
           "inputSiSdrDb": -0.02,
@@ -129,7 +129,7 @@
           "deltaSiSdrDb": 8.07,
           "musicReductionDb": 9.46,
           "speechCorr": 0.9299,
-          "pythonCpuRtf": 0.102
+          "pythonCpuRtf": 0.094
         },
         "snr_minus5": {
           "inputSiSdrDb": -5.03,
@@ -137,7 +137,7 @@
           "deltaSiSdrDb": 9.42,
           "musicReductionDb": 12.21,
           "speechCorr": 0.8562,
-          "pythonCpuRtf": 0.095
+          "pythonCpuRtf": 0.094
         }
       }
     }
@@ -158,7 +158,7 @@
           "high": -0.02,
           "air": -0.0
         },
-        "pythonCpuRtf": 0.167
+        "pythonCpuRtf": 0.142
       },
       "musicOnly": {
         "attenuationDb": 42.06
@@ -170,7 +170,7 @@
           "deltaSiSdrDb": 0.04,
           "musicReductionDb": 0.06,
           "speechCorr": 0.8718,
-          "pythonCpuRtf": 0.156
+          "pythonCpuRtf": 0.132
         },
         "snr_0": {
           "inputSiSdrDb": -0.06,
@@ -178,7 +178,7 @@
           "deltaSiSdrDb": 0.06,
           "musicReductionDb": 0.11,
           "speechCorr": 0.7074,
-          "pythonCpuRtf": 0.151
+          "pythonCpuRtf": 0.136
         },
         "snr_minus5": {
           "inputSiSdrDb": -5.1,
@@ -186,7 +186,7 @@
           "deltaSiSdrDb": 0.07,
           "musicReductionDb": 0.21,
           "speechCorr": 0.4889,
-          "pythonCpuRtf": 0.156
+          "pythonCpuRtf": 0.14
         }
       }
     },
@@ -205,7 +205,7 @@
           "high": -0.51,
           "air": -14.7
         },
-        "pythonCpuRtf": 0.22
+        "pythonCpuRtf": 0.201
       },
       "musicOnly": {
         "attenuationDb": 30.82
@@ -217,7 +217,7 @@
           "deltaSiSdrDb": 8.83,
           "musicReductionDb": 9.4,
           "speechCorr": 0.9798,
-          "pythonCpuRtf": 0.22
+          "pythonCpuRtf": 0.199
         },
         "snr_0": {
           "inputSiSdrDb": -0.04,
@@ -225,7 +225,7 @@
           "deltaSiSdrDb": 10.95,
           "musicReductionDb": 12.04,
           "speechCorr": 0.9617,
-          "pythonCpuRtf": 0.229
+          "pythonCpuRtf": 0.2
         },
         "snr_minus5": {
           "inputSiSdrDb": -5.08,
@@ -233,7 +233,7 @@
           "deltaSiSdrDb": 13.31,
           "musicReductionDb": 15.18,
           "speechCorr": 0.9323,
-          "pythonCpuRtf": 0.244
+          "pythonCpuRtf": 0.2
         }
       }
     },
@@ -252,7 +252,7 @@
           "high": -0.02,
           "air": -0.08
         },
-        "pythonCpuRtf": 0.096
+        "pythonCpuRtf": 0.094
       },
       "musicOnly": {
         "attenuationDb": 11.05
@@ -264,7 +264,7 @@
           "deltaSiSdrDb": 4.29,
           "musicReductionDb": 5.38,
           "speechCorr": 0.9456,
-          "pythonCpuRtf": 0.093
+          "pythonCpuRtf": 0.092
         },
         "snr_0": {
           "inputSiSdrDb": -0.05,
@@ -272,7 +272,7 @@
           "deltaSiSdrDb": 5.64,
           "musicReductionDb": 7.36,
           "speechCorr": 0.8851,
-          "pythonCpuRtf": 0.095
+          "pythonCpuRtf": 0.094
         },
         "snr_minus5": {
           "inputSiSdrDb": -5.1,
@@ -280,7 +280,7 @@
           "deltaSiSdrDb": 5.96,
           "musicReductionDb": 8.24,
           "speechCorr": 0.7412,
-          "pythonCpuRtf": 0.098
+          "pythonCpuRtf": 0.095
         }
       }
     }

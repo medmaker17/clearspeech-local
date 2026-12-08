@@ -13,7 +13,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MOBILE_VERSION = '0.2.1';
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const MOBILE_VERSION = pkg.version;
 
 execFileSync('node', [path.join(ROOT, 'scripts/build-mobile.mjs')], { stdio: 'inherit' });
 
@@ -93,24 +94,25 @@ const ffDir = path.join(ROOT, 'dist-mobile-firefox');
 
 const chromZipName = `clearspeech-local-mobile-chromium-v${MOBILE_VERSION}.zip`;
 const chromCrxName = `clearspeech-local-mobile-chromium-v${MOBILE_VERSION}.crx`;
-const ffXpiName = `clearspeech-local-mobile-firefox-v${MOBILE_VERSION}.xpi`;
+const ffDevZipName = `clearspeech-local-mobile-firefox-v${MOBILE_VERSION}-unsigned-dev.zip`;
 
 const chromZipPath = path.join(releaseDir, chromZipName);
 const chromCrxPath = path.join(releaseDir, chromCrxName);
-const ffXpiPath = path.join(releaseDir, ffXpiName);
+const ffDevZipPath = path.join(releaseDir, ffDevZipName);
 const keyPemPath = path.join(releaseDir, '.mobile-crx-key.pem');
 
 fs.rmSync(chromZipPath, { force: true });
 fs.rmSync(chromCrxPath, { force: true });
-fs.rmSync(ffXpiPath, { force: true });
+fs.rmSync(ffDevZipPath, { force: true });
+fs.rmSync(path.join(releaseDir, `clearspeech-local-mobile-firefox-v${MOBILE_VERSION}.xpi`), { force: true });
 
 execFileSync('zip', ['-qr', chromZipPath, '.'], { cwd: chromDir, stdio: 'inherit' });
 const zipBytes = fs.readFileSync(chromZipPath);
 fs.writeFileSync(chromCrxPath, buildCrx3(zipBytes, keyPemPath));
 
-execFileSync('zip', ['-qr', ffXpiPath, '.'], { cwd: ffDir, stdio: 'inherit' });
+execFileSync('zip', ['-qr', ffDevZipPath, '.'], { cwd: ffDir, stdio: 'inherit' });
 
-const sums = [chromZipName, chromCrxName, ffXpiName].map((name) => {
+const sums = [chromZipName, chromCrxName, ffDevZipName].map((name) => {
   const h = crypto.createHash('sha256').update(fs.readFileSync(path.join(releaseDir, name))).digest('hex');
   return `${h}  ${name}`;
 });

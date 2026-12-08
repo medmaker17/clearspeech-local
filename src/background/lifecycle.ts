@@ -18,6 +18,7 @@ export interface ExtensionState {
   measuredDelaySamples: number | null;
   audioCtxBaseLatencyMs?: number | null;
   audioCtxOutputLatencyMs?: number | null;
+  musicGate?: number | null;
   underruns: number;
   activeGraphId: number;
   statsSeq: number;

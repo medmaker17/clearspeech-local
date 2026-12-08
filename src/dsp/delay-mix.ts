@@ -1,3 +1,5 @@
+import { CleanSpeechGuard } from './clean-speech-guard';
+
 /**
  * Delay-compensated stereo Dry/Wet mixer with Instant Bypass.
  *
@@ -60,10 +62,15 @@ export class DelayCompensatedMixer {
   private currentWetGain = 1.0;
   private readonly rampStep = 1 / 64; // ~1.3 ms click-free crossfade for explicit Bypass
   private readonly underrunRampStep = 1 / 480; // ~10 ms gentle crossfade on brief buffer underrun
+  private cleanSpeechGuard: CleanSpeechGuard | null = null;
 
   constructor(initialDelaySamples = 0, maxDelaySamples = 16384) {
     this.dryDelay = new StereoDelayLine(maxDelaySamples);
     this.delaySamples = initialDelaySamples;
+  }
+
+  setCleanSpeechGuard(guard: CleanSpeechGuard | null): void {
+    this.cleanSpeechGuard = guard;
   }
 
   setDelaySamples(samples: number): void {
@@ -97,6 +104,7 @@ export class DelayCompensatedMixer {
   reset(): void {
     this.dryDelay.reset();
     this.currentWetGain = this.bypass ? 0 : this.wetMix;
+    this.cleanSpeechGuard?.reset();
   }
 
   /**
@@ -126,7 +134,11 @@ export class DelayCompensatedMixer {
         this.currentWetGain = Math.max(targetWet, this.currentWetGain - step);
       }
 
-      const g = this.currentWetGain;
+      let guardGain = 1.0;
+      if (this.cleanSpeechGuard && wetL && wetR) {
+        guardGain = this.cleanSpeechGuard.stepSample(dL, dR, wetL[i], wetR[i]);
+      }
+      const g = this.currentWetGain * guardGain;
       let oL: number;
       let oR: number;
       if (g === 0.0) {

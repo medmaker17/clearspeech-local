@@ -4,42 +4,53 @@
   "hardwareTested": "Desktop Linux Chromium emulation only (no physical Android device attached)",
   "engines": {
     "fastenhancer": {
-      "rtf": 0.4225,
+      "graphId": 1,
+      "statsSeq": 3,
+      "rtf": 0.2877,
       "measuredLatencyMs": 42.7,
-      "outputRms": 0.0152,
-      "diffRms": 0.1024,
+      "outputRms": 0.0967,
+      "diffRms": 0.109,
       "underruns": 0
     },
     "dpdfnet_hr": {
-      "rtf": 0.5614,
-      "measuredLatencyMs": 42.7,
-      "outputRms": 0.1937
+      "graphId": 2,
+      "statsSeq": 2,
+      "rtf": 0.4813,
+      "measuredLatencyMs": 82,
+      "outputRms": 0.1221,
+      "diffRms": 0.0938
     },
     "gtcrn": {
-      "rtf": 0.1306,
+      "graphId": 5,
+      "statsSeq": 2,
+      "rtf": 0.1395,
       "resampled": true,
-      "measuredLatencyMs": 70.7,
-      "outputRms": 0.0851
+      "measuredLatencyMs": 49,
+      "outputRms": 0.0649,
+      "diffRms": 0.0895
     },
     "stemgen_rt_imported": {
-      "rtf": 0.3597,
+      "graphId": 6,
+      "statsSeq": 2,
+      "rtf": 0.3303,
       "resampled": true,
-      "measuredLatencyMs": 13.7,
-      "outputRms": 0.0737
+      "measuredLatencyMs": 45.7,
+      "outputRms": 0.0266,
+      "diffRms": 0.109
     }
   },
   "checks": {
     "mobileResponsiveUi": true,
     "instantBypass": {
-      "outputRms": 0.1471,
+      "outputRms": 0.1488,
       "diffRms": 0
     },
     "webgpuCardUnlocked": true,
     "allPermissiveModelsBundledZeroImport": true,
     "stopAndRestartSameVideo": true,
     "strictCspBypassedViaExtensionOrigin": {
-      "outputRms": 0.0038,
-      "diffRms": 0.1041
+      "outputRms": 0.0226,
+      "diffRms": 0.0967
     },
     "crossOriginAutoStop": true,
     "zeroServiceWorkerErrors": true

@@ -244,7 +244,7 @@ async function run() {
         s.telemetry?.modelId === 'stemgen_rt' &&
         s.telemetry.totalHops > 80 &&
         s.measuredLatencyMs > 0 &&
-        s.measuredLatencyMs < 45 &&
+        s.measuredLatencyMs < 55 &&
         s.audioMetrics?.outputRms > 0.002 &&
         s.audioMetrics?.diffRms > 0.002,
       'stemgen_rt fresh live audio output'

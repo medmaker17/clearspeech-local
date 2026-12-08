@@ -110,15 +110,17 @@ console.log(`[FIREFOX DESKTOP BUILD OK] -> ${outDir}`);
 if (doPackage) {
   const releaseDir = path.join(ROOT, 'release');
   fs.mkdirSync(releaseDir, { recursive: true });
-  const xpiName = `clearspeech-local-firefox-desktop-v${version}.xpi`;
-  const zipName = `clearspeech-local-firefox-desktop-v${version}.zip`;
-  const xpiPath = path.join(releaseDir, xpiName);
-  const zipPath = path.join(releaseDir, zipName);
-  fs.rmSync(xpiPath, { force: true });
-  fs.rmSync(zipPath, { force: true });
-  execFileSync('zip', ['-qr', xpiPath, '.'], { cwd: outDir, stdio: 'inherit' });
-  fs.copyFileSync(xpiPath, zipPath);
-  const hash = sha256File(xpiPath);
-  fs.writeFileSync(path.join(releaseDir, 'SHA256SUMS-firefox.txt'), `${hash}  ${xpiName}\n${hash}  ${zipName}\n`, 'utf8');
-  console.log(`[FIREFOX PACKAGE OK] ${xpiName} (${(fs.statSync(xpiPath).size / 1048576).toFixed(2)} MB) | sha256=${hash}`);
+  // Remove any legacy unsigned .xpi so only genuinely AMO-signed .xpi files can ever exist as .xpi
+  fs.rmSync(path.join(releaseDir, `clearspeech-local-firefox-desktop-v${version}.xpi`), { force: true });
+  fs.rmSync(path.join(releaseDir, `clearspeech-local-firefox-desktop-v${version}.zip`), { force: true });
+  const devZipName = `clearspeech-local-firefox-desktop-v${version}-unsigned-dev.zip`;
+  const devZipPath = path.join(releaseDir, devZipName);
+  fs.rmSync(devZipPath, { force: true });
+  execFileSync('zip', ['-qr', devZipPath, '.'], { cwd: outDir, stdio: 'inherit' });
+  const hash = sha256File(devZipPath);
+  fs.writeFileSync(path.join(releaseDir, 'SHA256SUMS-firefox.txt'), `${hash}  ${devZipName}\n`, 'utf8');
+  console.log(
+    `[FIREFOX UNSIGNED DEV ZIP OK] ${devZipName} (${(fs.statSync(devZipPath).size / 1048576).toFixed(2)} MB) | sha256=${hash}`
+  );
+  console.log('  NOTE: Unsigned dev archive is for temporary about:debugging loading only. Run `npm run sign:firefox` for an official Mozilla-signed .xpi.');
 }

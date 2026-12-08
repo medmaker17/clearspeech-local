@@ -7,10 +7,20 @@ import type { EngineInitOptions, ExecutionBackend, HopResult, StreamingAudioEngi
 export type { DpdfNetMeta };
 export type DpdfNetVariant = 'dpdfnet_hr' | 'dpdfnet8_hr';
 
+const AGC_TARGET_RMS = 0.09;
+const AGC_MIN_ENV = 0.012;
+const AGC_MAX_GAIN = 6.0;
+const AGC_DELAY_HOPS = 5; // Matches algorithmicDelaySamples = 2400 (5 * 480)
+
 class DpdfChannelState {
   state: Float32Array;
   inBuf = new Float32Array(FFT_LEN_960);
   outBuf = new Float32Array(FFT_LEN_960);
+  agcEnv = AGC_TARGET_RMS;
+  gainRing = new Float32Array(AGC_DELAY_HOPS).fill(1.0);
+  gainRingPos = 0;
+  prevInvGain = 1.0;
+  quietHops = 0;
 
   constructor(initState: Float32Array) {
     this.state = new Float32Array(initState);
@@ -20,12 +30,22 @@ class DpdfChannelState {
     this.state.set(initState);
     this.inBuf.fill(0);
     this.outBuf.fill(0);
+    this.agcEnv = AGC_TARGET_RMS;
+    this.gainRing.fill(1.0);
+    this.gainRingPos = 0;
+    this.prevInvGain = 1.0;
+    this.quietHops = 0;
   }
 
   copyFrom(other: DpdfChannelState): void {
     this.state.set(other.state);
     this.inBuf.set(other.inBuf);
     this.outBuf.set(other.outBuf);
+    this.agcEnv = other.agcEnv;
+    this.gainRing.set(other.gainRing);
+    this.gainRingPos = other.gainRingPos;
+    this.prevInvGain = other.prevInvGain;
+    this.quietHops = other.quietHops;
   }
 }
 
@@ -51,6 +71,7 @@ export class DpdfNetEngine implements StreamingAudioEngine {
   private readonly windowed = new Float32Array(FFT_LEN_960);
   private readonly specRi = new Float32Array(FREQ_BINS_960 * 2);
   private readonly timeFrame = new Float32Array(FFT_LEN_960);
+  private readonly scaledHop = new Float32Array(480);
   private readonly outL = new Float32Array(480);
   private readonly outR = new Float32Array(480);
 
@@ -126,8 +147,38 @@ export class DpdfNetEngine implements StreamingAudioEngine {
   }
 
   private async runChannel(ch: DpdfChannelState, hopIn: Float32Array, hopOut: Float32Array): Promise<void> {
+    let sumSq = 0;
+    for (let i = 0; i < 480; i++) {
+      const s = hopIn[i];
+      sumSq += s * s;
+    }
+    const rms = Math.sqrt(sumSq / 480 + 1e-12);
+    if (rms > 0.002) {
+      const alpha = rms > ch.agcEnv ? 0.08 : 0.005;
+      ch.agcEnv = (1 - alpha) * ch.agcEnv + alpha * rms;
+    }
+    if (rms < Math.max(0.004, ch.agcEnv * 0.05)) {
+      ch.quietHops += 1;
+      if (ch.quietHops >= 8) {
+        const len = ch.state.length;
+        for (let i = 0; i < len; i++) {
+          ch.state[i] = 0.85 * ch.state[i] + 0.15 * this.initState[i];
+        }
+      }
+    } else {
+      ch.quietHops = 0;
+    }
+
+    const g = Math.max(1.0, Math.min(AGC_MAX_GAIN, AGC_TARGET_RMS / Math.max(ch.agcEnv, AGC_MIN_ENV)));
+    for (let i = 0; i < 480; i++) {
+      this.scaledHop[i] = hopIn[i] * g;
+    }
+    const gOut = ch.gainRing[ch.gainRingPos];
+    ch.gainRing[ch.gainRingPos] = g;
+    ch.gainRingPos = (ch.gainRingPos + 1) % AGC_DELAY_HOPS;
+
     ch.inBuf.copyWithin(0, 480, 960);
-    ch.inBuf.set(hopIn, 480);
+    ch.inBuf.set(this.scaledHop, 480);
 
     for (let i = 0; i < FFT_LEN_960; i++) {
       this.windowed[i] = ch.inBuf[i] * this.win[i];
@@ -147,7 +198,13 @@ export class DpdfNetEngine implements StreamingAudioEngine {
       ch.outBuf[i] += this.timeFrame[i] * this.win[i];
     }
 
-    hopOut.set(ch.outBuf.subarray(0, 480));
+    const invGain = 1.0 / gOut;
+    const startInv = ch.prevInvGain;
+    const invStep = (invGain - startInv) / 480;
+    for (let i = 0; i < 480; i++) {
+      hopOut[i] = ch.outBuf[i] * (startInv + invStep * (i + 1));
+    }
+    ch.prevInvGain = invGain;
     ch.outBuf.copyWithin(0, 480, 960);
     ch.outBuf.fill(0, 480, 960);
   }

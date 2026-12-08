@@ -386,6 +386,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (typeof msg.measuredDelaySamples === 'number') state.measuredDelaySamples = msg.measuredDelaySamples;
       if (typeof msg.audioCtxBaseLatencyMs === 'number') state.audioCtxBaseLatencyMs = msg.audioCtxBaseLatencyMs;
       if (typeof msg.audioCtxOutputLatencyMs === 'number') state.audioCtxOutputLatencyMs = msg.audioCtxOutputLatencyMs;
+      if (typeof msg.musicGate === 'number') state.musicGate = msg.musicGate;
       if (typeof msg.underruns === 'number') state.underruns = msg.underruns;
       if (typeof msg.heapMb === 'number') state.heapMb = msg.heapMb;
       if (msg.audioMetrics) state.audioMetrics = msg.audioMetrics;

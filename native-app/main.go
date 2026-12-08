@@ -74,8 +74,14 @@ func runSelfTest(ort OrtBackend, modelID EngineModelID, inWav, outWav string) er
 func main() {
 	selfTest := flag.Bool("self-test", false, "Run offline WAV self-test")
 	listDevs := flag.Bool("list-devices", false, "List audio devices")
+	showLicenses := flag.Bool("licenses", false, "Print bundled licenses and third-party notices")
 	modelFlag := flag.String("model", "fastenhancer_s", "Model ID (fastenhancer_s, fastenhancer_t, gtcrn)")
 	flag.Parse()
+
+	if *showLicenses {
+		fmt.Print(loadLicenseNotices())
+		return
+	}
 
 	if *listDevs {
 		devs, err := ListAudioDevices()
@@ -114,13 +120,20 @@ func main() {
 	runner := NewAudioRunner()
 	defer runner.Stop()
 
+	sessionToken, err := GenerateSessionToken()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Token generation failed: %v\n", err)
+		os.Exit(1)
+	}
+
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Listen failed: %v\n", err)
 		os.Exit(1)
 	}
-	url := fmt.Sprintf("http://%s", ln.Addr().String())
-	fmt.Printf("ClearSpeech Local Native running at %s\n", url)
+	hostAddr := ln.Addr().String()
+	url := fmt.Sprintf("http://%s/?token=%s", hostAddr, sessionToken)
+	fmt.Printf("ClearSpeech Local Native running at http://%s (authenticated session)\n", hostAddr)
 	openBrowser(url)
 
 	sigCh := make(chan os.Signal, 1)
@@ -131,7 +144,7 @@ func main() {
 		os.Exit(0)
 	}()
 
-	srv := &http.Server{Handler: StartControlServer(ort, runner, state)}
+	srv := &http.Server{Handler: StartControlServer(ort, runner, state, hostAddr, sessionToken)}
 	if err := srv.Serve(ln); err != nil {
 		fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 	}

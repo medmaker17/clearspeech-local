@@ -64,9 +64,23 @@ func ensureWindowsOrtDll() (string, error) {
 	if base == "" {
 		base = os.TempDir()
 	}
-	dir := filepath.Join(base, "ClearSpeechLocal", "runtime", "0.2.1")
+	dir := filepath.Join(base, "ClearSpeechLocal", "runtime", "0.2.2")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
+	}
+	_ = os.WriteFile(filepath.Join(dir, "LICENSE"), []byte(embeddedAppLicense), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "THIRD_PARTY_NOTICES.md"), []byte(embeddedThirdPartyNotices), 0o644)
+	licDir := filepath.Join(dir, "licenses")
+	if err := os.MkdirAll(licDir, 0o755); err == nil {
+		if entries, err := embeddedLicenseFiles.ReadDir("embedded/licenses"); err == nil {
+			for _, e := range entries {
+				if !e.IsDir() {
+					if data, err := embeddedLicenseFiles.ReadFile("embedded/licenses/" + e.Name()); err == nil {
+						_ = os.WriteFile(filepath.Join(licDir, e.Name()), data, 0o644)
+					}
+				}
+			}
+		}
 	}
 	dllPath := filepath.Join(dir, "onnxruntime.dll")
 	if info, err := os.Stat(dllPath); err == nil && info.Size() == int64(len(embeddedOrtDll)) {

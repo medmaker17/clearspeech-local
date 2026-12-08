@@ -11,6 +11,7 @@ interface MediaHandle {
 }
 
 interface ActiveMobileGraph {
+  id: number;
   mediaEl: HTMLMediaElement;
   handle: MediaHandle;
   modelId: ModelId;
@@ -28,6 +29,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
 
   const mediaHandles = new WeakMap<HTMLMediaElement, MediaHandle>();
   let activeGraph: ActiveMobileGraph | null = null;
+  let nextGraphId = 1;
   let currentBypass = false;
   let currentWetMix = 1.0;
   let silenceStartMs: number | null = null;
@@ -343,6 +345,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
       };
     }
 
+    const graphId = nextGraphId++;
     const effectiveDelaySamples =
       telemetry?.effectiveAlgorithmicDelaySamples ?? spec.algorithmicDelaySamples;
 
@@ -361,7 +364,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
     });
 
     workletNode.port.onmessage = (ev: MessageEvent) => {
-      if (activeGraph?.workletNode !== workletNode) return;
+      if (activeGraph?.id !== graphId) return;
       const msg = ev.data;
       if (msg?.type === 'WORKLET_STATS') {
         const metrics = msg.audioMetrics as { inputRms: number; outputRms: number; diffRms: number };
@@ -376,9 +379,12 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
         }
         lastWarning = warning;
         sendStatus({
+          graphId,
+          statsSeq: msg.statsSeq,
           underruns: msg.underruns,
           measuredDelaySamples: msg.measuredDelaySamples,
           measuredLatencyMs: msg.measuredLatencyMs,
+          musicGate: typeof msg.musicGate === 'number' ? msg.musicGate : null,
           audioMetrics: metrics,
           heapMb: getHeapMb(),
           warning: lastWarning,
@@ -389,10 +395,11 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
     workletNode.port.postMessage({ type: 'ATTACH_WORKER_PORT', port: channel.port2 }, [channel.port2]);
 
     if (telemetry) {
-      sendStatus({ telemetry, heapMb: getHeapMb() });
+      sendStatus({ graphId, telemetry, heapMb: getHeapMb() });
     }
 
     return {
+      id: graphId,
       mediaEl,
       handle,
       modelId,
@@ -473,7 +480,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
             false
           );
           activateGraph(next, null);
-          sendResponse({ ok: true });
+          sendResponse({ ok: true, activeGraphId: next.id });
         } catch (err) {
           stopCaptureGraph();
           sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -495,7 +502,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
             true
           );
           activateGraph(next, prev);
-          sendResponse({ ok: true, activeModelId: next.modelId });
+          sendResponse({ ok: true, activeModelId: next.modelId, activeGraphId: next.id });
         } catch (err) {
           sendResponse({
             ok: false,

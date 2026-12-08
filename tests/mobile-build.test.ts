@@ -50,8 +50,13 @@ describe('Mobile builds & release packages', () => {
       expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/dpdfnet8_48khz_hr.onnx'))).toBe(true);
     }
 
-    // Verify CRX3 magic, header, and RSA-SHA256 signature
-    const crxPath = path.join(ROOT, 'release/clearspeech-local-mobile-chromium-v0.2.1.crx');
+    // Verify CRX3 magic, header, and RSA-SHA256 signature + unsigned Firefox dev ZIP (no fake unsigned .xpi)
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    const crxPath = path.join(ROOT, `release/clearspeech-local-mobile-chromium-v${pkg.version}.crx`);
+    const ffDevZip = path.join(ROOT, `release/clearspeech-local-mobile-firefox-v${pkg.version}-unsigned-dev.zip`);
+    const ffUnsignedXpi = path.join(ROOT, `release/clearspeech-local-mobile-firefox-v${pkg.version}.xpi`);
+    expect(fs.existsSync(ffDevZip)).toBe(true);
+    expect(fs.existsSync(ffUnsignedXpi)).toBe(false);
     const crx = fs.readFileSync(crxPath);
     expect(crx.subarray(0, 4).toString('ascii')).toBe('Cr24');
     expect(crx.readUInt32LE(4)).toBe(3);

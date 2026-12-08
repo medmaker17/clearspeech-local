@@ -1,0 +1,26 @@
+{
+  "onnxruntime_nuget": {
+    "version": "1.22.0",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.0/microsoft.ml.onnxruntime.1.22.0.nupkg",
+    "sha256": "d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a",
+    "filename": "microsoft.ml.onnxruntime.1.22.0.nupkg"
+  },
+  "onnxruntime_android_aar": {
+    "version": "1.22.0",
+    "url": "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar",
+    "sha256": "04a4617a9c797cf49225595e45b5546081cb34c86ac817581141577d3b7dbfe2",
+    "filename": "onnxruntime-android-1.22.0.aar"
+  },
+  "appimagetool": {
+    "version": "1.9.1",
+    "url": "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
+    "sha256": "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0",
+    "filename": "appimagetool-1.9.1-x86_64.AppImage"
+  },
+  "appimage_type2_runtime": {
+    "version": "20251108",
+    "url": "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64",
+    "sha256": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+    "filename": "type2-runtime-20251108-x86_64"
+  }
+}

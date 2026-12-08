@@ -10,21 +10,25 @@
 
 ## التثبيت السريع للمستخدم (Brave / Chrome / Edge) — بدون Node أو Python
 
-1. افتح صفحة الإصدارات: **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** وحمّل ملف **`clearspeech-local-v0.2.1.zip`** *(يضم جميع المحركات المتساهلة الـ 6 جاهزة فوراً بدون أي استيراد يدوي: `FastEnhancer-S/T/M`, `DPDFNet-2/8 HR`, `GTCRN`)*.
-   - *(اختياري للاستخدام غير التجاري فقط: حمّل **`clearspeech-local-all-models-nc-v0.2.1.zip`** إذا أردت **`StemgenRT`** مضمّناً مباشرةً؛ لاحظ أن أوزانه تخضع لترخيص `CC BY-NC-SA 4.0` غير تجاري).*
+1. افتح صفحة الإصدارات: **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** وحمّل ملف **`clearspeech-local-v0.2.2.zip`** *(يضم جميع المحركات المتساهلة الـ 6 جاهزة فوراً بدون أي استيراد يدوي: `FastEnhancer-S/T/M`, `DPDFNet-2/8 HR`, `GTCRN`، مع حارس الكلام النقي `CleanSpeechGuard` لمنع قصّ الصوت في المقاطع الخالية من الموسيقى)*.
+   - *(اختياري للاستخدام غير التجاري فقط: حمّل **`clearspeech-local-all-models-nc-v0.2.2.zip`** إذا أردت **`StemgenRT`** مضمّناً مباشرةً؛ لاحظ أن أوزانه تخضع لترخيص `CC BY-NC-SA 4.0` غير تجاري).*
 2. فكّ الضغط عن الملف (سينتج مجلد باسم `clearspeech-local`).
 3. افتح `brave://extensions` في **Brave** (أو `chrome://extensions` في Chrome، أو `edge://extensions` في Edge) ← فعّل **Developer mode** ← اضغط **Load unpacked** واختر مجلد `clearspeech-local`.
 4. افتح أي فيديو، اضغط أيقونة الإضافة في شريط الأدوات، ثم اضغط **«ابدأ على هذا التبويب»**.
 
-### التثبيت على Firefox للكمبيوتر (MV3 — تجربة محلية)
+### Firefox للكمبيوتر (MV3 — حزمة تطوير غير موقّعة أو توقيع Mozilla AMO الرسمي)
 
-1. حمّل من **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** ملف **`clearspeech-local-firefox-desktop-v0.2.1.xpi`** (أو **`.zip`**).
-2. للتجربة السريعة: افتح `about:debugging#/runtime/this-firefox` ← **Load Temporary Add-on** واختر ملف `manifest.json` بعد فك ضغط `.zip` (أو استخدم Firefox Developer Edition / Nightly مع `xpinstall.signatures.required = false` لتثبيت `.xpi` غير الموقّع).
-3. *(تنبيه أمانة الاختبار: تم التحقق من بناء الحزمة ومخطط `manifest.json` واختبار منطقها على Chromium، لكن لم يتوفر ثنائي Firefox على جهاز الاختبار لتشغيلها حياً داخل محرك Gecko).*
+1. حزمة **`clearspeech-local-firefox-desktop-v0.2.2-unsigned-dev.zip`** هي **حزمة تطوير غير موقّعة** للتجربة المؤقتة فقط عبر `about:debugging#/runtime/this-firefox` ← **Load Temporary Add-on** (اختيار `manifest.json` بعد فك الضغط)، **وليست** جاهزة للتثبيت الدائم في Firefox العادي.
+2. لإنشاء `.xpi` موقّعاً رسمياً من Mozilla عبر `web-ext` والتحقق الصارم من توقيعه (`META-INF/mozilla.rsa`):
+   ```bash
+   WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... npm run sign:firefox
+   npm run verify:firefox -- release/clearspeech-local-firefox-desktop-v0.2.2-signed.xpi
+   ```
+3. *(تنبيه أمانة الاختبار: لم تتوفر بيانات اعتماد AMO لتوقيع `.xpi` رسمياً، كما لم يتوفر ثنائي Firefox على جهاز الاختبار لتشغيلها حياً داخل محرك Gecko).*
 
 > **ملاحظة حول النماذج والترخيص:**
-> - الحزمة الجاهزة (`clearspeech-local-v0.2.1.zip`) تضم **6 محركات عصبية متساهلة جاهزة فوراً** (`FastEnhancer-S/T/M` و`GTCRN` بترخيص `MIT`، و`DPDFNet-2 HR` و`DPDFNet-8 HR` بترخيص `Apache-2.0`) وتعمل محلياً بالكامل بدون إنترنت أو استيراد يدوي.
-> - المحرك السابع **`StemgenRT`** (`CC BY-NC-SA 4.0` غير تجاري) متاح اختيارياً عبر الاستيراد المحلي في `IndexedDB` أو عبر حزمة `clearspeech-local-all-models-nc-v0.2.1.zip`.
+> - الحزمة الجاهزة (`clearspeech-local-v0.2.2.zip`) تضم **6 محركات عصبية متساهلة جاهزة فوراً** (`FastEnhancer-S/T/M` و`GTCRN` بترخيص `MIT`، و`DPDFNet-2 HR` و`DPDFNet-8 HR` بترخيص `Apache-2.0`) وتعمل محلياً بالكامل بدون إنترنت أو استيراد يدوي.
+> - المحرك السابع **`StemgenRT`** (`CC BY-NC-SA 4.0` غير تجاري) متاح اختيارياً عبر الاستيراد المحلي في `IndexedDB` أو عبر حزمة `clearspeech-local-all-models-nc-v0.2.2.zip`.
 
 ---
 
@@ -46,7 +50,7 @@
 
 ### خطوات تثبيت إصدار الجوال (بدون Node أو Python)
 
-1. حمّل من **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** ملف **`clearspeech-local-mobile-chromium-v0.2.1.crx`** (لـ **Edge Canary** / **Lemur**)، أو **`.zip`** (للاستيراد المباشر في **Lemur**).
+1. حمّل من **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** ملف **`clearspeech-local-mobile-chromium-v0.2.2.crx`** (لـ **Edge Canary** / **Lemur**)، أو **`.zip`** (للاستيراد المباشر في **Lemur**)، أو **`clearspeech-local-mobile-firefox-v0.2.2-unsigned-dev.zip`** (حزمة تطوير غير موقّعة لـ Firefox عبر `web-ext`).
 2. **على Edge Canary (Android):**
    - افتح `edge://flags` ← فعّل **Android extensions v3** ثم أعد التشغيل.
    - افتح **Settings** ← **About Microsoft Edge** ← اضغط رقم الإصدار **5 مرات** لتفعيل **Developer options**.
@@ -59,18 +63,18 @@
 
 ## تطبيقات النظام التجريبية (خارج المتصفح — `.AppImage` / `.exe` / `.apk`)
 
-تطبيقات محلية تجريبية تعالج صوت **أي تطبيق** على الجهاز (وليس المتصفح فقط) باستخدام محركات `FastEnhancer-S/T` و`GTCRN` عبر `ONNX Runtime 1.22.0` (`MIT`)، مع تضمين الأوزان المتساهلة جاهزة داخل التطبيق:
+تطبيقات محلية تجريبية تعالج صوت **أي تطبيق** على Linux/Windows باستخدام محركات `FastEnhancer-S/T` و`GTCRN` عبر `ONNX Runtime 1.22.0` (`MIT`) مع **تضمين كافة التراخيص وإشعارات الطرف الثالث** (`--licenses` / `/api/licenses` / زر التراخيص في APK) وتأمين خادم التحكم المحلي (رمز جلسة عشوائي + تحقق `Host` و`Origin` + اقتصار أوامر التعديل على `POST` فقط) وتثبيت إصدارات أدوات البناء مع SHA-256 (`appimagetool 1.9.1` + `type2-runtime 20251108`).
 
 | المنصة | الملف في GitHub Releases | طريقة التقاط الصوت | حالة الاختبار الفعلية |
 |---|---|---|---|
-| **Linux (x64)** | `ClearSpeech-Local-0.2.1-x86_64.AppImage` | PipeWire / PulseAudio (`parec` + `pacat` أو واجهة سطر الأوامر) | **مختبَر:** فحص الاستدلال `--self-test` على WAV نجح (`fastenhancer_t RTF=0.0326`, `gtcrn RTF=0.0447`, `fastenhancer_s RTF=0.0927`) |
-| **Windows (x64)** | `ClearSpeech-Local-0.2.1-windows-x64.exe` | WASAPI Loopback (`winmm` / CoreAudio) | **مختبَر جزئياً:** فحص الاستدلال `--self-test` عبر Wine نجح (`fastenhancer_s RTF=0.1237`)؛ التقاط WASAPI الحقيقي على عتاد Windows لم يُختبر هنا |
-| **Android (ARM64)** | `ClearSpeech-Local-0.2.1-android.apk` | `AudioPlaybackCapture` (`MediaProjection` API 29+) | **مختبَر جزئياً:** تم التوقيع بـ `apksigner` (Scheme v3) وفحصه بـ `aapt2`؛ التشغيل الحي على هاتف Android فعلي لم يُختبر لعدم توفر جهاز |
+| **Linux (x64)** | `ClearSpeech-Local-0.2.2-x86_64.AppImage` | PipeWire / PulseAudio (`parec` + `pacat` أو واجهة سطر الأوامر) | **مختبَر:** فحص الاستدلال `--self-test` على WAV + فحص `--licenses` + اختبارات أمان خادم التحكم `go test` |
+| **Windows (x64)** | `ClearSpeech-Local-0.2.2-windows-x64.exe` | WASAPI Loopback (`winmm` / CoreAudio) | **مختبَر جزئياً:** فحص الاستدلال `--self-test` و`--licenses` عبر Wine؛ التقاط WASAPI الحقيقي على عتاد Windows لم يُختبر هنا |
+| **Android (ARM64)** | `ClearSpeech-Local-0.2.2-android.apk` | **معطّلة مؤقتاً** (`AudioPlaybackCapture` لا يكتم التطبيق المصدر) | **بناء وتوقيع فقط:** تم التوقيع بـ `apksigner` والتحقق من تضمين التراخيص؛ **لم يُختبر على هاتف Android حقيقي** وميزة التقاط صوت النظام معطّلة لمنع ازدواج الصوت |
 
 ### تشغيل سريع (Linux / Windows)
-- **Linux:** `chmod +x ClearSpeech-Local-0.2.1-x86_64.AppImage && ./ClearSpeech-Local-0.2.1-x86_64.AppImage` (أو `--self-test` لاختبار المعالجة بدون جهاز صوت).
-- **Windows:** شغّل `ClearSpeech-Local-0.2.1-windows-x64.exe` (يتطلب **CABLE Input / Virtual Audio Cable** لإخراج الصوت المنقّى إلى تطبيق آخر، أو استخدم وضع `WAV`).
-- **Android:** ثبّت `ClearSpeech-Local-0.2.1-android.apk` وامنح إذن تسجيل الصوت والتقاط الشاشة (`MediaProjection`) لمعالجة صوت التطبيقات المسموح بالتقاطها.
+- **Linux:** `chmod +x ClearSpeech-Local-0.2.2-x86_64.AppImage && ./ClearSpeech-Local-0.2.2-x86_64.AppImage` (أو `--self-test` / `--licenses`).
+- **Windows:** شغّل `ClearSpeech-Local-0.2.2-windows-x64.exe` (يتطلب **CABLE Input / Virtual Audio Cable** لإخراج الصوت المنقّى إلى تطبيق آخر، أو استخدم وضع `WAV` / `--licenses`).
+- **Android:** تم تعطيل ميزة إزالة موسيقى النظام مؤقتاً في `ClearSpeech-Local-0.2.2-android.apk` لأن واجهة `AudioPlaybackCapture` تنسخ الصوت دون كتم التطبيق الأصلي فيسمع المستخدم الصوتين معاً؛ لفيديوهات المتصفح على Android استخدم إضافة `Edge Canary` / `Lemur`.
 
 ---
 

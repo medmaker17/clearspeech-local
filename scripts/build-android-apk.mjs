@@ -11,7 +11,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const VERSION = '0.2.1';
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const VERSION = pkg.version;
 
 const JAVAC = '/usr/lib/jvm/java-17-openjdk/bin/javac';
 const KEYTOOL = '/usr/lib/jvm/java-17-openjdk/bin/keytool';
@@ -119,9 +120,10 @@ execFileSync(
   { stdio: 'inherit' }
 );
 
-// 4. Assemble APK (classes.dex + assets/models + lib/{arm64-v8a,armeabi-v7a})
+// 4. Assemble APK (classes.dex + assets/{models,licenses} + lib/{arm64-v8a,armeabi-v7a})
 const stageDir = path.join(buildDir, 'apk_stage');
 fs.mkdirSync(path.join(stageDir, 'assets/models'), { recursive: true });
+fs.mkdirSync(path.join(stageDir, 'assets/licenses'), { recursive: true });
 fs.mkdirSync(path.join(stageDir, 'lib/arm64-v8a'), { recursive: true });
 fs.mkdirSync(path.join(stageDir, 'lib/armeabi-v7a'), { recursive: true });
 
@@ -130,6 +132,16 @@ fs.copyFileSync(path.join(buildDir, 'dex/classes.dex'), path.join(stageDir, 'cla
 for (const m of ['fastenhancer_t.onnx', 'fastenhancer_s.onnx', 'gtcrn_simple.onnx']) {
   fs.copyFileSync(path.join(ROOT, 'models/permissive', m), path.join(stageDir, 'assets/models', m));
 }
+const ortThirdParty = path.join(ROOT, '.native-cache/ort-1.22.0/notices/ThirdPartyNotices.txt');
+if (!fs.existsSync(ortThirdParty)) {
+  throw new Error(`Missing ORT notices: ${ortThirdParty}. Run: python3 scripts/fetch_native_deps.py`);
+}
+fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(stageDir, 'assets/LICENSE'));
+fs.copyFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), path.join(stageDir, 'assets/THIRD_PARTY_NOTICES.md'));
+fs.copyFileSync(path.join(ROOT, 'licenses/MIT-FastEnhancer.txt'), path.join(stageDir, 'assets/licenses/MIT-FastEnhancer.txt'));
+fs.copyFileSync(path.join(ROOT, 'licenses/MIT-GTCRN.txt'), path.join(stageDir, 'assets/licenses/MIT-GTCRN.txt'));
+fs.copyFileSync(path.join(ROOT, 'licenses/MIT-onnxruntime.txt'), path.join(stageDir, 'assets/licenses/MIT-onnxruntime.txt'));
+fs.copyFileSync(ortThirdParty, path.join(stageDir, 'assets/licenses/ORT-ThirdPartyNotices.txt'));
 fs.copyFileSync(
   path.join(ORT_DIR, 'jni/arm64-v8a/libonnxruntime.so'),
   path.join(stageDir, 'lib/arm64-v8a/libonnxruntime.so')
@@ -197,5 +209,18 @@ execFileSync(
 );
 
 execFileSync(APKSIGNER, ['verify', '--verbose', outApk], { stdio: 'inherit' });
+const apkContents = execFileSync('unzip', ['-Z1', outApk], { encoding: 'utf8' });
+for (const requiredNotice of [
+  'assets/LICENSE',
+  'assets/THIRD_PARTY_NOTICES.md',
+  'assets/licenses/MIT-FastEnhancer.txt',
+  'assets/licenses/MIT-GTCRN.txt',
+  'assets/licenses/MIT-onnxruntime.txt',
+  'assets/licenses/ORT-ThirdPartyNotices.txt',
+]) {
+  if (!apkContents.includes(requiredNotice)) {
+    throw new Error(`APK missing required license/notice entry: ${requiredNotice}`);
+  }
+}
 const sha = crypto.createHash('sha256').update(fs.readFileSync(outApk)).digest('hex');
 console.log(`[ANDROID APK OK] ${outApk} (${(fs.statSync(outApk).size / 1048576).toFixed(2)} MB) | sha256=${sha}`);

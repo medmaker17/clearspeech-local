@@ -207,6 +207,7 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
           measuredLatencyMs: msg.measuredLatencyMs,
           audioCtxBaseLatencyMs: +((audioCtx.baseLatency || 0) * 1000).toFixed(1),
           audioCtxOutputLatencyMs: +((ctxAny.outputLatency || 0) * 1000).toFixed(1),
+          musicGate: typeof msg.musicGate === 'number' ? msg.musicGate : null,
           audioMetrics: msg.audioMetrics,
           heapMb: getHeapMb(),
         });

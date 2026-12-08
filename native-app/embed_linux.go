@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func loadModelBytes(modelID EngineModelID) ([]byte, error) {
@@ -32,4 +33,31 @@ func loadModelBytes(modelID EngineModelID) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("model file %s not found", name)
+}
+
+func loadLicenseNotices() string {
+	exe, _ := os.Executable()
+	exeDir := filepath.Dir(exe)
+	docBases := []string{
+		filepath.Join(exeDir, "../share/doc/clearspeech"),
+		filepath.Join(exeDir, ".."),
+		".",
+	}
+	var sb strings.Builder
+	for _, base := range docBases {
+		noticesPath := filepath.Join(base, "THIRD_PARTY_NOTICES.md")
+		licPath := filepath.Join(base, "LICENSE")
+		if b, err := os.ReadFile(noticesPath); err == nil && len(b) > 0 {
+			sb.WriteString("=== THIRD_PARTY_NOTICES.md ===\n")
+			sb.Write(b)
+			sb.WriteString("\n\n")
+			if lb, err := os.ReadFile(licPath); err == nil {
+				sb.WriteString("=== LICENSE ===\n")
+				sb.Write(lb)
+				sb.WriteString("\n")
+			}
+			return sb.String()
+		}
+	}
+	return "ClearSpeech Local (MIT) - see LICENSE and THIRD_PARTY_NOTICES.md in repository.\n"
 }

@@ -125,7 +125,7 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
       backend: state.backend,
       bypass: state.bypass,
       wetMix: state.wetMix,
-    })) as { ok?: boolean; error?: string };
+    })) as { ok?: boolean; error?: string; activeGraphId?: number };
 
     if (!resp?.ok) {
       throw new Error(resp?.error || 'MOBILE_CAPTURE_START_FAILED');
@@ -137,6 +137,14 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
     state.capturedTitle = tab.title ?? 'Active Tab';
     state.status = 'active';
     state.error = null;
+    state.activeGraphId = typeof resp.activeGraphId === 'number' ? resp.activeGraphId : state.activeGraphId + 1;
+    state.statsSeq = 0;
+    state.measuredLatencyMs = null;
+    state.measuredDelaySamples = null;
+    state.underruns = 0;
+    state.audioMetrics = null;
+    state.telemetry = null;
+    state.musicGate = null;
     broadcastState();
     return { ok: true };
   } catch (err) {
@@ -458,6 +466,7 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           ok?: boolean;
           error?: string;
           activeModelId?: ModelId;
+          activeGraphId?: number;
         };
         if (!resp?.ok) {
           state.modelId = resp?.activeModelId ?? prevModel;
@@ -467,6 +476,15 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, error: state.error, state });
           return;
         }
+        state.activeGraphId =
+          typeof resp.activeGraphId === 'number' ? resp.activeGraphId : state.activeGraphId + 1;
+        state.statsSeq = 0;
+        state.measuredLatencyMs = null;
+        state.measuredDelaySamples = null;
+        state.underruns = 0;
+        state.audioMetrics = null;
+        state.telemetry = null;
+        state.musicGate = null;
       }
       state.modelId = nextModel;
       state.error = null;
@@ -489,6 +507,7 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           .catch(() => ({ ok: false, error: 'BACKEND_SWITCH_FAILED' }))) as {
           ok?: boolean;
           error?: string;
+          activeGraphId?: number;
         };
         if (!resp?.ok) {
           state.backend = prevBackend;
@@ -497,6 +516,15 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, error: state.error, state });
           return;
         }
+        state.activeGraphId =
+          typeof resp.activeGraphId === 'number' ? resp.activeGraphId : state.activeGraphId + 1;
+        state.statsSeq = 0;
+        state.measuredLatencyMs = null;
+        state.measuredDelaySamples = null;
+        state.underruns = 0;
+        state.audioMetrics = null;
+        state.telemetry = null;
+        state.musicGate = null;
       }
       state.backend = nextBackend;
       state.error = null;
@@ -515,9 +543,19 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'MOBILE_STATUS') {
+      if (
+        typeof msg.graphId === 'number' &&
+        state.activeGraphId > 0 &&
+        msg.graphId !== state.activeGraphId
+      ) {
+        sendResponse({ ok: true, ignoredStale: true });
+        return;
+      }
+      if (typeof msg.statsSeq === 'number') state.statsSeq = msg.statsSeq;
       if (msg.telemetry) state.telemetry = msg.telemetry;
       if (typeof msg.measuredLatencyMs === 'number') state.measuredLatencyMs = msg.measuredLatencyMs;
       if (typeof msg.measuredDelaySamples === 'number') state.measuredDelaySamples = msg.measuredDelaySamples;
+      if (typeof msg.musicGate === 'number') state.musicGate = msg.musicGate;
       if (typeof msg.underruns === 'number') state.underruns = msg.underruns;
       if (typeof msg.heapMb === 'number') state.heapMb = msg.heapMb;
       if (msg.audioMetrics) state.audioMetrics = msg.audioMetrics;

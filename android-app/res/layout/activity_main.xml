@@ -13,7 +13,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="كلام واضح — ClearSpeech (تجريبي)"
+            android:text="كلام واضح — ClearSpeech (v0.2.2)"
             android:textColor="#e6edf7"
             android:textSize="20sp"
             android:textStyle="bold" />
@@ -22,25 +22,37 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="التقاط صوت التطبيقات على Android 10+ ومعالجته محلياً"
-            android:textColor="#93a4bd"
+            android:text="تطبيق Android (تجريبي — ميزة صوت النظام معطّلة مؤقتاً)"
+            android:textColor="#fbbf24"
             android:textSize="13sp" />
 
         <Button
             android:id="@+id/btn_toggle"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
+            android:layout_height="wrap_content"
+            android:minHeight="52dp"
             android:layout_marginTop="16dp"
-            android:backgroundTint="#14b8a6"
-            android:text="ابدأ المعالجة"
-            android:textColor="#042f2e"
+            android:backgroundTint="#334155"
+            android:text="إزالة موسيقى النظام معطّلة مؤقتاً (قيد Android)"
+            android:textColor="#cbd5e1"
             android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_stats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="#111b2e"
+            android:padding="12dp"
+            android:text="تم تعطيل التقاط صوت النظام مؤقتاً لمنع تشغيل الصوت الأصلي والمعالَج معاً."
+            android:textColor="#fde68a"
+            android:textSize="13sp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="المحرك العصبي (ONNX محلي)"
+            android:text="المحرك العصبي المضمّن (ONNX محلي)"
             android:textColor="#93a4bd"
             android:textSize="12sp" />
 
@@ -55,22 +67,22 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:text="FastEnhancer-T (فائق الخفة 148 KB • 48 kHz)"
-                android:textColor="#e6edf7" />
+                android:text="FastEnhancer-T (MIT • 48 kHz)"
+                android:textColor="#94a3b8" />
 
             <RadioButton
                 android:id="@+id/rb_fe_s"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="FastEnhancer-S (876 KB • 48 kHz)"
-                android:textColor="#e6edf7" />
+                android:text="FastEnhancer-S (MIT • 48 kHz)"
+                android:textColor="#94a3b8" />
 
             <RadioButton
                 android:id="@+id/rb_gtcrn"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="GTCRN (523 KB • 16 kHz)"
-                android:textColor="#e6edf7" />
+                android:text="GTCRN (MIT • 16 kHz)"
+                android:textColor="#94a3b8" />
         </RadioGroup>
 
         <Switch
@@ -79,7 +91,7 @@
             android:layout_height="48dp"
             android:layout_marginTop="12dp"
             android:text="تجاوز فوري للصوت الأصلي"
-            android:textColor="#e6edf7" />
+            android:textColor="#94a3b8" />
 
         <TextView
             android:id="@+id/tv_mix"
@@ -87,7 +99,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:text="مزج الأصلي / المعالَج: 100%"
-            android:textColor="#e6edf7"
+            android:textColor="#94a3b8"
             android:textSize="13sp" />
 
         <SeekBar
@@ -97,23 +109,25 @@
             android:max="100"
             android:progress="100" />
 
-        <TextView
-            android:id="@+id/tv_stats"
+        <Button
+            android:id="@+id/btn_licenses"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:background="#111b2e"
-            android:padding="12dp"
-            android:text="الحالة: متوقف"
-            android:textColor="#5eead4"
-            android:textSize="13sp" />
+            android:backgroundTint="#1e293b"
+            android:text="عرض التراخيص وإشعارات الطرف الثالث / Licenses"
+            android:textColor="#e6edf7" />
 
         <TextView
+            android:id="@+id/tv_licenses"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="ملاحظة: يعتمد على AudioPlaybackCapture في Android 10+؛ لا يسمح النظام بالتقاط التطبيقات التي تمنع التسجيل (DRM أو ALLOW_CAPTURE_BY_NONE)، ويُفضّل استخدام سماعات لمنع الصدى."
-            android:textColor="#93a4bd"
-            android:textSize="12sp" />
+            android:layout_marginTop="10dp"
+            android:background="#090f1a"
+            android:padding="10dp"
+            android:textColor="#cbd5e1"
+            android:textSize="11sp"
+            android:typeface="monospace"
+            android:visibility="gone" />
     </LinearLayout>
 </ScrollView>

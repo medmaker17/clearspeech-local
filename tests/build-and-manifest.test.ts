@@ -36,4 +36,18 @@ describe('Build verification & manifest preservation', () => {
     expect(manifest.nonCommercial?.stemgen_rt?.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(manifest.nonCommercial?.stemgen_rt?.weightsLicense).toBe('CC-BY-NC-SA-4.0');
   });
+
+  it('pins native build tools with SHA-256 digests and forbids continuous release URLs', () => {
+    const tools = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/native-tools-manifest.json'), 'utf8'));
+    for (const [key, entry] of Object.entries(tools) as [string, { version: string; url: string; sha256: string }][]) {
+      expect(entry.version.length, `${key} version`).toBeGreaterThan(0);
+      expect(entry.url.startsWith('https://'), `${key} https`).toBe(true);
+      expect(entry.url.includes('/continuous/'), `${key} no continuous`).toBe(false);
+      expect(entry.sha256, `${key} sha256`).toMatch(/^[a-f0-9]{64}$/);
+    }
+    const fetchPy = fs.readFileSync(path.join(ROOT, 'scripts/fetch_native_deps.py'), 'utf8');
+    const buildNativeJs = fs.readFileSync(path.join(ROOT, 'scripts/build-native-apps.mjs'), 'utf8');
+    expect(fetchPy).not.toMatch(/https:\/\/[^\s"']*\/continuous\//);
+    expect(buildNativeJs).toContain('--runtime-file');
+  });
 });

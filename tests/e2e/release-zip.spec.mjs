@@ -135,8 +135,10 @@ async function run() {
           s.activeGraphId >= 1 &&
           s.statsSeq >= 2 &&
           s.modelId === 'dpdfnet_hr' &&
+          s.telemetry?.modelId === 'dpdfnet_hr' &&
           s.telemetry?.totalHops > 20 &&
           s.measuredLatencyMs > 50 &&
+          s.underruns === 0 &&
           s.audioMetrics?.outputRms > 0.002 &&
           s.audioMetrics?.diffRms > 0.002,
         'ZIP DPDFNet-HR live audio'
@@ -158,9 +160,11 @@ async function run() {
           s.activeGraphId > stDpdf.activeGraphId &&
           s.statsSeq >= 2 &&
           s.modelId === 'fastenhancer' &&
+          s.telemetry?.modelId === 'fastenhancer' &&
           s.telemetry?.totalHops > 20 &&
           s.measuredLatencyMs > 0 &&
           s.measuredLatencyMs < 70 &&
+          s.underruns === 0 &&
           s.audioMetrics?.outputRms > 0.002 &&
           s.audioMetrics?.diffRms > 0.002,
         'ZIP FastEnhancer live audio'

@@ -161,14 +161,18 @@ async function run() {
       popup,
       (s) =>
         s.active &&
+        s.activeGraphId >= 1 &&
+        s.statsSeq >= 2 &&
         s.telemetry?.modelId === 'fastenhancer' &&
         s.telemetry.totalHops > 15 &&
         s.measuredLatencyMs > 0 &&
         s.audioMetrics?.outputRms > 0.002 &&
         s.audioMetrics?.diffRms > 0.002,
-      'mobile fastenhancer live audio output'
+      'mobile fastenhancer fresh live audio output'
     );
     report.engines.fastenhancer = {
+      graphId: stFast.activeGraphId,
+      statsSeq: stFast.statsSeq,
       rtf: +stFast.telemetry.rtf.toFixed(4),
       measuredLatencyMs: +stFast.measuredLatencyMs.toFixed(1),
       outputRms: +stFast.audioMetrics.outputRms.toFixed(4),
@@ -177,67 +181,109 @@ async function run() {
     };
     console.log('[MOBILE E2E] fastenhancer OK:', report.engines.fastenhancer);
 
-    // 2. Instant Bypass & Dry/Wet 50%
+    // 2. Instant Bypass & Un-bypass waiting for fresh statsSeq
+    const seqBeforeBypass = stFast.statsSeq;
     await popup.click('#bypass-btn');
     const stBypass = await waitForStats(
       popup,
-      (s) => s.bypass === true && s.audioMetrics && s.audioMetrics.diffRms < 1e-4 && s.audioMetrics.outputRms > 0.005,
-      'mobile instant bypass'
+      (s) =>
+        s.bypass === true &&
+        s.statsSeq >= seqBeforeBypass + 2 &&
+        s.audioMetrics &&
+        s.audioMetrics.diffRms < 1e-4 &&
+        s.audioMetrics.outputRms > 0.005,
+      'mobile instant bypass fresh audio'
     );
     report.checks.instantBypass = {
       outputRms: +stBypass.audioMetrics.outputRms.toFixed(4),
       diffRms: +stBypass.audioMetrics.diffRms.toFixed(6),
     };
+    const seqBeforeUnbypass = stBypass.statsSeq;
     await popup.click('#bypass-btn');
-    await waitForStats(popup, (s) => s.bypass === false && s.audioMetrics?.diffRms > 0.002, 'mobile un-bypass');
+    await waitForStats(
+      popup,
+      (s) =>
+        s.bypass === false &&
+        s.statsSeq >= seqBeforeUnbypass + 2 &&
+        s.audioMetrics?.diffRms > 0.002,
+      'mobile un-bypass fresh audio'
+    );
 
-    // 3. Switch live to dpdfnet_hr & verify unlocked WebGPU card
+    // 3. Switch live to dpdfnet_hr & wait for new activeGraphId + fresh statsSeq >= 2
+    const graphBeforeDpdf = stBypass.activeGraphId;
     await popup.click('[data-model-id="dpdfnet_hr"]');
     const stDpdf = await waitForStats(
       popup,
       (s) =>
         s.active &&
+        s.activeGraphId > graphBeforeDpdf &&
+        s.statsSeq >= 2 &&
         s.telemetry?.modelId === 'dpdfnet_hr' &&
         s.telemetry.totalHops > 15 &&
-        s.audioMetrics?.outputRms > 0.002,
-      'mobile dpdfnet_hr live audio'
+        s.audioMetrics?.outputRms > 0.002 &&
+        s.audioMetrics?.diffRms > 0.002,
+      'mobile dpdfnet_hr fresh live audio'
     );
     report.engines.dpdfnet_hr = {
+      graphId: stDpdf.activeGraphId,
+      statsSeq: stDpdf.statsSeq,
       rtf: +stDpdf.telemetry.rtf.toFixed(4),
       measuredLatencyMs: +stDpdf.measuredLatencyMs.toFixed(1),
       outputRms: +stDpdf.audioMetrics.outputRms.toFixed(4),
+      diffRms: +stDpdf.audioMetrics.diffRms.toFixed(4),
     };
 
     assert.equal(await popup.isDisabled('#backend-webgpu'), false);
+    const graphBeforeGpu = stDpdf.activeGraphId;
     await popup.click('#backend-webgpu');
-    await waitForStats(popup, (s) => s.backend === 'webgpu', 'mobile WebGPU toggle');
+    const stGpu = await waitForStats(
+      popup,
+      (s) => s.backend === 'webgpu' && s.activeGraphId > graphBeforeGpu && s.statsSeq >= 2,
+      'mobile WebGPU toggle'
+    );
+    const graphBeforeWasm = stGpu.activeGraphId;
     await popup.click('#backend-wasm');
-    await waitForStats(popup, (s) => s.backend === 'wasm', 'mobile WASM restore');
+    const stWasm = await waitForStats(
+      popup,
+      (s) => s.backend === 'wasm' && s.activeGraphId > graphBeforeWasm && s.statsSeq >= 2,
+      'mobile WASM restore'
+    );
     report.checks.webgpuCardUnlocked = true;
 
+    // Expand experimental drawer so gtcrn / stemgen_rt are clickable
+    await popup.click('#experimental-engines > summary');
+
     // 4. Switch directly to bundled GTCRN (16 kHz with automatic 48<->16 kHz FIR resampling, zero import!)
+    const graphBeforeGtcrn = stWasm.activeGraphId;
     await popup.click('[data-model-id="gtcrn"]');
     const stGtcrn = await waitForStats(
       popup,
       (s) =>
         s.active &&
+        s.activeGraphId > graphBeforeGtcrn &&
+        s.statsSeq >= 2 &&
         s.telemetry?.modelId === 'gtcrn' &&
         s.telemetry.resampled === true &&
         s.telemetry.totalHops > 15 &&
-        s.audioMetrics?.outputRms > 0.002,
-      'mobile bundled gtcrn 16kHz live audio'
+        s.audioMetrics?.outputRms > 0.002 &&
+        s.audioMetrics?.diffRms > 0.002,
+      'mobile bundled gtcrn 16kHz fresh live audio'
     );
     report.engines.gtcrn = {
+      graphId: stGtcrn.activeGraphId,
+      statsSeq: stGtcrn.statsSeq,
       rtf: +stGtcrn.telemetry.rtf.toFixed(4),
       resampled: stGtcrn.telemetry.resampled,
       measuredLatencyMs: +stGtcrn.measuredLatencyMs.toFixed(1),
       outputRms: +stGtcrn.audioMetrics.outputRms.toFixed(4),
+      diffRms: +stGtcrn.audioMetrics.diffRms.toFixed(4),
     };
     console.log('[MOBILE E2E] bundled gtcrn OK:', report.engines.gtcrn);
     report.checks.allPermissiveModelsBundledZeroImport = true;
 
     // 5. If local StemgenRT ONNX exists on disk, test real IndexedDB import + 48k<->44.1k resampled switch
     if (fs.existsSync(STEMGEN_ONNX)) {
+      const graphBeforeStem = stGtcrn.activeGraphId;
       await popup.click('[data-model-id="stemgen_rt"]');
       await popup.click('#nc-accept-btn');
       await popup.setInputFiles('#nc-file-input', STEMGEN_ONNX);
@@ -245,20 +291,31 @@ async function run() {
         popup,
         (s) =>
           s.active &&
+          s.activeGraphId > graphBeforeStem &&
+          s.statsSeq >= 2 &&
           s.telemetry?.modelId === 'stemgen_rt' &&
           s.telemetry.totalHops > 30 &&
-          s.audioMetrics?.outputRms > 0.002,
-        'mobile imported stemgen_rt with resampler'
+          s.audioMetrics?.outputRms > 0.002 &&
+          s.audioMetrics?.diffRms > 0.002,
+        'mobile imported stemgen_rt fresh live audio'
       );
       report.engines.stemgen_rt_imported = {
+        graphId: stStem.activeGraphId,
+        statsSeq: stStem.statsSeq,
         rtf: +stStem.telemetry.rtf.toFixed(4),
         resampled: stStem.telemetry.resampled,
         measuredLatencyMs: +stStem.measuredLatencyMs.toFixed(1),
         outputRms: +stStem.audioMetrics.outputRms.toFixed(4),
+        diffRms: +stStem.audioMetrics.diffRms.toFixed(4),
       };
       console.log('[MOBILE E2E] imported stemgen_rt OK:', report.engines.stemgen_rt_imported);
+      const graphBeforeBack = stStem.activeGraphId;
       await popup.click('[data-model-id="fastenhancer"]');
-      await waitForStats(popup, (s) => s.modelId === 'fastenhancer', 'return to fastenhancer');
+      await waitForStats(
+        popup,
+        (s) => s.activeGraphId > graphBeforeBack && s.statsSeq >= 2 && s.telemetry?.modelId === 'fastenhancer',
+        'return to fastenhancer fresh stats'
+      );
     }
 
     // 6. Stop & restart on SAME <video> element without InvalidStateError

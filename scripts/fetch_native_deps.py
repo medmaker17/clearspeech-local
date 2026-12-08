@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Download official Microsoft ONNX Runtime 1.22.0 binaries (NuGet + Maven AAR, MIT)
-and appimagetool-x86_64.AppImage into `.native-cache/` (gitignored), and parse
-`onnxruntime_c_api.h` to generate exact `OrtApi` struct indices in
-`native-app/ort_offsets_gen.go`.
+Download pinned official Microsoft ONNX Runtime 1.22.0 binaries (NuGet + Maven AAR, MIT),
+pinned appimagetool 1.9.1, and pinned AppImage type2-runtime 20251108 into `.native-cache/`
+(gitignored) with strict HTTPS + SHA-256 verification, and parse `onnxruntime_c_api.h`
+to generate exact `OrtApi` struct indices in `native-app/ort_offsets_gen.go`.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import stat
 import urllib.request
@@ -15,25 +17,55 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".native-cache"
-NUGET_URL = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.0/microsoft.ml.onnxruntime.1.22.0.nupkg"
-AAR_URL = "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar"
-APPIMAGETOOL_URL = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+MANIFEST_PATH = ROOT / "scripts" / "native-tools-manifest.json"
 
 
-def download(url: str, dest: Path) -> None:
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def verify_sha256(path: Path, expected: str) -> str:
+    got = sha256_file(path)
+    if got != expected:
+        raise RuntimeError(f"SHA-256 mismatch for {path}: got {got}, expected {expected}")
+    return got
+
+
+def download_verified(url: str, dest: Path, expected_sha256: str) -> None:
+    if not url.startswith("https://"):
+        raise ValueError(f"Refusing non-HTTPS URL: {url}")
+    if "/continuous/" in url:
+        raise ValueError(f"Refusing unpinned continuous release URL: {url}")
+
     if dest.exists() and dest.stat().st_size > 0:
-        return
+        if sha256_file(dest) == expected_sha256:
+            print(f"[CACHE OK] {dest.name} (sha256={expected_sha256[:16]}...)")
+            return
+        print(f"[CACHE MISMATCH] Re-downloading {dest.name}...")
+        dest.unlink()
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {url} -> {dest}...")
-    req = urllib.request.Request(url, headers={"User-Agent": "ClearSpeech-NativeBuild/0.2.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ClearSpeech-NativeBuild/0.2.2"})
     tmp = dest.with_suffix(dest.suffix + ".tmp")
-    with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as f:
-        while True:
-            chunk = resp.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-    tmp.replace(dest)
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as f:
+            while True:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+        got = verify_sha256(tmp, expected_sha256)
+        tmp.replace(dest)
+        print(f"[VERIFIED] {dest.name} (sha256={got})")
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        raise
 
 
 def parse_ort_api_indices(header_text: str) -> dict[str, int]:
@@ -41,17 +73,14 @@ def parse_ort_api_indices(header_text: str) -> dict[str, int]:
     if not m:
         raise RuntimeError("Could not find struct OrtApi in onnxruntime_c_api.h")
     body = m.group(1)
-    # Strip C comments
     body = re.sub(r"/\*.*?\*/", "", body, flags=re.DOTALL)
     body = re.sub(r"//[^\n]*", "", body)
-    # Split statements by semicolon
     indices: dict[str, int] = {}
     idx = 0
     for stmt in body.split(";"):
         s = stmt.strip()
         if not s:
             continue
-        # Match function pointer: ORT_API2_STATUS(Name, ...), ORT_CLASS_RELEASE(X), or Type(ORT_API_CALL* Name)(...)
         m1 = re.search(r"ORT_API2_STATUS\s*\(\s*([A-Za-z0-9_]+)\s*,", s)
         m2 = re.search(r"\(\s*ORT_API_CALL\s*\*\s*([A-Za-z0-9_]+)\s*\)", s)
         m3 = re.search(r"ORT_CLASS_RELEASE\s*\(\s*([A-Za-z0-9_]+)\s*\)", s)
@@ -100,16 +129,20 @@ def generate_go_offsets(indices: dict[str, int]) -> None:
 
 def main() -> None:
     CACHE.mkdir(parents=True, exist_ok=True)
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
-    nupkg = CACHE / "microsoft.ml.onnxruntime.1.22.0.nupkg"
-    download(NUGET_URL, nupkg)
+    ort_nu = manifest["onnxruntime_nuget"]
+    nupkg = CACHE / ort_nu["filename"]
+    download_verified(ort_nu["url"], nupkg, ort_nu["sha256"])
 
-    ort_dir = CACHE / "ort-1.22.0"
+    ort_dir = CACHE / f"ort-{ort_nu['version']}"
     with zipfile.ZipFile(nupkg, "r") as zf:
         targets = {
             "runtimes/linux-x64/native/libonnxruntime.so": ort_dir / "linux-x64/libonnxruntime.so",
             "runtimes/win-x64/native/onnxruntime.dll": ort_dir / "win-x64/onnxruntime.dll",
             "build/native/include/onnxruntime_c_api.h": ort_dir / "include/onnxruntime_c_api.h",
+            "LICENSE": ort_dir / "notices/LICENSE",
+            "ThirdPartyNotices.txt": ort_dir / "notices/ThirdPartyNotices.txt",
         }
         for zname, dest in targets.items():
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -120,9 +153,10 @@ def main() -> None:
     indices = parse_ort_api_indices(header_text)
     generate_go_offsets(indices)
 
-    aar = CACHE / "onnxruntime-android-1.22.0.aar"
-    download(AAR_URL, aar)
-    aar_dir = CACHE / "ort-android-1.22.0"
+    ort_aar = manifest["onnxruntime_android_aar"]
+    aar = CACHE / ort_aar["filename"]
+    download_verified(ort_aar["url"], aar, ort_aar["sha256"])
+    aar_dir = CACHE / f"ort-android-{ort_aar['version']}"
     with zipfile.ZipFile(aar, "r") as zf:
         for zname, rel in [
             ("classes.jar", "classes.jar"),
@@ -134,10 +168,15 @@ def main() -> None:
             dest.write_bytes(zf.read(zname))
             print(f"Extracted {dest} ({dest.stat().st_size} bytes)")
 
-    appimagetool = CACHE / "appimagetool-x86_64.AppImage"
-    download(APPIMAGETOOL_URL, appimagetool)
+    ait = manifest["appimagetool"]
+    appimagetool = CACHE / ait["filename"]
+    download_verified(ait["url"], appimagetool, ait["sha256"])
     appimagetool.chmod(appimagetool.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    print(f"Ready: {appimagetool}")
+
+    rt = manifest["appimage_type2_runtime"]
+    runtime_file = CACHE / rt["filename"]
+    download_verified(rt["url"], runtime_file, rt["sha256"])
+    print(f"Ready: {appimagetool} & {runtime_file}")
 
 
 if __name__ == "__main__":

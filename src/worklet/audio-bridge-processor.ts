@@ -1,3 +1,4 @@
+import { CleanSpeechGuard } from '../dsp/clean-speech-guard';
 import { DelayCompensatedMixer, type BlockAudioMetrics } from '../dsp/delay-mix';
 
 declare class AudioWorkletProcessor {
@@ -82,6 +83,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
   private readonly wetBlockR = new Float32Array(128);
   private readonly zeroBlock = new Float32Array(128);
   private readonly mixer = new DelayCompensatedMixer(384, 32768);
+  private readonly cleanSpeechGuard = new CleanSpeechGuard(sampleRate);
 
   private workerPort: MessagePort | null = null;
   private seq = 0;
@@ -103,6 +105,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
 
   constructor(options?: AudioWorkletNodeOptions) {
     super();
+    this.mixer.setCleanSpeechGuard(this.cleanSpeechGuard);
     const po = (options?.processorOptions ?? {}) as {
       hopSize?: number;
       algorithmicDelaySamples?: number;
@@ -279,6 +282,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
         measuredDelaySamples: this.mixer.getDelaySamples(),
         measuredLatencyMs: this.mixer.getMeasuredLatencyMs(sampleRate),
         queuedSamples: this.wetQueue.length,
+        musicGate: +this.cleanSpeechGuard.getGate().toFixed(3),
         audioMetrics: { inputRms, outputRms, diffRms },
       });
     }

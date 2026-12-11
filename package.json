@@ -1,6 +1,6 @@
 {
   "name": "clearspeech-local",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": false,
   "type": "module",
   "license": "MIT",
@@ -16,6 +16,7 @@
     "build:firefox": "node scripts/build-firefox-desktop.mjs",
     "build:mobile": "node scripts/build-mobile.mjs",
     "build:native": "node scripts/build-native-apps.mjs",
+    "build:native:linux": "node scripts/build-native-apps.mjs --target=linux",
     "build:apk": "node scripts/build-android-apk.mjs",
     "package:release": "node scripts/package-release.mjs",
     "package:firefox": "node scripts/build-firefox-desktop.mjs --package",
@@ -27,7 +28,10 @@
     "bench": "uv run --with onnxruntime --with numpy --with scipy python3 benchmarks/evaluate_models.py && node benchmarks/bench_browser.mjs",
     "test:e2e": "node tests/e2e/extension.spec.mjs",
     "test:e2e:mobile": "node tests/e2e/mobile.spec.mjs",
-    "test:zip": "node tests/e2e/release-zip.spec.mjs"
+    "test:zip": "node tests/e2e/release-zip.spec.mjs",
+    "test:rust": "ORT_INCLUDE_DIR=\"$(pwd)/.native-cache/ort-1.22.0/include\" cargo test --offline --manifest-path rust/Cargo.toml",
+    "lint:rust": "ORT_INCLUDE_DIR=\"$(pwd)/.native-cache/ort-1.22.0/include\" cargo clippy --offline --manifest-path rust/Cargo.toml --all-targets -- -D warnings",
+    "test:parity": "uv run --with onnxruntime --with numpy --with scipy python3 scripts/verify_rust_parity.py"
   },
   "dependencies": {
     "onnxruntime-web": "^1.24.3"

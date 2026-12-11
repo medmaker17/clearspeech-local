@@ -32,6 +32,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
   let nextGraphId = 1;
   let currentBypass = false;
   let currentWetMix = 1.0;
+  let currentSmartScenes = true;
   let silenceStartMs: number | null = null;
   let lastWarning: string | null = null;
 
@@ -360,6 +361,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
         algorithmicDelaySamples: effectiveDelaySamples,
         bypass: currentBypass,
         wetMix: currentWetMix,
+        smartScenes: currentSmartScenes,
       },
     });
 
@@ -385,6 +387,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
           measuredDelaySamples: msg.measuredDelaySamples,
           measuredLatencyMs: msg.measuredLatencyMs,
           musicGate: typeof msg.musicGate === 'number' ? msg.musicGate : null,
+          sceneTelemetry: msg.sceneTelemetry ?? null,
           audioMetrics: metrics,
           heapMb: getHeapMb(),
           warning: lastWarning,
@@ -464,6 +467,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
         try {
           stopCaptureGraph();
           currentBypass = Boolean(msg.bypass);
+          currentSmartScenes = typeof msg.smartScenes === 'boolean' ? msg.smartScenes : true;
           currentWetMix =
             typeof msg.wetMix === 'number' && Number.isFinite(msg.wetMix)
               ? Math.max(0, Math.min(1, msg.wetMix))
@@ -523,6 +527,13 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
       if (msg.type === 'CS_MOBILE_SET_WET_MIX') {
         currentWetMix = Number(msg.wetMix);
         activeGraph?.workletNode.port.postMessage({ type: 'SET_WET_MIX', wetMix: currentWetMix });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg.type === 'CS_MOBILE_SET_SMART_SCENES') {
+        currentSmartScenes = Boolean(msg.enabled);
+        activeGraph?.workletNode.port.postMessage({ type: 'SET_SMART_SCENES', enabled: currentSmartScenes });
         sendResponse({ ok: true });
         return;
       }

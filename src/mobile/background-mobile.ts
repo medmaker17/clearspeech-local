@@ -24,6 +24,7 @@ async function loadPersistedPrefs(): Promise<void> {
     'modelId',
     'backend',
     'wetMix',
+    'smartScenes',
     'stemgenLicenseAccepted',
     'language',
   ]);
@@ -35,6 +36,9 @@ async function loadPersistedPrefs(): Promise<void> {
   }
   if (typeof stored.wetMix === 'number') {
     state.wetMix = Math.max(0, Math.min(1, stored.wetMix));
+  }
+  if (typeof stored.smartScenes === 'boolean') {
+    state.smartScenes = stored.smartScenes;
   }
   if (typeof stored.stemgenLicenseAccepted === 'boolean') {
     state.stemgenLicenseAccepted = stored.stemgenLicenseAccepted;
@@ -82,6 +86,8 @@ async function stopCapture(reason: string): Promise<void> {
   state.heapMb = null;
   state.audioMetrics = null;
   state.telemetry = null;
+  state.sceneTelemetry = null;
+  state.modelSwitching = false;
   broadcastState();
 }
 
@@ -125,6 +131,7 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
       backend: state.backend,
       bypass: state.bypass,
       wetMix: state.wetMix,
+      smartScenes: state.smartScenes,
     })) as { ok?: boolean; error?: string; activeGraphId?: number };
 
     if (!resp?.ok) {
@@ -418,6 +425,19 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'SET_SMART_SCENES') {
+      state.smartScenes = Boolean(msg.enabled);
+      await extApi.storage.local.set({ smartScenes: state.smartScenes });
+      if (state.active && state.capturedTabId !== null) {
+        await extApi.tabs
+          .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_SMART_SCENES', enabled: state.smartScenes })
+          .catch(() => {});
+      }
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
     if (msg.type === 'SET_WET_MIX') {
       const raw = Number(msg.wetMix);
       if (!Number.isFinite(raw)) {
@@ -456,6 +476,8 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       if (state.active && state.capturedTabId !== null) {
         const prevModel = state.modelId;
+        state.modelSwitching = true;
+        broadcastState();
         const resp = (await extApi.tabs
           .sendMessage(state.capturedTabId, {
             type: 'CS_MOBILE_SWITCH',
@@ -468,6 +490,7 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           activeModelId?: ModelId;
           activeGraphId?: number;
         };
+        state.modelSwitching = false;
         if (!resp?.ok) {
           state.modelId = resp?.activeModelId ?? prevModel;
           state.status = 'active';
@@ -556,6 +579,7 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (typeof msg.measuredLatencyMs === 'number') state.measuredLatencyMs = msg.measuredLatencyMs;
       if (typeof msg.measuredDelaySamples === 'number') state.measuredDelaySamples = msg.measuredDelaySamples;
       if (typeof msg.musicGate === 'number') state.musicGate = msg.musicGate;
+      if (msg.sceneTelemetry) state.sceneTelemetry = msg.sceneTelemetry;
       if (typeof msg.underruns === 'number') state.underruns = msg.underruns;
       if (typeof msg.heapMb === 'number') state.heapMb = msg.heapMb;
       if (msg.audioMetrics) state.audioMetrics = msg.audioMetrics;

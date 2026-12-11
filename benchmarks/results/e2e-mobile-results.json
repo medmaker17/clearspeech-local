@@ -6,7 +6,7 @@
     "fastenhancer": {
       "graphId": 1,
       "statsSeq": 3,
-      "rtf": 0.2828,
+      "rtf": 0.2853,
       "measuredLatencyMs": 42.7,
       "outputRms": 0.1044,
       "diffRms": 0.1098,
@@ -15,28 +15,28 @@
     "dpdfnet_hr": {
       "graphId": 2,
       "statsSeq": 2,
-      "rtf": 0.4868,
+      "rtf": 0.4842,
       "measuredLatencyMs": 82,
-      "outputRms": 0.1268,
-      "diffRms": 0.0937
+      "outputRms": 0.1167,
+      "diffRms": 0.0948
     },
     "gtcrn": {
       "graphId": 5,
       "statsSeq": 2,
-      "rtf": 0.129,
+      "rtf": 0.1309,
       "resampled": true,
       "measuredLatencyMs": 49,
-      "outputRms": 0.027,
-      "diffRms": 0.099
+      "outputRms": 0.0359,
+      "diffRms": 0.0898
     },
     "stemgen_rt_imported": {
       "graphId": 6,
       "statsSeq": 2,
-      "rtf": 0.353,
+      "rtf": 0.3372,
       "resampled": true,
       "measuredLatencyMs": 45.7,
-      "outputRms": 0.0289,
-      "diffRms": 0.1103
+      "outputRms": 0.0196,
+      "diffRms": 0.1159
     }
   },
   "checks": {

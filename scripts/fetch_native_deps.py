@@ -50,7 +50,7 @@ def download_verified(url: str, dest: Path, expected_sha256: str) -> None:
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {url} -> {dest}...")
-    req = urllib.request.Request(url, headers={"User-Agent": "ClearSpeech-NativeBuild/0.2.3"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ClearSpeech-NativeBuild/0.2.4"})
     tmp = dest.with_suffix(dest.suffix + ".tmp")
     try:
         with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as f:

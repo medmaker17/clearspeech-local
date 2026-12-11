@@ -4,6 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use clearspeech_dsp::audio_scene::AudioSceneEngine;
 use clearspeech_dsp::clean_speech_guard::CleanSpeechGuard;
 use clearspeech_dsp::delay_mix::{safety_peak_limit, DelayCompensatedMixer};
 use clearspeech_dsp::dual_mono::DualMonoTracker;
@@ -99,8 +100,9 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
     let mut out960 = [0.0_f32; FFT_LEN_960];
 
     let mut guard = CleanSpeechGuard::new(48_000);
+    let mut scene = AudioSceneEngine::new(48_000);
     let mut mixer = DelayCompensatedMixer::new(512, 16_384);
-    mixer.set_clean_speech_guard(Some(CleanSpeechGuard::new(48_000)));
+    mixer.set_audio_scene(Some(AudioSceneEngine::new(48_000)));
     let mut dual_mono = DualMonoTracker::new(48_000, 2.5);
     let mut res3 = Resampler3to1::new();
     let mut res44 = StreamingStereoResampler::new(48_000, 44_100, 512, 128);
@@ -137,6 +139,7 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
                 fft960.irfft(&spec960, &mut out960);
 
                 let _ = guard.step_sample(0.1, 0.1, 0.05, 0.05);
+                let _ = scene.step_sample(0.1, 0.1, 0.05, 0.05);
                 mixer.process_block(
                     &hop512,
                     &hop512,

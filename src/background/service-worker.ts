@@ -18,6 +18,7 @@ async function loadPersistedPrefs(): Promise<void> {
     'modelId',
     'backend',
     'wetMix',
+    'smartScenes',
     'stemgenLicenseAccepted',
     'language',
   ]);
@@ -29,6 +30,9 @@ async function loadPersistedPrefs(): Promise<void> {
   }
   if (typeof stored.wetMix === 'number') {
     state.wetMix = Math.max(0, Math.min(1, stored.wetMix));
+  }
+  if (typeof stored.smartScenes === 'boolean') {
+    state.smartScenes = stored.smartScenes;
   }
   if (typeof stored.stemgenLicenseAccepted === 'boolean') {
     state.stemgenLicenseAccepted = stored.stemgenLicenseAccepted;
@@ -112,6 +116,8 @@ async function stopCapture(reason: string): Promise<void> {
     state.heapMb = null;
     state.audioMetrics = null;
     state.telemetry = null;
+    state.sceneTelemetry = null;
+    state.modelSwitching = false;
     broadcastState();
   }
 }
@@ -154,6 +160,7 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
       backend: state.backend,
       bypass: state.bypass,
       wetMix: state.wetMix,
+      smartScenes: state.smartScenes,
     });
 
     if (!resp?.ok) {
@@ -173,6 +180,8 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
     state.underruns = 0;
     state.audioMetrics = null;
     state.telemetry = null;
+    state.sceneTelemetry = null;
+    state.modelSwitching = false;
     broadcastState();
     return { ok: true };
   } catch (err) {
@@ -267,6 +276,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'SET_SMART_SCENES') {
+      state.smartScenes = Boolean(msg.enabled);
+      await chrome.storage.local.set({ smartScenes: state.smartScenes });
+      if (state.active) {
+        await chrome.runtime
+          .sendMessage({ type: 'OFFSCREEN_SET_SMART_SCENES', enabled: state.smartScenes })
+          .catch(() => {});
+      }
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
     if (msg.type === 'SET_WET_MIX') {
       const raw = Number(msg.wetMix);
       if (!Number.isFinite(raw)) {
@@ -303,9 +325,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       if (state.active) {
         const prevModel = state.modelId;
+        state.modelSwitching = true;
+        broadcastState();
         const resp = await chrome.runtime
           .sendMessage({ type: 'OFFSCREEN_SWITCH_ENGINE', modelId: nextModel, backend: state.backend })
           .catch(() => ({ ok: false, error: 'SWITCH_FAILED', activeModelId: prevModel }));
+        state.modelSwitching = false;
         if (!resp?.ok) {
           // Rollback cleanly: previous engine continues playing audio!
           state.modelId = (resp?.activeModelId as ModelId) ?? prevModel;
@@ -323,6 +348,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         state.underruns = 0;
         state.audioMetrics = null;
         state.telemetry = null;
+        state.sceneTelemetry = null;
       }
       state.modelId = nextModel;
       state.error = null;
@@ -387,6 +413,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (typeof msg.audioCtxBaseLatencyMs === 'number') state.audioCtxBaseLatencyMs = msg.audioCtxBaseLatencyMs;
       if (typeof msg.audioCtxOutputLatencyMs === 'number') state.audioCtxOutputLatencyMs = msg.audioCtxOutputLatencyMs;
       if (typeof msg.musicGate === 'number') state.musicGate = msg.musicGate;
+      if (msg.sceneTelemetry) state.sceneTelemetry = msg.sceneTelemetry;
       if (typeof msg.underruns === 'number') state.underruns = msg.underruns;
       if (typeof msg.heapMb === 'number') state.heapMb = msg.heapMb;
       if (msg.audioMetrics) state.audioMetrics = msg.audioMetrics;

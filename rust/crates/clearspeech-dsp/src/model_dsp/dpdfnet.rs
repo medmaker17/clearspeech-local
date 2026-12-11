@@ -159,6 +159,11 @@ impl DpdfNetDsp {
         self.model_id
     }
 
+    /// Returns `true` when dual-mono deduplication is active.
+    pub fn is_dual_mono_active(&self) -> bool {
+        !self.dual_mono.is_diverged()
+    }
+
     /// Resets both channels and the dual-mono tracker.
     pub fn reset(&mut self) {
         self.ch_l.reset(&self.init_state);

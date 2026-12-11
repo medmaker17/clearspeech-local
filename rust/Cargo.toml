@@ -2,6 +2,7 @@
 members = [
     "crates/clearspeech-dsp",
     "crates/clearspeech-ort",
+    "crates/clearspeech-native",
 ]
 resolver = "2"
 

@@ -20,6 +20,7 @@ let keepAliveTimer: number | null = null;
 
 let currentBypass = false;
 let currentWetMix = 1.0;
+let currentSmartScenes = true;
 
 async function fetchModelAsset(modelId: ModelId): Promise<{ modelBytes: ArrayBuffer; meta?: unknown }> {
   const spec = MODEL_CATALOG[modelId];
@@ -191,6 +192,7 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
         algorithmicDelaySamples: effectiveDelaySamples,
         bypass: currentBypass,
         wetMix: currentWetMix,
+        smartScenes: currentSmartScenes,
       },
     });
 
@@ -208,6 +210,7 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
           audioCtxBaseLatencyMs: +((audioCtx.baseLatency || 0) * 1000).toFixed(1),
           audioCtxOutputLatencyMs: +((ctxAny.outputLatency || 0) * 1000).toFixed(1),
           musicGate: typeof msg.musicGate === 'number' ? msg.musicGate : null,
+          sceneTelemetry: msg.sceneTelemetry ?? null,
           audioMetrics: msg.audioMetrics,
           heapMb: getHeapMb(),
         });
@@ -278,6 +281,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         await teardownAll();
         currentBypass = Boolean(msg.bypass);
+        currentSmartScenes = typeof msg.smartScenes === 'boolean' ? msg.smartScenes : true;
         currentWetMix =
           typeof msg.wetMix === 'number' && Number.isFinite(msg.wetMix)
             ? Math.max(0, Math.min(1, msg.wetMix))
@@ -351,6 +355,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'OFFSCREEN_SET_WET_MIX') {
       currentWetMix = Number(msg.wetMix);
       activeGraph?.workletNode.port.postMessage({ type: 'SET_WET_MIX', wetMix: currentWetMix });
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'OFFSCREEN_SET_SMART_SCENES') {
+      currentSmartScenes = Boolean(msg.enabled);
+      activeGraph?.workletNode.port.postMessage({ type: 'SET_SMART_SCENES', enabled: currentSmartScenes });
       sendResponse({ ok: true });
       return;
     }

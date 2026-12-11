@@ -127,6 +127,11 @@ impl GtcrnDsp {
         self.dual_mono.reset();
     }
 
+    /// Returns `true` when dual-mono deduplication is active.
+    pub fn is_dual_mono_active(&self) -> bool {
+        !self.dual_mono.is_diverged()
+    }
+
     /// Processes one 768-sample stereo hop at 48 kHz (resampling 3:1 to 16 kHz and back).
     ///
     /// Returns `Ok(true)` if dual-mono deduplication was active for this hop.

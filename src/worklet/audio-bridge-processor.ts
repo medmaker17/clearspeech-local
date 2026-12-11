@@ -1,4 +1,4 @@
-import { CleanSpeechGuard } from '../dsp/clean-speech-guard';
+import { AudioSceneEngine } from '../dsp/audio-scene';
 import { DelayCompensatedMixer, type BlockAudioMetrics } from '../dsp/delay-mix';
 
 declare class AudioWorkletProcessor {
@@ -83,7 +83,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
   private readonly wetBlockR = new Float32Array(128);
   private readonly zeroBlock = new Float32Array(128);
   private readonly mixer = new DelayCompensatedMixer(384, 32768);
-  private readonly cleanSpeechGuard = new CleanSpeechGuard(sampleRate);
+  private readonly audioScene = new AudioSceneEngine(sampleRate);
 
   private workerPort: MessagePort | null = null;
   private seq = 0;
@@ -91,6 +91,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
   private pendingStartSamples: number[] = [];
   private wetHeadSample: number | null = null;
   private underruns = 0;
+  private underrunInWindow = false;
   private warmedUp = false;
   private delayCalibrated = false;
   private statsCounter = 0;
@@ -101,17 +102,20 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
     sumOutSq: 0,
     sumDiffSq: 0,
     sampleCount: 0,
+    peakLimiterHits: 0,
   };
 
   constructor(options?: AudioWorkletNodeOptions) {
     super();
-    this.mixer.setCleanSpeechGuard(this.cleanSpeechGuard);
+    this.mixer.setAudioScene(this.audioScene);
     const po = (options?.processorOptions ?? {}) as {
       hopSize?: number;
       algorithmicDelaySamples?: number;
       bypass?: boolean;
       wetMix?: number;
+      smartScenes?: boolean;
     };
+    this.audioScene.setEnabled(po.smartScenes ?? true);
     this.configure(
       po.hopSize ?? 128,
       po.algorithmicDelaySamples ?? 128,
@@ -128,7 +132,12 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
         this.mixer.setBypass(Boolean(msg.bypass));
       } else if (msg.type === 'SET_WET_MIX') {
         this.mixer.setWetMix(Number(msg.wetMix));
+      } else if (msg.type === 'SET_SMART_SCENES') {
+        this.audioScene.setEnabled(Boolean(msg.enabled));
       } else if (msg.type === 'CONFIGURE') {
+        if (typeof msg.smartScenes === 'boolean') {
+          this.audioScene.setEnabled(msg.smartScenes);
+        }
         this.configure(msg.hopSize, msg.algorithmicDelaySamples, msg.bypass, msg.wetMix);
       } else if (msg.type === 'RESET') {
         this.resetQueues();
@@ -252,7 +261,9 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
         wetR = this.wetBlockR;
       } else {
         this.underruns += 1;
+        this.underrunInWindow = true;
         this.warmedUp = false;
+        this.delayCalibrated = false;
         if (this.wetQueue.length === 0) {
           this.wetHeadSample = null;
         }
@@ -270,10 +281,18 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
       const inputRms = Math.sqrt(this.audioMetrics.sumInSq / cnt);
       const outputRms = Math.sqrt(this.audioMetrics.sumOutSq / cnt);
       const diffRms = Math.sqrt(this.audioMetrics.sumDiffSq / cnt);
+      const peakLimiterActive = (this.audioMetrics.peakLimiterHits ?? 0) > 0;
+      const underrunActive = this.underrunInWindow;
       this.audioMetrics.sumInSq = 0;
       this.audioMetrics.sumOutSq = 0;
       this.audioMetrics.sumDiffSq = 0;
       this.audioMetrics.sampleCount = 0;
+      this.audioMetrics.peakLimiterHits = 0;
+      this.underrunInWindow = false;
+
+      const sceneTelem = this.audioScene.getTelemetry();
+      sceneTelem.peakLimiterActive = peakLimiterActive;
+      sceneTelem.underrunActive = underrunActive;
 
       this.port.postMessage({
         type: 'WORKLET_STATS',
@@ -282,7 +301,8 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
         measuredDelaySamples: this.mixer.getDelaySamples(),
         measuredLatencyMs: this.mixer.getMeasuredLatencyMs(sampleRate),
         queuedSamples: this.wetQueue.length,
-        musicGate: +this.cleanSpeechGuard.getGate().toFixed(3),
+        musicGate: +sceneTelem.wetGain.toFixed(3),
+        sceneTelemetry: sceneTelem,
         audioMetrics: { inputRms, outputRms, diffRms },
       });
     }

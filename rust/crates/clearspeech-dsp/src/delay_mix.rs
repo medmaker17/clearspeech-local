@@ -1,5 +1,6 @@
 //! Delay-compensated stereo Dry/Wet mixer with Instant Bypass matching `src/dsp/delay-mix.ts`.
 
+use crate::audio_scene::AudioSceneEngine;
 use crate::clean_speech_guard::CleanSpeechGuard;
 use crate::sanitize::sanitize_f32;
 
@@ -74,9 +75,11 @@ pub struct BlockAudioMetrics {
     pub sum_diff_sq: f64,
     /// Total stereo sample frames accumulated.
     pub sample_count: usize,
+    /// Number of samples compressed by [`safety_peak_limit`] (`|x| > 0.98`).
+    pub peak_limiter_hits: usize,
 }
 
-/// Delay-compensated stereo Dry/Wet mixer with Instant Bypass and optional [`CleanSpeechGuard`].
+/// Delay-compensated stereo Dry/Wet mixer with Instant Bypass and optional [`CleanSpeechGuard`] or [`AudioSceneEngine`].
 #[derive(Debug, Clone)]
 pub struct DelayCompensatedMixer {
     dry_delay: StereoDelayLine,
@@ -87,6 +90,8 @@ pub struct DelayCompensatedMixer {
     ramp_step: f64,
     underrun_ramp_step: f64,
     clean_speech_guard: Option<CleanSpeechGuard>,
+    audio_scene: Option<AudioSceneEngine>,
+    last_peak_limited: bool,
 }
 
 impl DelayCompensatedMixer {
@@ -101,6 +106,8 @@ impl DelayCompensatedMixer {
             ramp_step: 1.0 / 64.0,
             underrun_ramp_step: 1.0 / 480.0,
             clean_speech_guard: None,
+            audio_scene: None,
+            last_peak_limited: false,
         }
     }
 
@@ -117,6 +124,26 @@ impl DelayCompensatedMixer {
     /// Returns a mutable reference to the attached guard, if any.
     pub fn guard_mut(&mut self) -> Option<&mut CleanSpeechGuard> {
         self.clean_speech_guard.as_mut()
+    }
+
+    /// Attaches or detaches an [`AudioSceneEngine`].
+    pub fn set_audio_scene(&mut self, scene: Option<AudioSceneEngine>) {
+        self.audio_scene = scene;
+    }
+
+    /// Returns a shared reference to the attached [`AudioSceneEngine`], if any.
+    pub fn audio_scene(&self) -> Option<&AudioSceneEngine> {
+        self.audio_scene.as_ref()
+    }
+
+    /// Returns a mutable reference to the attached [`AudioSceneEngine`], if any.
+    pub fn audio_scene_mut(&mut self) -> Option<&mut AudioSceneEngine> {
+        self.audio_scene.as_mut()
+    }
+
+    /// Returns `true` if the most recent processed block triggered [`safety_peak_limit`].
+    pub fn last_peak_limited(&self) -> bool {
+        self.last_peak_limited
     }
 
     /// Sets the dry delay compensation in samples.
@@ -158,12 +185,16 @@ impl DelayCompensatedMixer {
         self.wet_mix as f32
     }
 
-    /// Resets the delay line, wet gain ramp, and attached [`CleanSpeechGuard`].
+    /// Resets the delay line, wet gain ramp, and attached guard / scene engine.
     pub fn reset(&mut self) {
         self.dry_delay.reset();
         self.current_wet_gain = if self.bypass { 0.0 } else { self.wet_mix };
+        self.last_peak_limited = false;
         if let Some(guard) = &mut self.clean_speech_guard {
             guard.reset();
+        }
+        if let Some(scene) = &mut self.audio_scene {
+            scene.reset();
         }
     }
 
@@ -194,6 +225,7 @@ impl DelayCompensatedMixer {
         } else {
             self.ramp_step
         };
+        let mut block_limiter_hits = 0usize;
 
         for i in 0..n {
             let il = sanitize_f32(in_l[i]);
@@ -206,9 +238,16 @@ impl DelayCompensatedMixer {
                 self.current_wet_gain = target_wet.max(self.current_wet_gain - step);
             }
 
-            let guard_gain = match (&mut self.clean_speech_guard, wet_slices) {
-                (Some(guard), Some((wl, wr))) => guard.step_sample(dl, dr, wl[i], wr[i]),
-                _ => 1.0,
+            let guard_gain = if let Some((wl, wr)) = wet_slices {
+                if let Some(scene) = &mut self.audio_scene {
+                    scene.step_sample(dl, dr, wl[i], wr[i])
+                } else if let Some(guard) = &mut self.clean_speech_guard {
+                    guard.step_sample(dl, dr, wl[i], wr[i])
+                } else {
+                    1.0
+                }
+            } else {
+                1.0
             };
 
             let g = self.current_wet_gain * guard_gain;
@@ -219,17 +258,21 @@ impl DelayCompensatedMixer {
                 let w_r = sanitize_f32(wr[i]) as f64;
                 let dl64 = dl as f64;
                 let dr64 = dr as f64;
-                (
-                    safety_peak_limit((dl64 * (1.0 - g) + w_l * g) as f32),
-                    safety_peak_limit((dr64 * (1.0 - g) + w_r * g) as f32),
-                )
+                let raw_l = (dl64 * (1.0 - g) + w_l * g) as f32;
+                let raw_r = (dr64 * (1.0 - g) + w_r * g) as f32;
+                if raw_l.abs() > 0.98 || raw_r.abs() > 0.98 {
+                    block_limiter_hits += 1;
+                }
+                (safety_peak_limit(raw_l), safety_peak_limit(raw_r))
             } else {
                 let dl64 = dl as f64;
                 let dr64 = dr as f64;
-                (
-                    safety_peak_limit((dl64 * (1.0 - g) + dl64 * g) as f32),
-                    safety_peak_limit((dr64 * (1.0 - g) + dr64 * g) as f32),
-                )
+                let raw_l = (dl64 * (1.0 - g) + dl64 * g) as f32;
+                let raw_r = (dr64 * (1.0 - g) + dr64 * g) as f32;
+                if raw_l.abs() > 0.98 || raw_r.abs() > 0.98 {
+                    block_limiter_hits += 1;
+                }
+                (safety_peak_limit(raw_l), safety_peak_limit(raw_r))
             };
 
             out_l[i] = ol;
@@ -247,6 +290,10 @@ impl DelayCompensatedMixer {
                 m.sum_diff_sq += 0.5 * (diff_l * diff_l + diff_r * diff_r);
                 m.sample_count += 1;
             }
+        }
+        self.last_peak_limited = block_limiter_hits > 0;
+        if let Some(m) = metrics {
+            m.peak_limiter_hits += block_limiter_hits;
         }
     }
 }

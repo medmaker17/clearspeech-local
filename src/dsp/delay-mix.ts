@@ -1,3 +1,4 @@
+import { AudioSceneEngine } from './audio-scene';
 import { CleanSpeechGuard } from './clean-speech-guard';
 
 /**
@@ -52,6 +53,7 @@ export interface BlockAudioMetrics {
   sumOutSq: number;
   sumDiffSq: number;
   sampleCount: number;
+  peakLimiterHits?: number;
 }
 
 export class DelayCompensatedMixer {
@@ -63,6 +65,8 @@ export class DelayCompensatedMixer {
   private readonly rampStep = 1 / 64; // ~1.3 ms click-free crossfade for explicit Bypass
   private readonly underrunRampStep = 1 / 480; // ~10 ms gentle crossfade on brief buffer underrun
   private cleanSpeechGuard: CleanSpeechGuard | null = null;
+  private audioScene: AudioSceneEngine | null = null;
+  private lastPeakLimiterHits = 0;
 
   constructor(initialDelaySamples = 0, maxDelaySamples = 16384) {
     this.dryDelay = new StereoDelayLine(maxDelaySamples);
@@ -71,6 +75,14 @@ export class DelayCompensatedMixer {
 
   setCleanSpeechGuard(guard: CleanSpeechGuard | null): void {
     this.cleanSpeechGuard = guard;
+  }
+
+  setAudioScene(scene: AudioSceneEngine | null): void {
+    this.audioScene = scene;
+  }
+
+  getLastPeakLimiterHits(): number {
+    return this.lastPeakLimiterHits;
   }
 
   setDelaySamples(samples: number): void {
@@ -104,7 +116,9 @@ export class DelayCompensatedMixer {
   reset(): void {
     this.dryDelay.reset();
     this.currentWetGain = this.bypass ? 0 : this.wetMix;
+    this.lastPeakLimiterHits = 0;
     this.cleanSpeechGuard?.reset();
+    this.audioScene?.reset();
   }
 
   /**
@@ -124,6 +138,7 @@ export class DelayCompensatedMixer {
     const targetWet = this.bypass || isUnderrun ? 0.0 : this.wetMix;
     const step = isUnderrun ? this.underrunRampStep : this.rampStep;
     const n = inL.length;
+    let blockLimiterHits = 0;
 
     for (let i = 0; i < n; i++) {
       const [dL, dR] = this.dryDelay.pushAndRead(inL[i], inR[i], this.delaySamples);
@@ -135,8 +150,12 @@ export class DelayCompensatedMixer {
       }
 
       let guardGain = 1.0;
-      if (this.cleanSpeechGuard && wetL && wetR) {
-        guardGain = this.cleanSpeechGuard.stepSample(dL, dR, wetL[i], wetR[i]);
+      if (wetL && wetR) {
+        if (this.audioScene) {
+          guardGain = this.audioScene.stepSample(dL, dR, wetL[i], wetR[i]);
+        } else if (this.cleanSpeechGuard) {
+          guardGain = this.cleanSpeechGuard.stepSample(dL, dR, wetL[i], wetR[i]);
+        }
       }
       const g = this.currentWetGain * guardGain;
       let oL: number;
@@ -148,8 +167,13 @@ export class DelayCompensatedMixer {
       } else {
         const wL = wetL ? wetL[i] : dL;
         const wR = wetR ? wetR[i] : dR;
-        oL = safetyPeakLimit(dL * (1.0 - g) + wL * g);
-        oR = safetyPeakLimit(dR * (1.0 - g) + wR * g);
+        const rawL = dL * (1.0 - g) + wL * g;
+        const rawR = dR * (1.0 - g) + wR * g;
+        if (Math.abs(rawL) > 0.98 || Math.abs(rawR) > 0.98) {
+          blockLimiterHits += 1;
+        }
+        oL = safetyPeakLimit(rawL);
+        oR = safetyPeakLimit(rawR);
       }
       outL[i] = oL;
       outR[i] = oR;
@@ -162,6 +186,10 @@ export class DelayCompensatedMixer {
         metrics.sumDiffSq += 0.5 * (diffL * diffL + diffR * diffR);
         metrics.sampleCount += 1;
       }
+    }
+    this.lastPeakLimiterHits = blockLimiterHits;
+    if (metrics) {
+      metrics.peakLimiterHits = (metrics.peakLimiterHits ?? 0) + blockLimiterHits;
     }
   }
 }

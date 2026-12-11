@@ -2,6 +2,7 @@
 
 mod common;
 
+use clearspeech_dsp::audio_scene::AudioSceneEngine;
 use clearspeech_dsp::clean_speech_guard::CleanSpeechGuard;
 use clearspeech_dsp::delay_mix::{safety_peak_limit, BlockAudioMetrics, DelayCompensatedMixer};
 use clearspeech_dsp::dual_mono::DualMonoTracker;
@@ -556,4 +557,44 @@ fn model_dsp_wrappers_identity_and_preroll() {
     // First 128-sample sub-hop is zeroed preroll
     assert!(sg_out_l[..128].iter().all(|&x| x == 0.0));
     assert!(sg_out_r[..128].iter().all(|&x| x == 0.0));
+}
+
+#[test]
+fn audio_scene_matches_ts_golden() {
+    let g = load_golden();
+    let asc = g.get("audioScene");
+    let ts_gates = asc.get("gates").to_f64_vec();
+    let ts_states = asc.get("states").as_arr();
+    assert_eq!(ts_gates.len(), ts_states.len());
+
+    let sr = 48_000_usize;
+    let mut eng = AudioSceneEngine::new(sr as u32);
+    let mut rust_gates = Vec::with_capacity(ts_gates.len());
+
+    for (h, ts_state_val) in ts_states.iter().enumerate() {
+        for i in 0..480_usize {
+            let idx = h * 480 + i;
+            let (d, w) = if (5..125).contains(&h) {
+                let syll =
+                    0.2 + 0.8 * ((2.0 * PI * 3.0 * (idx as f64) / (sr as f64)).sin()).max(0.0);
+                let dv =
+                    (0.18 * syll * (2.0 * PI * 190.0 * (idx as f64) / (sr as f64)).sin()) as f32;
+                (dv, dv * 0.99_f32)
+            } else if (125..155).contains(&h) {
+                let dv = (0.30 * (2.0 * PI * 330.0 * (idx as f64) / (sr as f64)).sin()) as f32;
+                (dv, 0.0_f32)
+            } else {
+                (0.0_f32, 0.0_f32)
+            };
+            eng.step_sample(d, d, w, w);
+        }
+        rust_gates.push(eng.gate());
+        let ts_state = match ts_state_val {
+            common::JsonVal::Str(s) => s.as_str(),
+            _ => panic!("expected string state"),
+        };
+        assert_eq!(eng.state().as_str(), ts_state, "state mismatch at hop {h}");
+    }
+    let diff = max_abs_diff_f64(&rust_gates, &ts_gates);
+    assert!(diff <= 1e-6, "audioScene gate max_abs_diff={diff}");
 }

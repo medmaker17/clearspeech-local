@@ -13,7 +13,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="كلام واضح — ClearSpeech (v0.2.3)"
+            android:text="كلام واضح — ClearSpeech (v0.2.4)"
             android:textColor="#e6edf7"
             android:textSize="20sp"
             android:textStyle="bold" />

@@ -35,6 +35,12 @@ impl DualMonoTracker {
         self.mono_samples_run = 0;
     }
 
+    /// Returns `true` when stereo channels have diverged and both are processed independently.
+    #[inline]
+    pub fn is_diverged(&self) -> bool {
+        self.diverged
+    }
+
     /// Returns `true` if every sample pair `(l, r)` differs by at most `eps`.
     pub fn is_hop_mono(left: &[f32], right: &[f32], eps: f32) -> bool {
         if left.len() != right.len() {

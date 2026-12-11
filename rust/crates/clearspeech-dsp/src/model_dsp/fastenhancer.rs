@@ -94,6 +94,11 @@ impl FastEnhancerDsp {
         self.model_id
     }
 
+    /// Returns `true` when dual-mono deduplication is active.
+    pub fn is_dual_mono_active(&self) -> bool {
+        !self.dual_mono.is_diverged()
+    }
+
     /// Returns the hop size in samples (`512` for S/T, `320` for M).
     pub fn hop_size(&self) -> usize {
         self.hop_size

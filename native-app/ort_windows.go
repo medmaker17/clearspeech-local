@@ -64,7 +64,7 @@ func ensureWindowsOrtDll() (string, error) {
 	if base == "" {
 		base = os.TempDir()
 	}
-	dir := filepath.Join(base, "ClearSpeechLocal", "runtime", "0.2.3")
+	dir := filepath.Join(base, "ClearSpeechLocal", "runtime", "0.2.4")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}

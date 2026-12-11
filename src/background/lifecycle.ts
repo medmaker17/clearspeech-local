@@ -1,3 +1,4 @@
+import type { SceneTelemetry } from '../dsp/audio-scene';
 import type { ExecutionBackend, ModelId, WorkerTelemetry } from '../worker/engines/types';
 
 export interface ExtensionState {
@@ -8,6 +9,8 @@ export interface ExtensionState {
   modelId: ModelId;
   backend: ExecutionBackend;
   bypass: boolean;
+  smartScenes: boolean;
+  modelSwitching: boolean;
   wetMix: number;
   stemgenLicenseAccepted: boolean;
   status: 'idle' | 'starting' | 'active' | 'error';
@@ -19,6 +22,7 @@ export interface ExtensionState {
   audioCtxBaseLatencyMs?: number | null;
   audioCtxOutputLatencyMs?: number | null;
   musicGate?: number | null;
+  sceneTelemetry?: SceneTelemetry | null;
   underruns: number;
   activeGraphId: number;
   statsSeq: number;
@@ -41,6 +45,8 @@ export function createInitialState(
     modelId: defaultModelId,
     backend: 'wasm',
     bypass: false,
+    smartScenes: true,
+    modelSwitching: false,
     wetMix: 1.0,
     stemgenLicenseAccepted: false,
     status: 'idle',
@@ -49,6 +55,7 @@ export function createInitialState(
     stopReason: null,
     measuredLatencyMs: null,
     measuredDelaySamples: null,
+    sceneTelemetry: null,
     underruns: 0,
     activeGraphId: 0,
     statsSeq: 0,

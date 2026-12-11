@@ -75,6 +75,19 @@ export interface LocaleMessages {
   warnCrossOriginSilence: string;
   errCspBlocked: string;
   stopCrossOrigin: string;
+  sceneHeading: string;
+  smartScenesLabel: string;
+  smartScenesHint: string;
+  sceneHistoryHeading: string;
+  sceneIdleNote: string;
+  sceneDisabledNote: string;
+  chipLimiterQuiet: string;
+  chipLimiterActive: string;
+  chipChannelMono: string;
+  chipChannelStereo: string;
+  chipSwitchOk: string;
+  chipSwitchBusy: string;
+  chipWasmFallback: string;
   engines: Record<ModelId, EngineText>;
 }
 
@@ -154,6 +167,19 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
       'تم رصد صمت مستمر في الإدخال رغم تشغيل الفيديو: غالباً مصدر الفيديو من نطاق خارجي بدون ترويسة CORS.',
     errCspBlocked: 'منعت سياسة أمان الصفحة (CSP) تشغيل مسار الصوت المعزول على هذا الموقع.',
     stopCrossOrigin: 'توقف الالتقاط تلقائياً بعد الانتقال إلى موقع مختلف.',
+    sceneHeading: 'الحالة الذكية الحية (16 حالة)',
+    smartScenesLabel: 'الحالات الذكية التلقائية',
+    smartScenesHint: 'يعبر الكلام والغناء النظيف تلقائياً وتعود الحماية فوراً عند رجوع الموسيقى.',
+    sceneHistoryHeading: 'آخر التحولات:',
+    sceneIdleNote: 'جاهز للتحليل التلقائي للمشهد الصوتي عند بدء التشغيل',
+    sceneDisabledNote: 'الوضع الذكي متوقف — العزل الثابت يعمل باستمرار',
+    chipLimiterQuiet: 'حماية التشويش: هادئ',
+    chipLimiterActive: 'حماية التشويش: نشط',
+    chipChannelMono: 'القنوات: مونو موفّر',
+    chipChannelStereo: 'القنوات: ستيريو كامل',
+    chipSwitchOk: 'النموذج: مستقر',
+    chipSwitchBusy: 'النموذج: جارٍ التبديل…',
+    chipWasmFallback: 'تحويل تلقائي إلى WASM',
     engines: {
       stemgen_rt: {
         name: 'StemgenRT — فصل الصوت عن الموسيقى',
@@ -267,6 +293,19 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
       'Continuous silence detected while video is playing: media source is likely cross-origin without CORS headers.',
     errCspBlocked: 'Page Content Security Policy (CSP) blocked isolated audio processing on this site.',
     stopCrossOrigin: 'Capture stopped automatically after navigating to a different site.',
+    sceneHeading: 'Live Smart Scene (16 States)',
+    smartScenesLabel: 'Auto Smart Scene Modes',
+    smartScenesHint: 'Clean speech & acapella singing pass untouched and music suppression snaps back instantly.',
+    sceneHistoryHeading: 'Recent transitions:',
+    sceneIdleNote: 'Ready for automatic audio scene detection when capture starts',
+    sceneDisabledNote: 'Smart scenes paused — constant neural separation active',
+    chipLimiterQuiet: 'Peak Limiter: Quiet',
+    chipLimiterActive: 'Peak Limiter: Active',
+    chipChannelMono: 'Channels: Dual-Mono Saver',
+    chipChannelStereo: 'Channels: Full Stereo',
+    chipSwitchOk: 'Model: Ready',
+    chipSwitchBusy: 'Model: Switching…',
+    chipWasmFallback: 'Auto-Fallback to WASM',
     engines: {
       stemgen_rt: {
         name: 'StemgenRT — Music / Vocal Separator',

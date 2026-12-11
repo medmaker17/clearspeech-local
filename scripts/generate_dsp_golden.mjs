@@ -87,6 +87,7 @@ async function main() {
 export { createSqrtHannWindow, Fft512, FFT_LEN_512, FREQ_BINS_512 } from ${JSON.stringify(path.join(ROOT, 'src/dsp/fft512.ts'))};
 export { createVorbisWindow, Fft960, FFT_LEN_960, FREQ_BINS_960 } from ${JSON.stringify(path.join(ROOT, 'src/dsp/fft960.ts'))};
 export { CleanSpeechGuard } from ${JSON.stringify(path.join(ROOT, 'src/dsp/clean-speech-guard.ts'))};
+export { AudioSceneEngine } from ${JSON.stringify(path.join(ROOT, 'src/dsp/audio-scene.ts'))};
 export { DelayCompensatedMixer, safetyPeakLimit } from ${JSON.stringify(path.join(ROOT, 'src/dsp/delay-mix.ts'))};
 export { DualMonoTracker } from ${JSON.stringify(path.join(ROOT, 'src/dsp/dual-mono.ts'))};
 export { StreamingStereoResampler } from ${JSON.stringify(path.join(ROOT, 'src/dsp/resampler.ts'))};
@@ -291,6 +292,32 @@ export { StreamingStereoResampler } from ${JSON.stringify(path.join(ROOT, 'src/d
         rational44kDelayEstimate: res44.getAdditionalDelaySamplesAtContextRate(),
         rational44kOut: out44,
       },
+      audioScene: (() => {
+        const eng = new dsp.AudioSceneEngine(sr);
+        const gates = [];
+        const states = [];
+        // 50ms warmup silence (5 hops) + 1.2s clean speech (120 hops) + 0.3s sudden music (30 hops) + 0.5s silence (50 hops)
+        const totalHops = 5 + 120 + 30 + 50;
+        for (let h = 0; h < totalHops; h++) {
+          for (let i = 0; i < 480; i++) {
+            const idx = h * 480 + i;
+            let d = 0;
+            let w = 0;
+            if (h >= 5 && h < 125) {
+              const syll = 0.2 + 0.8 * Math.max(0, Math.sin((2 * Math.PI * 3.0 * idx) / sr));
+              d = 0.18 * syll * Math.sin((2 * Math.PI * 190 * idx) / sr);
+              w = d * 0.99;
+            } else if (h >= 125 && h < 155) {
+              d = 0.30 * Math.sin((2 * Math.PI * 330 * idx) / sr);
+              w = 0.0;
+            }
+            eng.stepSample(d, d, w, w);
+          }
+          gates.push(eng.getGate());
+          states.push(eng.getState());
+        }
+        return { gates, states };
+      })(),
     };
 
     fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });

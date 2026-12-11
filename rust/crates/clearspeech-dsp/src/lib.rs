@@ -1,9 +1,10 @@
 //! Zero-allocation, real-time-safe DSP and streaming neural audio framing
-//! for ClearSpeech Local (`v0.2.3`).
+//! for ClearSpeech Local (`v0.2.4`).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod audio_scene;
 pub mod clean_speech_guard;
 pub mod delay_mix;
 pub mod dual_mono;

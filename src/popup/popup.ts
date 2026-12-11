@@ -10,6 +10,11 @@ import {
   listStoredModelIds,
   saveModelWeights,
 } from '../worker/model-store';
+import {
+  SCENE_LABELS_AR,
+  SCENE_LABELS_EN,
+  type AudioSceneStateId,
+} from '../dsp/audio-scene';
 import type { ExtensionState } from '../background/lifecycle';
 import type { ExecutionBackend } from '../worker/engines/types';
 
@@ -158,6 +163,111 @@ function render(): void {
   const pct = Math.round(s.wetMix * 100);
   el<HTMLInputElement>('wet-slider').value = String(pct);
   el('mix-readout').textContent = `${pct}%`;
+
+  // Live 16-State Smart Scene Card (pure DOM nodes, zero innerHTML)
+  el('scene-heading').textContent = t.sceneHeading;
+  const smartBtn = el<HTMLButtonElement>('scene-toggle-btn');
+  const smartOn = s.smartScenes !== false;
+  smartBtn.classList.toggle('active', smartOn);
+  smartBtn.setAttribute('aria-pressed', String(smartOn));
+  el('smart-scenes-label').textContent = t.smartScenesLabel;
+
+  const sceneLabels = s.language === 'ar' ? SCENE_LABELS_AR : SCENE_LABELS_EN;
+  let activeSceneId: AudioSceneStateId = 'warmup_sync';
+  if (s.bypass) {
+    activeSceneId = 'manual_bypass';
+  } else if (s.modelSwitching) {
+    activeSceneId = 'model_warm_switching';
+  } else if (s.sceneTelemetry?.underrunActive) {
+    activeSceneId = 'underrun_recovery';
+  } else if (s.sceneTelemetry?.state) {
+    activeSceneId = s.sceneTelemetry.state;
+  }
+
+  const scenePill = el('scene-pill');
+  scenePill.className = 'pill';
+  if (!s.active) {
+    scenePill.classList.add('pill-idle');
+    scenePill.textContent = t.statusIdle;
+  } else {
+    if (
+      activeSceneId === 'clean_speech_passthrough' ||
+      activeSceneId === 'singing_or_chant' ||
+      activeSceneId === 'speech_plus_music' ||
+      activeSceneId === 'music_only_suppress' ||
+      activeSceneId === 'quiet_bed_guard' ||
+      activeSceneId === 'music_onset_fast_attack'
+    ) {
+      scenePill.classList.add('pill-active');
+    } else if (
+      activeSceneId === 'manual_bypass' ||
+      activeSceneId === 'model_warm_switching' ||
+      activeSceneId === 'underrun_recovery' ||
+      activeSceneId === 'speech_collapse_repair'
+    ) {
+      scenePill.classList.add('pill-bypass');
+    } else {
+      scenePill.classList.add('pill-idle');
+    }
+    scenePill.textContent = sceneLabels[activeSceneId] ?? activeSceneId;
+  }
+
+  const sceneMeta = el('scene-meta');
+  if (s.active && s.sceneTelemetry) {
+    const sc = s.sceneTelemetry;
+    sceneMeta.textContent =
+      s.language === 'ar'
+        ? `العزل الفعلي: ${Math.round(sc.wetGain * 100)}% • سياق نظيف: ${Math.round(sc.cleanContext * 100)}% • ترميم: ${Math.round(sc.repair * 100)}%`
+        : `Wet: ${Math.round(sc.wetGain * 100)}% • Clean ctx: ${Math.round(sc.cleanContext * 100)}% • Repair: ${Math.round(sc.repair * 100)}%`;
+  } else {
+    sceneMeta.textContent = smartOn ? t.sceneIdleNote : t.sceneDisabledNote;
+  }
+
+  const chipLim = el('chip-limiter');
+  const limOn = Boolean(s.active && s.sceneTelemetry?.peakLimiterActive);
+  chipLim.textContent = limOn ? t.chipLimiterActive : t.chipLimiterQuiet;
+  chipLim.className = limOn ? 'scene-chip active' : 'scene-chip';
+
+  const chipChan = el('chip-channel');
+  if (s.active && s.telemetry) {
+    chipChan.textContent = s.telemetry.dualMonoActive ? t.chipChannelMono : t.chipChannelStereo;
+    chipChan.className = 'scene-chip ok';
+  } else {
+    chipChan.textContent = '—';
+    chipChan.className = 'scene-chip';
+  }
+
+  const chipSwitch = el('chip-switch');
+  chipSwitch.textContent = s.modelSwitching ? t.chipSwitchBusy : t.chipSwitchOk;
+  chipSwitch.className = s.modelSwitching ? 'scene-chip active' : 'scene-chip';
+
+  const chipWasm = el('chip-wasm');
+  const wasmFallback = Boolean(
+    s.active && s.backend === 'webgpu' && s.telemetry?.activeBackend === 'wasm' && s.telemetry?.fallbackReason
+  );
+  chipWasm.classList.toggle('hidden', !wasmFallback);
+  if (wasmFallback) {
+    chipWasm.textContent = t.chipWasmFallback;
+    chipWasm.className = 'scene-chip active';
+  }
+
+  const histWrap = el('scene-history-wrap');
+  const histList = el('scene-history-list');
+  const hist = s.sceneTelemetry?.history ?? [];
+  if (s.active && hist.length > 0) {
+    histWrap.classList.remove('hidden');
+    el('scene-history-heading').textContent = t.sceneHistoryHeading;
+    histList.replaceChildren();
+    for (const item of hist.slice(-5).reverse()) {
+      const row = document.createElement('div');
+      const fromLabel = sceneLabels[item.from] ?? item.from;
+      const toLabel = sceneLabels[item.to] ?? item.to;
+      row.textContent = `${fromLabel} → ${toLabel} (${Math.round(item.wetGain * 100)}%)`;
+      histList.appendChild(row);
+    }
+  } else {
+    histWrap.classList.add('hidden');
+  }
 
   // Engine selector cards (pure DOM nodes, zero innerHTML)
   el('engine-heading').textContent = t.engineHeading;
@@ -419,6 +529,14 @@ async function init(): Promise<void> {
   el('bypass-btn').addEventListener('click', async () => {
     if (!currentState) return;
     const r = await sendBg({ type: 'SET_BYPASS', bypass: !currentState.bypass });
+    if (r.state) currentState = r.state;
+    render();
+  });
+
+  el('scene-toggle-btn').addEventListener('click', async () => {
+    if (!currentState) return;
+    const cur = currentState.smartScenes !== false;
+    const r = await sendBg({ type: 'SET_SMART_SCENES', enabled: !cur });
     if (r.state) currentState = r.state;
     render();
   });

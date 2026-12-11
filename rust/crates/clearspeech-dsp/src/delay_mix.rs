@@ -1,0 +1,252 @@
+//! Delay-compensated stereo Dry/Wet mixer with Instant Bypass matching `src/dsp/delay-mix.ts`.
+
+use crate::clean_speech_guard::CleanSpeechGuard;
+use crate::sanitize::sanitize_f32;
+
+/// Pre-allocated stereo ring delay line.
+#[derive(Debug, Clone)]
+pub struct StereoDelayLine {
+    capacity: usize,
+    buf_l: Box<[f32]>,
+    buf_r: Box<[f32]>,
+    write_idx: usize,
+}
+
+impl StereoDelayLine {
+    /// Creates a stereo delay line with `max_delay_samples` capacity (clamped to `>= 1`).
+    pub fn new(max_delay_samples: usize) -> Self {
+        let capacity = max_delay_samples.max(1);
+        Self {
+            capacity,
+            buf_l: vec![0.0_f32; capacity].into_boxed_slice(),
+            buf_r: vec![0.0_f32; capacity].into_boxed_slice(),
+            write_idx: 0,
+        }
+    }
+
+    /// Clears the delay buffers and resets the write cursor.
+    pub fn reset(&mut self) {
+        self.buf_l.fill(0.0);
+        self.buf_r.fill(0.0);
+        self.write_idx = 0;
+    }
+
+    /// Pushes `(in_l, in_r)` and reads the sample delayed by `delay_samples`.
+    #[inline]
+    pub fn push_and_read(&mut self, in_l: f32, in_r: f32, delay_samples: usize) -> (f32, f32) {
+        self.buf_l[self.write_idx] = in_l;
+        self.buf_r[self.write_idx] = in_r;
+        let clamped_delay = delay_samples.min(self.capacity - 1);
+        let read_idx = (self.write_idx + self.capacity - clamped_delay) % self.capacity;
+        self.write_idx = (self.write_idx + 1) % self.capacity;
+        (self.buf_l[read_idx], self.buf_r[read_idx])
+    }
+}
+
+/// Hyperbolic soft-knee limiter strictly transparent below `0.98` and capping peaks `< 1.0`.
+///
+/// Non-finite and subnormal inputs are sanitized to `0.0`.
+#[inline]
+pub fn safety_peak_limit(x: f32) -> f32 {
+    let x = sanitize_f32(x);
+    const THRESHOLD: f32 = 0.98;
+    let ax = x.abs();
+    if ax <= THRESHOLD {
+        return x;
+    }
+    let excess = ax - THRESHOLD;
+    let compressed = THRESHOLD + (0.02 * excess) / (0.02 + excess);
+    if x < 0.0 {
+        -compressed
+    } else {
+        compressed
+    }
+}
+
+/// Accumulated block-level audio energy metrics for telemetry.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BlockAudioMetrics {
+    /// Sum of stereo-averaged squared input samples.
+    pub sum_in_sq: f64,
+    /// Sum of stereo-averaged squared output samples.
+    pub sum_out_sq: f64,
+    /// Sum of stereo-averaged squared `(output - delayed_dry)` difference samples.
+    pub sum_diff_sq: f64,
+    /// Total stereo sample frames accumulated.
+    pub sample_count: usize,
+}
+
+/// Delay-compensated stereo Dry/Wet mixer with Instant Bypass and optional [`CleanSpeechGuard`].
+#[derive(Debug, Clone)]
+pub struct DelayCompensatedMixer {
+    dry_delay: StereoDelayLine,
+    delay_samples: usize,
+    bypass: bool,
+    wet_mix: f64,
+    current_wet_gain: f64,
+    ramp_step: f64,
+    underrun_ramp_step: f64,
+    clean_speech_guard: Option<CleanSpeechGuard>,
+}
+
+impl DelayCompensatedMixer {
+    /// Creates a new mixer with `initial_delay_samples` and `max_delay_samples` ring capacity.
+    pub fn new(initial_delay_samples: usize, max_delay_samples: usize) -> Self {
+        Self {
+            dry_delay: StereoDelayLine::new(max_delay_samples),
+            delay_samples: initial_delay_samples,
+            bypass: false,
+            wet_mix: 1.0,
+            current_wet_gain: 1.0,
+            ramp_step: 1.0 / 64.0,
+            underrun_ramp_step: 1.0 / 480.0,
+            clean_speech_guard: None,
+        }
+    }
+
+    /// Attaches or detaches a [`CleanSpeechGuard`].
+    pub fn set_clean_speech_guard(&mut self, guard: Option<CleanSpeechGuard>) {
+        self.clean_speech_guard = guard;
+    }
+
+    /// Returns a shared reference to the attached guard, if any.
+    pub fn guard(&self) -> Option<&CleanSpeechGuard> {
+        self.clean_speech_guard.as_ref()
+    }
+
+    /// Returns a mutable reference to the attached guard, if any.
+    pub fn guard_mut(&mut self) -> Option<&mut CleanSpeechGuard> {
+        self.clean_speech_guard.as_mut()
+    }
+
+    /// Sets the dry delay compensation in samples.
+    pub fn set_delay_samples(&mut self, samples: usize) {
+        self.delay_samples = samples;
+    }
+
+    /// Returns the active dry delay compensation in samples.
+    pub fn delay_samples(&self) -> usize {
+        self.delay_samples
+    }
+
+    /// Returns the measured latency in milliseconds at `sample_rate` Hz.
+    pub fn measured_latency_ms(&self, sample_rate: u32) -> f64 {
+        if sample_rate == 0 {
+            return 0.0;
+        }
+        (self.delay_samples as f64 / sample_rate as f64) * 1000.0
+    }
+
+    /// Enables or disables Instant Bypass (preserving `delay_samples`).
+    pub fn set_bypass(&mut self, enabled: bool) {
+        self.bypass = enabled;
+    }
+
+    /// Returns whether Instant Bypass is enabled.
+    pub fn is_bypassed(&self) -> bool {
+        self.bypass
+    }
+
+    /// Sets the Dry/Wet mix fraction clamped to `[0.0, 1.0]`.
+    pub fn set_wet_mix(&mut self, wet: f32) {
+        let w = sanitize_f32(wet) as f64;
+        self.wet_mix = w.clamp(0.0, 1.0);
+    }
+
+    /// Returns the Dry/Wet mix fraction in `[0.0, 1.0]`.
+    pub fn wet_mix(&self) -> f32 {
+        self.wet_mix as f32
+    }
+
+    /// Resets the delay line, wet gain ramp, and attached [`CleanSpeechGuard`].
+    pub fn reset(&mut self) {
+        self.dry_delay.reset();
+        self.current_wet_gain = if self.bypass { 0.0 } else { self.wet_mix };
+        if let Some(guard) = &mut self.clean_speech_guard {
+            guard.reset();
+        }
+    }
+
+    /// Processes a stereo block.
+    ///
+    /// When `wet` is `None`, an underrun is assumed and the mixer smoothly ramps
+    /// toward `dry_delayed` over ~480 samples. When steady-state bypassed
+    /// (`g == 0.0`), outputs exact unmodified `dry_delayed` samples (no limiter).
+    pub fn process_block(
+        &mut self,
+        in_l: &[f32],
+        in_r: &[f32],
+        wet: Option<(&[f32], &[f32])>,
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+        mut metrics: Option<&mut BlockAudioMetrics>,
+    ) {
+        let n = in_l.len().min(in_r.len()).min(out_l.len()).min(out_r.len());
+        let wet_slices = wet.filter(|(wl, wr)| wl.len() >= n && wr.len() >= n);
+        let is_underrun = !self.bypass && wet_slices.is_none();
+        let target_wet = if self.bypass || is_underrun {
+            0.0
+        } else {
+            self.wet_mix
+        };
+        let step = if is_underrun {
+            self.underrun_ramp_step
+        } else {
+            self.ramp_step
+        };
+
+        for i in 0..n {
+            let il = sanitize_f32(in_l[i]);
+            let ir = sanitize_f32(in_r[i]);
+            let (dl, dr) = self.dry_delay.push_and_read(il, ir, self.delay_samples);
+
+            if self.current_wet_gain < target_wet {
+                self.current_wet_gain = target_wet.min(self.current_wet_gain + step);
+            } else if self.current_wet_gain > target_wet {
+                self.current_wet_gain = target_wet.max(self.current_wet_gain - step);
+            }
+
+            let guard_gain = match (&mut self.clean_speech_guard, wet_slices) {
+                (Some(guard), Some((wl, wr))) => guard.step_sample(dl, dr, wl[i], wr[i]),
+                _ => 1.0,
+            };
+
+            let g = self.current_wet_gain * guard_gain;
+            let (ol, or) = if g == 0.0 {
+                (dl, dr)
+            } else if let Some((wl, wr)) = wet_slices {
+                let w_l = sanitize_f32(wl[i]) as f64;
+                let w_r = sanitize_f32(wr[i]) as f64;
+                let dl64 = dl as f64;
+                let dr64 = dr as f64;
+                (
+                    safety_peak_limit((dl64 * (1.0 - g) + w_l * g) as f32),
+                    safety_peak_limit((dr64 * (1.0 - g) + w_r * g) as f32),
+                )
+            } else {
+                let dl64 = dl as f64;
+                let dr64 = dr as f64;
+                (
+                    safety_peak_limit((dl64 * (1.0 - g) + dl64 * g) as f32),
+                    safety_peak_limit((dr64 * (1.0 - g) + dr64 * g) as f32),
+                )
+            };
+
+            out_l[i] = ol;
+            out_r[i] = or;
+
+            if let Some(m) = metrics.as_deref_mut() {
+                let il64 = il as f64;
+                let ir64 = ir as f64;
+                let ol64 = ol as f64;
+                let or64 = or as f64;
+                let diff_l = ol64 - dl as f64;
+                let diff_r = or64 - dr as f64;
+                m.sum_in_sq += 0.5 * (il64 * il64 + ir64 * ir64);
+                m.sum_out_sq += 0.5 * (ol64 * ol64 + or64 * or64);
+                m.sum_diff_sq += 0.5 * (diff_l * diff_l + diff_r * diff_r);
+                m.sample_count += 1;
+            }
+        }
+    }
+}

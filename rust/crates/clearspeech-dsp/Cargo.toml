@@ -1,0 +1,16 @@
+[package]
+name = "clearspeech-dsp"
+version = "0.2.3"
+edition = "2021"
+license = "MIT"
+description = "Zero-allocation, real-time-safe DSP and streaming neural audio framing for ClearSpeech Local"
+
+[dependencies]
+
+[dev-dependencies]
+
+[lints.clippy]
+perf = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

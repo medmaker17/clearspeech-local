@@ -1,0 +1,559 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use clearspeech_dsp::clean_speech_guard::CleanSpeechGuard;
+use clearspeech_dsp::delay_mix::{safety_peak_limit, BlockAudioMetrics, DelayCompensatedMixer};
+use clearspeech_dsp::dual_mono::DualMonoTracker;
+use clearspeech_dsp::fft512::{Fft512, FFT_LEN_512, FREQ_BINS_512};
+use clearspeech_dsp::fft960::{Fft960, FFT_LEN_960, FREQ_BINS_960};
+use clearspeech_dsp::model_dsp::{DpdfNetDsp, FastEnhancerDsp, GtcrnDsp, StemgenDsp};
+use clearspeech_dsp::onnx_meta::{extract_dpdfnet_meta, DpdfNetMeta, OnnxMetaError};
+use clearspeech_dsp::resampler::{Resampler3to1, StreamingStereoResampler};
+use clearspeech_dsp::window::{sqrt_hann_window_512, vorbis_window_960};
+use clearspeech_dsp::{ModelId, ModelLicense, NeuralSession};
+use common::{parse_json, JsonVal};
+use core::f64::consts::PI;
+
+fn load_golden() -> JsonVal {
+    let raw = include_str!("fixtures/dsp_golden.json");
+    parse_json(raw)
+}
+
+fn max_abs_diff_f32(a: &[f32], b: &[f32]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b.iter())
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0_f32, f32::max)
+}
+
+fn max_abs_diff_f64(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b.iter())
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0_f64, f64::max)
+}
+
+fn make_clean_speech(total_samples: usize, sr: u32, amp: f32) -> Vec<f32> {
+    let mut x = vec![0.0_f32; total_samples];
+    let period = (0.36 * sr as f64).round() as usize;
+    let active = (0.22 * sr as f64).round() as usize;
+    for (i, slot) in x.iter_mut().enumerate() {
+        let pos = i % period;
+        if pos < active {
+            let env = (PI * pos as f64 / active as f64).sin();
+            *slot = (amp as f64
+                * env
+                * (0.7 * (2.0 * PI * 180.0 * i as f64 / sr as f64).sin()
+                    + 0.3 * (2.0 * PI * 420.0 * i as f64 / sr as f64).sin()))
+                as f32;
+        }
+    }
+    x
+}
+
+fn make_music_bed(total_samples: usize, sr: u32, amp: f32) -> Vec<f32> {
+    let mut x = vec![0.0_f32; total_samples];
+    for (i, slot) in x.iter_mut().enumerate() {
+        *slot = (amp as f64
+            * (0.5 * (2.0 * PI * 95.0 * i as f64 / sr as f64).sin()
+                + 0.3 * (2.0 * PI * 261.6 * i as f64 / sr as f64).sin()
+                + 0.2 * (2.0 * PI * 392.0 * i as f64 / sr as f64).sin())) as f32;
+    }
+    x
+}
+
+fn run_guard_hops(dry: &[f32], wet: &[f32], sr: u32) -> Vec<f64> {
+    let mut guard = CleanSpeechGuard::new(sr);
+    let hop_samples = (sr as f64 * 0.01).round().max(128.0) as usize;
+    let mut gates = Vec::new();
+    let mut accum = 0;
+    for (&d, &w) in dry.iter().zip(wet.iter()) {
+        let _ = guard.step_sample(d, d, w, w);
+        accum += 1;
+        if accum >= hop_samples {
+            accum = 0;
+            gates.push(guard.get_gate());
+        }
+    }
+    gates
+}
+
+#[test]
+fn model_specs_and_licenses_match_catalog() {
+    assert_eq!(ModelId::DpdfNetHr.spec().algorithmic_delay_samples, 2400);
+    assert_eq!(ModelId::DpdfNet8Hr.spec().algorithmic_delay_samples, 2400);
+    assert_eq!(ModelId::FastEnhancerS.spec().algorithmic_delay_samples, 512);
+    assert_eq!(ModelId::FastEnhancerT.spec().algorithmic_delay_samples, 512);
+    assert_eq!(ModelId::FastEnhancerM.spec().algorithmic_delay_samples, 704);
+    assert_eq!(ModelId::Gtcrn.spec().algorithmic_delay_samples, 816);
+    assert_eq!(ModelId::StemgenRt.spec().algorithmic_delay_samples, 128);
+    assert_eq!(ModelId::StemgenRt.spec().sample_rate, 44_100);
+    assert_eq!(
+        ModelId::StemgenRt.spec().license,
+        ModelLicense::NonCommercialOptIn
+    );
+    assert_eq!(ModelId::DpdfNetHr.spec().license, ModelLicense::Permissive);
+}
+
+#[test]
+fn windows_match_ts_golden_and_cola() {
+    let g = load_golden();
+    let w_v = vorbis_window_960();
+    let w_h = sqrt_hann_window_512();
+    let ref_v = g.get("windows").get("vorbis960").to_f32_vec();
+    let ref_h = g.get("windows").get("sqrtHann512").to_f32_vec();
+    assert!(max_abs_diff_f32(&w_v, &ref_v) <= 1e-6);
+    assert!(max_abs_diff_f32(&w_h, &ref_h) <= 1e-6);
+
+    for i in 0..480 {
+        let s = w_v[i] * w_v[i] + w_v[i + 480] * w_v[i + 480];
+        assert!((s - 1.0).abs() < 1e-6);
+    }
+    for i in 0..256 {
+        let s = w_h[i] * w_h[i] + w_h[i + 256] * w_h[i + 256];
+        assert!((s - 1.0).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn fft512_matches_ts_golden() {
+    let g = load_golden();
+    let fg = g.get("fft512");
+    let input_vec = fg.get("input").to_f32_vec();
+    let ref_spec = fg.get("specRi").to_f32_vec();
+    let ref_recon = fg.get("recon").to_f32_vec();
+
+    let mut input = [0.0_f32; FFT_LEN_512];
+    input.copy_from_slice(&input_vec);
+
+    let mut fft = Fft512::new();
+    let mut spec = [0.0_f32; FREQ_BINS_512 * 2];
+    let mut recon = [0.0_f32; FFT_LEN_512];
+    fft.rfft(&input, &mut spec);
+    fft.irfft(&spec, &mut recon);
+
+    assert!(max_abs_diff_f32(&spec, &ref_spec) <= 1e-5);
+    assert!(max_abs_diff_f32(&recon, &ref_recon) <= 1e-5);
+    assert!(max_abs_diff_f32(&input, &recon) <= 1e-5);
+}
+
+#[test]
+fn fft960_matches_ts_golden() {
+    let g = load_golden();
+    let fg = g.get("fft960");
+    let input_vec = fg.get("input").to_f32_vec();
+    let ref_spec = fg.get("specRi").to_f32_vec();
+    let ref_recon = fg.get("recon").to_f32_vec();
+
+    let mut input = [0.0_f32; FFT_LEN_960];
+    input.copy_from_slice(&input_vec);
+
+    let mut fft = Fft960::new();
+    let mut spec = [0.0_f32; FREQ_BINS_960 * 2];
+    let mut recon = [0.0_f32; FFT_LEN_960];
+    fft.rfft(&input, &mut spec);
+    fft.irfft(&spec, &mut recon);
+
+    assert!(max_abs_diff_f32(&spec, &ref_spec) <= 2e-5);
+    assert!(max_abs_diff_f32(&recon, &ref_recon) <= 2e-5);
+    assert!(max_abs_diff_f32(&input, &recon) <= 1e-5);
+}
+
+#[test]
+fn clean_speech_guard_matches_ts_golden_all_scenarios() {
+    let g = load_golden();
+    let csg = g.get("cleanSpeechGuard");
+    let sr = 48_000_u32;
+
+    // 1. Warmup digital silence (100ms) -> music (1.5s)
+    let n_warm = (sr as f64 * 1.6).round() as usize;
+    let mut dry_warm = vec![0.0_f32; n_warm];
+    let music_warm = make_music_bed(n_warm - 4800, sr, 0.18);
+    dry_warm[4800..].copy_from_slice(&music_warm);
+    let gates_warm = run_guard_hops(&dry_warm, &vec![0.0_f32; n_warm], sr);
+    assert!(
+        max_abs_diff_f64(
+            &gates_warm,
+            &csg.get("warmupSilenceThenMusicGates").to_f64_vec()
+        ) <= 1e-6
+    );
+
+    // 2. Clean speech with collapsed syllables
+    let n_sp = (sr * 2) as usize;
+    let dry_sp = make_clean_speech(n_sp, sr, 0.25);
+    let mut wet_sp = dry_sp.clone();
+    let period = (0.36 * sr as f64).round() as usize;
+    let lo = (0.06 * sr as f64).round() as usize;
+    let hi = (0.14 * sr as f64).round() as usize;
+    for (i, w) in wet_sp.iter_mut().enumerate() {
+        let pos = i % period;
+        if pos >= lo && pos < hi {
+            *w = 0.0;
+        }
+    }
+    let gates_sp = run_guard_hops(&dry_sp, &wet_sp, sr);
+    assert!(
+        max_abs_diff_f64(
+            &gates_sp,
+            &csg.get("cleanSpeechCollapsedGates").to_f64_vec()
+        ) <= 1e-6
+    );
+
+    // 3. Continuous music
+    let dry_mus = make_music_bed(n_sp, sr, 0.18);
+    let gates_mus = run_guard_hops(&dry_mus, &vec![0.0_f32; n_sp], sr);
+    assert!(max_abs_diff_f64(&gates_mus, &csg.get("continuousMusicGates").to_f64_vec()) <= 1e-6);
+
+    // 4. Mixed 0 dB, +10 dB, +20 dB
+    let sp2 = make_clean_speech(n_sp, sr, 0.25);
+    let m0 = make_music_bed(n_sp, sr, 0.25);
+    let m10 = make_music_bed(n_sp, sr, (0.25 / 10.0_f64.sqrt()) as f32);
+    let m20 = make_music_bed(n_sp, sr, 0.025);
+    let dry0: Vec<f32> = sp2.iter().zip(m0.iter()).map(|(a, b)| a + b).collect();
+    let dry10: Vec<f32> = sp2.iter().zip(m10.iter()).map(|(a, b)| a + b).collect();
+    let dry20: Vec<f32> = sp2.iter().zip(m20.iter()).map(|(a, b)| a + b).collect();
+    assert!(
+        max_abs_diff_f64(
+            &run_guard_hops(&dry0, &sp2, sr),
+            &csg.get("mixed0DbGates").to_f64_vec()
+        ) <= 1e-6
+    );
+    assert!(
+        max_abs_diff_f64(
+            &run_guard_hops(&dry10, &sp2, sr),
+            &csg.get("mixedPlus10DbGates").to_f64_vec()
+        ) <= 1e-6
+    );
+    assert!(
+        max_abs_diff_f64(
+            &run_guard_hops(&dry20, &sp2, sr),
+            &csg.get("mixedPlus20DbGates").to_f64_vec()
+        ) <= 1e-6
+    );
+
+    // 5. Post-music -> silence -> clean speech transition
+    let seg_m = make_music_bed(sr as usize, sr, 0.18);
+    let seg_z = vec![0.0_f32; (sr as f64 * 0.5).round() as usize];
+    let seg_s = make_clean_speech(n_sp, sr, 0.25);
+    let mut dry_tr = Vec::with_capacity(seg_m.len() + seg_z.len() + seg_s.len());
+    dry_tr.extend_from_slice(&seg_m);
+    dry_tr.extend_from_slice(&seg_z);
+    dry_tr.extend_from_slice(&seg_s);
+    let mut wet_tr = vec![0.0_f32; seg_m.len() + seg_z.len()];
+    for (i, &s) in seg_s.iter().enumerate() {
+        let pos = i % period;
+        wet_tr.push(if pos >= lo && pos < hi { 0.0 } else { s });
+    }
+    let gates_tr = run_guard_hops(&dry_tr, &wet_tr, sr);
+    assert!(
+        max_abs_diff_f64(
+            &gates_tr,
+            &csg.get("postMusicSilenceTransitionGates").to_f64_vec()
+        ) <= 1e-6
+    );
+}
+
+#[test]
+fn delay_mix_matches_ts_golden_and_bit_exact_bypass() {
+    let g = load_golden();
+    let dm = g.get("delayMix");
+
+    let mut mixer = DelayCompensatedMixer::new(128, 2048);
+    let mut in_l = [0.0_f32; 256];
+    let mut in_r = [0.0_f32; 256];
+    let mut wet_l = [0.0_f32; 256];
+    let mut wet_r = [0.0_f32; 256];
+    for i in 0..256 {
+        in_l[i] = ((2.0 * PI * 440.0 * i as f64) / 48000.0).sin() as f32 * 0.5;
+        in_r[i] = ((2.0 * PI * 660.0 * i as f64) / 48000.0).cos() as f32 * 0.4;
+        wet_l[i] = ((2.0 * PI * 1000.0 * i as f64) / 48000.0).sin() as f32 * 0.3;
+        wet_r[i] = wet_l[i];
+    }
+    let mut out_l1 = [0.0_f32; 256];
+    let mut out_r1 = [0.0_f32; 256];
+    let mut metrics = BlockAudioMetrics::default();
+    mixer.set_wet_mix(0.75);
+    mixer.process_block(
+        &in_l,
+        &in_r,
+        Some((&wet_l, &wet_r)),
+        &mut out_l1,
+        &mut out_r1,
+        Some(&mut metrics),
+    );
+
+    mixer.set_bypass(true);
+    let mut out_l2 = [0.0_f32; 256];
+    let mut out_r2 = [0.0_f32; 256];
+    mixer.process_block(
+        &in_l,
+        &in_r,
+        Some((&wet_l, &wet_r)),
+        &mut out_l2,
+        &mut out_r2,
+        Some(&mut metrics),
+    );
+
+    assert!(max_abs_diff_f32(&out_l1, &dm.get("outL1").to_f32_vec()) <= 1e-6);
+    assert!(max_abs_diff_f32(&out_r1, &dm.get("outR1").to_f32_vec()) <= 1e-6);
+    assert!(max_abs_diff_f32(&out_l2, &dm.get("outL2").to_f32_vec()) <= 1e-6);
+    assert!(max_abs_diff_f32(&out_r2, &dm.get("outR2").to_f32_vec()) <= 1e-6);
+
+    // Steady-state bypass must be bit-exact 0.0 diff to delayed dry
+    let mut out_l3 = [0.0_f32; 256];
+    let mut out_r3 = [0.0_f32; 256];
+    let mut steady = BlockAudioMetrics::default();
+    mixer.process_block(
+        &in_l,
+        &in_r,
+        Some((&wet_l, &wet_r)),
+        &mut out_l3,
+        &mut out_r3,
+        Some(&mut steady),
+    );
+    assert_eq!(steady.sum_diff_sq, 0.0);
+    assert_eq!(mixer.delay_samples(), 128);
+
+    let mg = dm.get("metrics");
+    assert!((metrics.sum_in_sq - mg.get("sumInSq").as_f64()).abs() <= 1e-6);
+    assert!((metrics.sum_out_sq - mg.get("sumOutSq").as_f64()).abs() <= 1e-6);
+    assert!((metrics.sum_diff_sq - mg.get("sumDiffSq").as_f64()).abs() <= 1e-6);
+
+    let lim_in = dm.get("limitInputs").to_f32_vec();
+    let lim_out = dm.get("limitOutputs").to_f32_vec();
+    for (x, expected) in lim_in.iter().zip(lim_out.iter()) {
+        assert!((safety_peak_limit(*x) - expected).abs() <= 1e-6);
+    }
+}
+
+#[test]
+fn dual_mono_matches_ts_golden() {
+    let g = load_golden();
+    let expected = g.get("dualMono").get("decisions").as_arr();
+
+    let mut tracker = DualMonoTracker::new(48_000, 2.5);
+    let mono_l = [0.25_f32; 480];
+    let mono_r = [0.25_f32; 480];
+    let stereo_r = [-0.25_f32; 480];
+
+    let mut actual = Vec::new();
+    for _ in 0..2 {
+        let d = tracker.step(&mono_l, &mono_r);
+        actual.push((d.run_right, d.sync_right_from_left));
+    }
+    for _ in 0..3 {
+        let d = tracker.step(&mono_l, &stereo_r);
+        actual.push((d.run_right, d.sync_right_from_left));
+    }
+    for _ in 0..252 {
+        let d = tracker.step(&mono_l, &mono_r);
+        actual.push((d.run_right, d.sync_right_from_left));
+    }
+
+    assert_eq!(actual.len(), expected.len());
+    for (i, (act, exp)) in actual.iter().zip(expected.iter()).enumerate() {
+        let arr = exp.as_arr();
+        assert_eq!(act.0, arr[0].as_bool(), "run_right mismatch at {i}");
+        assert_eq!(act.1, arr[1].as_bool(), "sync mismatch at {i}");
+    }
+}
+
+#[test]
+fn resampler_3to1_and_44k_match_ts_golden() {
+    let g = load_golden();
+    let rg = g.get("resampler");
+
+    let mut res3 = StreamingStereoResampler::new(48_000, 16_000, 768, 256);
+    assert_eq!(res3.additional_delay_samples_at_context_rate(), 48);
+    let mut imp_out = Vec::new();
+    for b in 0..3 {
+        let mut il = [0.0_f32; 768];
+        let ir = [0.0_f32; 768];
+        if b == 0 {
+            il[100] = 1.0;
+        }
+        let (ol, _) = res3
+            .process_worklet_hop(&il, &ir, |el, er, out_l, out_r| -> Result<(), ()> {
+                out_l.copy_from_slice(el);
+                out_r.copy_from_slice(er);
+                Ok(())
+            })
+            .unwrap();
+        imp_out.extend_from_slice(ol);
+    }
+    let ref_imp = rg.get("threeToOneImpulseOut").to_f32_vec();
+    assert!(max_abs_diff_f32(&imp_out, &ref_imp) <= 1e-6);
+
+    // Peak of impulse response is at 100 + 48 = 148
+    let peak_idx = imp_out
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert_eq!(peak_idx, 148);
+
+    // Standalone Resampler3to1 matches 48-sample group delay
+    let r3 = Resampler3to1::new();
+    assert_eq!(r3.delay_samples_48k(), 48);
+
+    // Rational 48 kHz <-> 44.1 kHz parity
+    let mut res44 = StreamingStereoResampler::new(48_000, 44_100, 512, 128);
+    assert_eq!(
+        res44.additional_delay_samples_at_context_rate(),
+        rg.get("rational44kDelayEstimate").as_f64() as usize
+    );
+    let mut out44 = Vec::new();
+    for b in 0..8 {
+        let mut il = [0.0_f32; 512];
+        let mut ir = [0.0_f32; 512];
+        for i in 0..512 {
+            let s = 0.4 * ((2.0 * PI * 440.0 * (b * 512 + i) as f64) / 48_000.0).sin() as f32;
+            il[i] = s;
+            ir[i] = s;
+        }
+        let (ol, _) = res44
+            .process_worklet_hop(&il, &ir, |el, er, out_l, out_r| -> Result<(), ()> {
+                out_l.copy_from_slice(el);
+                out_r.copy_from_slice(er);
+                Ok(())
+            })
+            .unwrap();
+        out44.extend_from_slice(ol);
+    }
+    assert!(max_abs_diff_f32(&out44, &rg.get("rational44kOut").to_f32_vec()) <= 1e-5);
+}
+
+fn encode_varint(mut v: u64, out: &mut Vec<u8>) {
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn encode_len_field(field_num: u64, payload: &[u8], out: &mut Vec<u8>) {
+    encode_varint((field_num << 3) | 2, out);
+    encode_varint(payload.len() as u64, out);
+    out.extend_from_slice(payload);
+}
+
+#[test]
+fn onnx_meta_parses_synthetic_and_rejects_malformed() {
+    let mut proto = Vec::new();
+    let entries = [
+        ("state_size", "56436"),
+        ("erb_norm_state_size", "2"),
+        ("spec_norm_state_size", "2"),
+        ("erb_norm_init", "-32.5,-34.8"),
+        ("spec_norm_init", "0.004,0.002"),
+    ];
+    for (k, v) in entries {
+        let mut entry = Vec::new();
+        encode_len_field(1, k.as_bytes(), &mut entry);
+        encode_len_field(2, v.as_bytes(), &mut entry);
+        encode_len_field(14, &entry, &mut proto);
+    }
+    let meta = extract_dpdfnet_meta(&proto).unwrap();
+    assert_eq!(meta.state_size, 56436);
+    assert_eq!(meta.erb_norm_state_size, 2);
+    assert_eq!(meta.spec_norm_state_size, 2);
+    assert_eq!(meta.erb_norm_init, vec![-32.5, -34.8]);
+    assert_eq!(meta.spec_norm_init, vec![0.004, 0.002]);
+
+    assert_eq!(
+        extract_dpdfnet_meta(&[]),
+        Err(OnnxMetaError::MetadataMissing)
+    );
+    // Truncated length-delimited field
+    assert!(extract_dpdfnet_meta(&[0x72, 0x7f, 0x01]).is_err());
+    // Overlong varint
+    assert_eq!(
+        extract_dpdfnet_meta(&[0x80; 12]),
+        Err(OnnxMetaError::InvalidVarint)
+    );
+}
+
+struct IdentityMockSession;
+impl NeuralSession for IdentityMockSession {
+    type Error = ();
+    fn run(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) -> Result<(), ()> {
+        for (inp, out) in inputs.iter().zip(outputs.iter_mut()) {
+            let n = inp.len().min(out.len());
+            out[..n].copy_from_slice(&inp[..n]);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn model_dsp_wrappers_identity_and_preroll() {
+    let meta = DpdfNetMeta {
+        state_size: 16,
+        erb_norm_state_size: 2,
+        spec_norm_state_size: 2,
+        erb_norm_init: vec![-1.0, -2.0],
+        spec_norm_init: vec![0.5, 0.25],
+    };
+    let mut dpdf = DpdfNetDsp::new(ModelId::DpdfNetHr, &meta).unwrap();
+    let mut sess = IdentityMockSession;
+    let in_l = [0.02_f32; 480];
+    let in_r = [0.02_f32; 480];
+    let mut out_l = [0.0_f32; 480];
+    let mut out_r = [0.0_f32; 480];
+    for _ in 0..12 {
+        let dedup = dpdf
+            .process_hop(&mut sess, &in_l, &in_r, &mut out_l, &mut out_r)
+            .unwrap();
+        assert!(dedup);
+    }
+
+    let mut fe = FastEnhancerDsp::new(ModelId::FastEnhancerM).unwrap();
+    let mut fe_out_l = [0.0_f32; 320];
+    let mut fe_out_r = [0.0_f32; 320];
+    assert!(fe
+        .process_hop(
+            &mut sess,
+            &[0.1_f32; 320],
+            &[0.1_f32; 320],
+            &mut fe_out_l,
+            &mut fe_out_r
+        )
+        .unwrap());
+
+    let mut gt = GtcrnDsp::new();
+    assert_eq!(gt.delay_samples_48k(), 816);
+    let mut gt_out_l = [0.0_f32; 768];
+    let mut gt_out_r = [0.0_f32; 768];
+    assert!(gt
+        .process_hop_48k(
+            &mut sess,
+            &[0.1_f32; 768],
+            &[0.1_f32; 768],
+            &mut gt_out_l,
+            &mut gt_out_r
+        )
+        .unwrap());
+
+    let mut sg = StemgenDsp::new();
+    let mut sg_out_l = [1.0_f32; 256];
+    let mut sg_out_r = [1.0_f32; 256];
+    sg.process_hop(
+        &mut sess,
+        &[0.2_f32; 256],
+        &[0.3_f32; 256],
+        &mut sg_out_l,
+        &mut sg_out_r,
+    )
+    .unwrap();
+    // First 128-sample sub-hop is zeroed preroll
+    assert!(sg_out_l[..128].iter().all(|&x| x == 0.0));
+    assert!(sg_out_r[..128].iter().all(|&x| x == 0.0));
+}

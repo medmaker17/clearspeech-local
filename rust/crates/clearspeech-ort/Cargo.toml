@@ -1,0 +1,20 @@
+[package]
+name = "clearspeech-ort"
+version = "0.2.3"
+edition = "2021"
+license = "MIT"
+description = "Safe, zero-allocation ONNX Runtime 1.22.0 FFI wrapper for ClearSpeech Local"
+
+[dependencies]
+clearspeech-dsp = { path = "../clearspeech-dsp" }
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+
+[lints.clippy]
+perf = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+undocumented_unsafe_blocks = "deny"

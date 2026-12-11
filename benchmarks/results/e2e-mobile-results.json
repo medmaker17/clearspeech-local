@@ -6,51 +6,51 @@
     "fastenhancer": {
       "graphId": 1,
       "statsSeq": 3,
-      "rtf": 0.2877,
+      "rtf": 0.2828,
       "measuredLatencyMs": 42.7,
-      "outputRms": 0.0967,
-      "diffRms": 0.109,
+      "outputRms": 0.1044,
+      "diffRms": 0.1098,
       "underruns": 0
     },
     "dpdfnet_hr": {
       "graphId": 2,
       "statsSeq": 2,
-      "rtf": 0.4813,
+      "rtf": 0.4868,
       "measuredLatencyMs": 82,
-      "outputRms": 0.1221,
-      "diffRms": 0.0938
+      "outputRms": 0.1268,
+      "diffRms": 0.0937
     },
     "gtcrn": {
       "graphId": 5,
       "statsSeq": 2,
-      "rtf": 0.1395,
+      "rtf": 0.129,
       "resampled": true,
       "measuredLatencyMs": 49,
-      "outputRms": 0.0649,
-      "diffRms": 0.0895
+      "outputRms": 0.027,
+      "diffRms": 0.099
     },
     "stemgen_rt_imported": {
       "graphId": 6,
       "statsSeq": 2,
-      "rtf": 0.3303,
+      "rtf": 0.353,
       "resampled": true,
       "measuredLatencyMs": 45.7,
-      "outputRms": 0.0266,
-      "diffRms": 0.109
+      "outputRms": 0.0289,
+      "diffRms": 0.1103
     }
   },
   "checks": {
     "mobileResponsiveUi": true,
     "instantBypass": {
-      "outputRms": 0.1488,
+      "outputRms": 0.1496,
       "diffRms": 0
     },
     "webgpuCardUnlocked": true,
     "allPermissiveModelsBundledZeroImport": true,
     "stopAndRestartSameVideo": true,
     "strictCspBypassedViaExtensionOrigin": {
-      "outputRms": 0.0226,
-      "diffRms": 0.0967
+      "outputRms": 0.0055,
+      "diffRms": 0.1003
     },
     "crossOriginAutoStop": true,
     "zeroServiceWorkerErrors": true

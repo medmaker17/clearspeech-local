@@ -2,13 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { CleanSpeechGuard } from '../src/dsp/clean-speech-guard';
 import { DelayCompensatedMixer } from '../src/dsp/delay-mix';
 
-function runGuardOverBlocks(
+function runGuardOverSamples(
   guard: CleanSpeechGuard,
   dryL: Float32Array,
   wetL: Float32Array,
   sampleRate = 48000
 ): { out: Float32Array; gates: number[] } {
-  const blockLen = 128;
   const out = new Float32Array(dryL.length);
   const gates: number[] = [];
   const hopSamples = Math.max(128, Math.round(sampleRate * 0.01));
@@ -23,7 +22,6 @@ function runGuardOverBlocks(
       gates.push(guard.getGate());
     }
   }
-  void blockLen;
   return { out, gates };
 }
 
@@ -54,112 +52,116 @@ function makeMusicBed(totalSamples: number, sr = 48000, amp = 0.15): Float32Arra
   return x;
 }
 
-describe('CleanSpeechGuard', () => {
-  it('protects clean speech with pauses even when neural wet output falsely mutes syllable bursts', () => {
+describe('CleanSpeechGuard (repair-only)', () => {
+  it('repairs collapsed loud speech syllables in clean speech with silent pauses', () => {
     const sr = 48000;
     const n = sr * 3; // 3 s
     const dry = makeCleanSpeechPattern(n, sr, 0.25);
-    // Simulate realistic false muting by DPDFNet (wet is zeroed for 80 ms on every syllable onset)
     const wet = new Float32Array(dry);
     const period = Math.round(0.36 * sr);
     const muteSamples = Math.round(0.08 * sr);
     for (let i = 0; i < n; i++) {
-      if (i % period < muteSamples) {
+      // Collapse 80 ms in the middle of each syllable (loud active region)
+      const pos = i % period;
+      if (pos >= Math.round(0.06 * sr) && pos < Math.round(0.06 * sr) + muteSamples) {
         wet[i] = 0;
       }
     }
 
     const guard = new CleanSpeechGuard(sr);
-    const { out, gates } = runGuardOverBlocks(guard, dry, wet, sr);
+    const { out } = runGuardOverSamples(guard, dry, wet, sr);
 
-    const steadyGates = gates.slice(40);
-    const maxGate = Math.max(...steadyGates);
-    expect(maxGate).toBeLessThan(0.05);
-
+    // After initial 500 ms context warmup, collapsed syllable cores are repaired (~dry within 0.02)
     let maxErr = 0;
-    for (let i = Math.round(sr * 0.5); i < n; i++) {
-      maxErr = Math.max(maxErr, Math.abs(out[i] - dry[i]));
+    for (let i = Math.round(sr * 0.6); i < n; i++) {
+      const pos = i % period;
+      // Check middle of the collapsed region (after 10 ms hop boundary)
+      if (pos >= Math.round(0.08 * sr) && pos < Math.round(0.13 * sr)) {
+        maxErr = Math.max(maxErr, Math.abs(out[i] - dry[i]));
+      }
     }
-    expect(maxErr).toBeLessThan(0.01);
+    expect(maxErr).toBeLessThan(0.02);
   });
 
-  it('opens musicGate to 1.0 within <= 200 ms on continuous music', () => {
+  it('keeps guard gain at 1.0 on continuous music so music stays 100% removed', () => {
     const sr = 48000;
     const n = sr * 2;
     const dry = makeMusicBed(n, sr, 0.18);
     const wet = new Float32Array(n); // music fully suppressed
 
     const guard = new CleanSpeechGuard(sr);
-    const { gates } = runGuardOverBlocks(guard, dry, wet, sr);
+    const { gates } = runGuardOverSamples(guard, dry, wet, sr);
 
-    // At 20 hops (~200 ms), musicGate must already be 1.0
-    expect(gates[19]).toBe(1.0);
-    expect(gates[gates.length - 1]).toBe(1.0);
+    expect(Math.min(...gates)).toBe(1.0);
   });
 
-  it('opens and stays open on mixed speech + continuous music bed', () => {
+  it('keeps guard gain >= 0.95 in pauses on speech + quiet music bed (~20 dB below speech)', () => {
     const sr = 48000;
     const n = sr * 3;
-    const speech = makeCleanSpeechPattern(n, sr, 0.2);
-    const music = makeMusicBed(n, sr, 0.14);
+    const speech = makeCleanSpeechPattern(n, sr, 0.25);
+    const quietMusic = makeMusicBed(n, sr, 0.025); // ~20 dB below speech
+    const dry = new Float32Array(n);
+    for (let i = 0; i < n; i++) dry[i] = speech[i] + quietMusic[i];
+
+    // Wet = clean speech only (quiet music removed)
+    const guard = new CleanSpeechGuard(sr);
+    const { out, gates } = runGuardOverSamples(guard, dry, speech, sr);
+
+    const minGate = Math.min(...gates);
+    expect(minGate).toBeGreaterThanOrEqual(0.95);
+
+    // Verify quiet music in pauses remains removed (out == 0 in pauses)
+    const period = Math.round(0.36 * sr);
+    const active = Math.round(0.22 * sr);
+    let maxPauseLeak = 0;
+    for (let i = Math.round(sr * 0.5); i < n; i++) {
+      if (i % period >= active + Math.round(0.02 * sr)) {
+        maxPauseLeak = Math.max(maxPauseLeak, Math.abs(out[i]));
+      }
+    }
+    expect(maxPauseLeak).toBeLessThan(1e-4);
+  });
+
+  it('keeps music removed on mixed speech + 0 dB music bed', () => {
+    const sr = 48000;
+    const n = sr * 3;
+    const speech = makeCleanSpeechPattern(n, sr, 0.20);
+    const music = makeMusicBed(n, sr, 0.15);
     const dry = new Float32Array(n);
     for (let i = 0; i < n; i++) dry[i] = speech[i] + music[i];
 
     const guard = new CleanSpeechGuard(sr);
-    const { gates } = runGuardOverBlocks(guard, dry, speech, sr);
+    const { gates } = runGuardOverSamples(guard, dry, speech, sr);
 
-    const steadyGates = gates.slice(40);
-    const minSteady = Math.min(...steadyGates);
-    expect(minSteady).toBeGreaterThan(0.95);
-  });
-
-  it('recovers back to clean-speech protection after a music segment ends', () => {
-    const sr = 48000;
-    const seg = sr * 2;
-    const clean1 = makeCleanSpeechPattern(seg, sr, 0.25);
-    const music = makeMusicBed(seg, sr, 0.20);
-    const clean2 = makeCleanSpeechPattern(seg, sr, 0.25);
-
-    const dry = new Float32Array(seg * 3);
-    dry.set(clean1, 0);
-    dry.set(music, seg);
-    dry.set(clean2, seg * 2);
-
-    // Simulate post-music poisoning where wet mutes first ~1s of clean2 as well as music
-    const wet = new Float32Array(seg * 3);
-    wet.set(clean1, 0);
-    wet.set(clean2.subarray(sr), seg * 2 + sr);
-
-    const guard = new CleanSpeechGuard(sr);
-    const { gates } = runGuardOverBlocks(guard, dry, wet, sr);
-
-    // During clean1 (hops 0..199): stays closed
-    expect(Math.max(...gates.slice(0, 195))).toBeLessThan(0.05);
-    // During music (hops 200..399): opens to 1.0
-    expect(gates[240]).toBe(1.0);
-    // During clean2 after recovery + 200ms release (hops >= 530): closes back down < 0.05
-    expect(Math.max(...gates.slice(530))).toBeLessThan(0.05);
+    expect(Math.min(...gates)).toBeGreaterThanOrEqual(0.95);
   });
 
   it('is scale-invariant across 0.1x and 1.0x volume levels', () => {
     const sr = 48000;
     const n = sr * 2;
+    const period = Math.round(0.36 * sr);
 
     const quietSpeech = makeCleanSpeechPattern(n, sr, 0.025);
     const quietWet = new Float32Array(quietSpeech);
-    const period = Math.round(0.36 * sr);
-    const muteSamples = Math.round(0.08 * sr);
     for (let i = 0; i < n; i++) {
-      if (i % period < muteSamples) quietWet[i] = 0;
+      const pos = i % period;
+      if (pos >= Math.round(0.06 * sr) && pos < Math.round(0.14 * sr)) quietWet[i] = 0;
     }
     const guardQuietSpeech = new CleanSpeechGuard(sr);
-    const resSpeech = runGuardOverBlocks(guardQuietSpeech, quietSpeech, quietWet, sr);
-    expect(Math.max(...resSpeech.gates.slice(40))).toBeLessThan(0.05);
+    const resSpeech = runGuardOverSamples(guardQuietSpeech, quietSpeech, quietWet, sr);
+    let maxErr = 0;
+    for (let i = Math.round(sr * 0.6); i < n; i++) {
+      const pos = i % period;
+      if (pos >= Math.round(0.08 * sr) && pos < Math.round(0.13 * sr)) {
+        maxErr = Math.max(maxErr, Math.abs(resSpeech.out[i] - quietSpeech[i]));
+      }
+    }
+    expect(maxErr).toBeLessThan(0.005);
 
     const quietMusic = makeMusicBed(n, sr, 0.03);
     const guardQuietMusic = new CleanSpeechGuard(sr);
-    const resMusic = runGuardOverBlocks(guardQuietMusic, quietMusic, new Float32Array(n), sr);
-    expect(resMusic.gates[25]).toBe(1.0);
+    const resMusic = runGuardOverSamples(guardQuietMusic, quietMusic, new Float32Array(n), sr);
+    expect(Math.min(...resMusic.gates)).toBe(1.0);
   });
 
   it('integrates with DelayCompensatedMixer at 44.1 kHz and 48 kHz while preserving Instant Bypass', () => {

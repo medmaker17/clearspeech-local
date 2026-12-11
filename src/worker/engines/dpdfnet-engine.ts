@@ -8,6 +8,7 @@ export type { DpdfNetMeta };
 export type DpdfNetVariant = 'dpdfnet_hr' | 'dpdfnet8_hr';
 
 const AGC_TARGET_RMS = 0.09;
+const AGC_ACTIVATE_ENV = 0.05;
 const AGC_MIN_ENV = 0.012;
 const AGC_MAX_GAIN = 6.0;
 const AGC_DELAY_HOPS = 5; // Matches algorithmicDelaySamples = 2400 (5 * 480)
@@ -169,7 +170,10 @@ export class DpdfNetEngine implements StreamingAudioEngine {
       ch.quietHops = 0;
     }
 
-    const g = Math.max(1.0, Math.min(AGC_MAX_GAIN, AGC_TARGET_RMS / Math.max(ch.agcEnv, AGC_MIN_ENV)));
+    const g =
+      ch.agcEnv < AGC_ACTIVATE_ENV
+        ? Math.max(1.0, Math.min(AGC_MAX_GAIN, AGC_TARGET_RMS / Math.max(ch.agcEnv, AGC_MIN_ENV)))
+        : 1.0;
     for (let i = 0; i < 480; i++) {
       this.scaledHop[i] = hopIn[i] * g;
     }

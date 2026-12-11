@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ClearSpeech Local Mobile — كلام واضح",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Mobile (Android) edition: reduces background music from HTML5 video audio locally on-device with zero servers.",
   "action": {
     "default_popup": "popup.html",

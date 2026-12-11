@@ -115,7 +115,7 @@ const controlPageHTML = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>ClearSpeech Local Native (v0.2.2)</title>
+<title>ClearSpeech Local Native (v0.2.3)</title>
 <style>
   body{margin:0;background:#0b1220;color:#e6edf7;font-family:system-ui,sans-serif;display:flex;justify-content:center;padding:24px}
   .card{width:100%;max-width:460px;background:#111b2e;border:1px solid #24334d;border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:14px}

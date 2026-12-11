@@ -1,11 +1,14 @@
 /**
- * Zero-allocation, causal, scale-invariant Clean-Speech Guard.
+ * Zero-allocation, causal, scale-invariant Repair-Only Clean-Speech Guard.
  *
- * Detects whether the delayed input audio contains a continuous background bed
- * (music/noise) vs. clean speech with natural inter-word pauses. When no
- * continuous background bed is present, `musicGate` stays near 0 so false
- * speech dropouts from neural suppression models are seamlessly replaced with
- * the time-aligned original speech.
+ * Unlike whole-output gating, this guard keeps the output wet (music removed)
+ * by default (`guardGain = 1.0`) and ONLY restores time-aligned dry audio in
+ * loud, speech-active frames where the neural model has falsely collapsed the
+ * voice (`relEx > 0.10 && frameRatio > 0.50`) inside a verified clean-speech
+ * context (`!continuousMusicOnset && !steadyMusicBed && noBed`).
+ *
+ * Pauses and quiet frames are never repaired, so quiet background music beds
+ * remain removed while clean-speech syllable dropouts are restored.
  *
  * All buffers are pre-allocated for real-time AudioWorklet execution.
  */
@@ -69,9 +72,10 @@ export class CleanSpeechGuard {
   private fEr = 0;
 
   private activeEx = 0.05;
-  private musicGate = 0.0;
-  private currentGate = 0.0;
-  private gateStep = 0.0;
+  private cleanContext = 0.0;
+  private repair = 0.0;
+  private currentGuardGain = 1.0;
+  private guardStep = 0.0;
 
   private hopsSinceQuiet = 0;
   private consecMusic = 0;
@@ -93,16 +97,21 @@ export class CleanSpeechGuard {
     this.iEr = 0;
     this.fEr = 0;
     this.activeEx = 0.05;
-    this.musicGate = 0.0;
-    this.currentGate = 0.0;
-    this.gateStep = 0.0;
+    this.cleanContext = 0.0;
+    this.repair = 0.0;
+    this.currentGuardGain = 1.0;
+    this.guardStep = 0.0;
     this.hopsSinceQuiet = 0;
     this.consecMusic = 0;
     this.consecStrong = 0;
   }
 
+  /**
+   * Returns the guard's wet fraction in [0, 1] (`1.0` = fully wet/processing,
+   * `< 1.0` = repairing a collapsed speech frame toward dry).
+   */
   getGate(): number {
-    return this.musicGate;
+    return 1.0 - this.repair;
   }
 
   stepSample(dL: number, dR: number, wL: number, wR: number): number {
@@ -111,12 +120,12 @@ export class CleanSpeechGuard {
     const rR = dR - wR;
     this.sumRSq += 0.5 * (rL * rL + rR * rR);
 
-    this.currentGate = clamp01(this.currentGate + this.gateStep);
+    this.currentGuardGain = clamp01(this.currentGuardGain + this.guardStep);
     this.sampleCount += 1;
     if (this.sampleCount >= this.hopSamples) {
       this.updateHop();
     }
-    return this.currentGate;
+    return this.currentGuardGain;
   }
 
   private updateHop(): void {
@@ -127,10 +136,15 @@ export class CleanSpeechGuard {
     this.sumRSq = 0;
     this.sampleCount = 0;
 
-    if (ex > 1e-4) {
-      const a = ex > this.activeEx ? 0.10 : 0.008;
-      this.activeEx = (1 - a) * this.activeEx + a * ex;
+    if (ex <= 1e-4) {
+      // Digital silence / delay-line warmup: keep context neutral so music onset isn't leaked
+      this.repair = Math.max(0.0, this.repair - 1.0 / 6.0);
+      this.guardStep = (1.0 - this.repair - this.currentGuardGain) / this.hopSamples;
+      return;
     }
+
+    const a = ex > this.activeEx ? 0.10 : 0.008;
+    this.activeEx = (1 - a) * this.activeEx + a * ex;
 
     const relEx = ex / (this.activeEx + 1e-5);
     const relEr = er / (this.activeEx + 1e-5);
@@ -171,25 +185,24 @@ export class CleanSpeechGuard {
     const continuousMusicOnset =
       strongOnset || (this.hopsSinceQuiet >= 20 && this.consecMusic >= 16 && p25Er > 0.08);
     const steadyMusicBed = p15Ex >= 0.095 && (p25Er > 0.10 || p50Ratio > 0.42);
-    const cleanSpeechPauses = p15Ex < 0.075 && this.hopsSinceQuiet < 45;
+    const noBed = p15Ex < 0.075 || (p25Er < 0.07 && p50Ratio < 0.35);
 
-    let target: number;
-    if (cleanSpeechPauses && !continuousMusicOnset) {
-      target = 0.0;
-    } else if (steadyMusicBed || continuousMusicOnset) {
-      target = 1.0;
-    } else if (p25Er < 0.07 && p50Ratio < 0.35) {
-      target = 0.0;
+    const isClean = !continuousMusicOnset && !steadyMusicBed && noBed;
+    if (isClean) {
+      this.cleanContext = Math.min(1.0, this.cleanContext + 0.10);
     } else {
-      target = clamp01((p15Ex - 0.075) / 0.03) * clamp01((p25Er - 0.06) / 0.08);
+      this.cleanContext = Math.max(0.0, this.cleanContext - 0.10);
     }
 
-    if (target > this.musicGate) {
-      this.musicGate = Math.min(target, this.musicGate + 0.30);
+    const isCollapse = relEx > 0.10 && frameRatio > 0.50;
+    const targetRepair = isCollapse ? this.cleanContext : 0.0;
+    if (targetRepair > this.repair) {
+      this.repair = targetRepair; // fast 1-hop (10 ms) attack
     } else {
-      this.musicGate = Math.max(target, this.musicGate - 0.05);
+      this.repair = Math.max(targetRepair, this.repair - 1.0 / 6.0); // ~60 ms release
     }
 
-    this.gateStep = (this.musicGate - this.currentGate) / this.hopSamples;
+    const targetGuardGain = 1.0 - this.repair;
+    this.guardStep = (targetGuardGain - this.currentGuardGain) / this.hopSamples;
   }
 }

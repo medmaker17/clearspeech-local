@@ -7,35 +7,35 @@
       "graphId": 1,
       "statsSeq": 3,
       "totalHops": 138,
-      "rtf": 0.4607,
+      "rtf": 0.4659,
       "measuredLatencyMs": 82,
-      "inputRms": 0.1702,
-      "outputRms": 0.0969,
-      "diffRms": 0.113,
+      "inputRms": 0.1688,
+      "outputRms": 0.0929,
+      "diffRms": 0.1118,
       "underruns": 0,
       "heapMb": 2.9
     },
     "fastenhancer": {
       "graphId": 2,
       "statsSeq": 2,
-      "totalHops": 73,
-      "rtf": 0.2788,
+      "totalHops": 72,
+      "rtf": 0.2868,
       "measuredLatencyMs": 42.7,
-      "inputRms": 0.1523,
-      "outputRms": 0.1096,
-      "diffRms": 0.0929,
+      "inputRms": 0.1529,
+      "outputRms": 0.1089,
+      "diffRms": 0.0933,
       "underruns": 0,
-      "heapMb": 3.3
+      "heapMb": 2.6
     },
     "stemgen_rt": {
       "graphId": 3,
       "statsSeq": 2,
-      "totalHops": 203,
-      "rtf": 0.3561,
-      "measuredLatencyMs": 43.5,
-      "inputRms": 0.1357,
-      "outputRms": 0.1152,
-      "diffRms": 0.0726,
+      "totalHops": 205,
+      "rtf": 0.3774,
+      "measuredLatencyMs": 46.4,
+      "inputRms": 0.1354,
+      "outputRms": 0.0974,
+      "diffRms": 0.08,
       "underruns": 0,
       "heapMb": 2.9
     }
@@ -46,16 +46,16 @@
     "ncConsentGateBlocked": true,
     "ncConsentAccepted": true,
     "instantBypassAudioVerified": {
-      "outputRms": 0.1274,
+      "outputRms": 0.1257,
       "diffRms": 0,
-      "preservedLatencyMs": 43.5
+      "preservedLatencyMs": 46.4
     },
     "dryWetMix50": true,
     "webgpuCardUnlocked": true,
     "webgpuAutoFallbackVerified": {
       "stemgenActiveBackend": "wasm",
       "dpdfnetActiveBackend": "wasm",
-      "fallbackReason": "WebGPU too slow for real-time (RTF 1.44) vs WASM SIMD (RTF 0.26); automatically using WASM SIMD"
+      "fallbackReason": "WebGPU too slow for real-time (RTF 1.67) vs WASM SIMD (RTF 0.28); automatically using WASM SIMD"
     },
     "tabPinningAcrossSwitch": true,
     "sameOriginSpaAndFullNav": true,
@@ -66,7 +66,7 @@
     "failedSwitchRollbackPreservesAudio": {
       "keptModel": "dpdfnet_hr",
       "error": "STEMGEN_WEIGHTS_NOT_FOUND",
-      "outputRms": 0.0553
+      "outputRms": 0.189
     }
   },
   "extensionId": "icahbmgefneihmagiochchmnneigeeob"

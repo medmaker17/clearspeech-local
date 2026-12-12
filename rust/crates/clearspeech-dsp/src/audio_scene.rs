@@ -591,7 +591,10 @@ impl AudioSceneEngine {
         }
 
         self.sfx_arbiter.step_sample(d_l, d_r, w_l, w_r);
-        let sfx_veto_now = self.sfx_arbiter.verdict() == ConsensusVerdict::SfxVetoRestore;
+        let sfx_veto_now = matches!(
+            self.sfx_arbiter.verdict(),
+            ConsensusVerdict::SfxVetoRestore | ConsensusVerdict::SfxMusicNegotiating
+        );
 
         self.sub_count += 1;
         if self.sub_count >= self.sub_hop_samples {
@@ -817,29 +820,26 @@ impl AudioSceneEngine {
                     self.clean_ctx = 0.0;
                     self.repair = 0.0;
                 }
-            } else if sfx_veto && self.passthrough > 0.05 {
-                // Preserve CleanSpeechPassthrough during SFX veto.
             } else if self.passthrough > 0.05
                 && is_clean
                 && p25_er < 0.044
                 && p50_ratio < 0.22
-                && music_bed < 0.15
+                && music_bed < 0.25
             {
                 self.passthrough = (self.passthrough + 0.08).min(1.0);
             } else if is_clean
                 && !quiet_bed
-                && !sfx_veto
-                && music_bed < 0.15
+                && music_bed < 0.25
                 && self.clean_ctx >= 0.85
                 && self.f_ex >= 45
                 && p25_er < 0.044
                 && p50_ratio < 0.22
             {
                 self.clean_hold = (self.clean_hold + 1).min(200);
-                if self.clean_hold >= 22 {
+                if self.clean_hold >= 18 {
                     self.passthrough = (self.passthrough + 0.08).min(1.0);
                 }
-            } else {
+            } else if !sfx_veto {
                 self.clean_hold = self.clean_hold.saturating_sub(2);
                 self.passthrough = (self.passthrough - 0.10).max(0.0);
             }

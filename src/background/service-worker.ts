@@ -321,6 +321,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'PAGE_TOGGLE_CAPTURE') {
+      const tab = sender.tab;
+      if (!tab?.id) {
+        sendResponse({ ok: false, error: 'NO_ACTIVE_TAB' });
+        return;
+      }
+      if (state.active && state.capturedTabId === tab.id) {
+        await stopCapture('page_button_stopped');
+        sendResponse({ ok: true, active: false, state });
+        return;
+      }
+      const res = await startCaptureOnTab(tab);
+      sendResponse({ ...res, active: res.ok, state });
+      return;
+    }
+
+    if (msg.type === 'OPEN_PREPARE_URL' && typeof msg.url === 'string') {
+      const url = chrome.runtime.getURL(`prepare.html?url=${encodeURIComponent(msg.url)}`);
+      await chrome.tabs.create({ url });
+      sendResponse({ ok: true });
+      return;
+    }
+
     if (msg.type === 'MOVE_CAPTURE') {
       const activeTab = await getTargetNormalTab();
       if (!activeTab) {

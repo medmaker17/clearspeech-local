@@ -64,6 +64,7 @@ function medianSlice(
 export class SfxArbiter {
   private readonly sampleRate: number;
   private readonly hopSamples: number;
+  private readonly subHopSamples: number;
   private readonly winLen: number;
 
   private readonly fft = new Fft512();
@@ -72,6 +73,8 @@ export class SfxArbiter {
   private readonly rWin = new Float32Array(FFT_SIZE);
   private readonly specRi = new Float32Array(257 * 2);
   private readonly power = new Float32Array(129);
+  private readonly prevMag = new Float64Array(129);
+  private hasPrevMag = false;
   private readonly medScratch = new Float32Array(8);
   private readonly resDecBuf = new Float32Array(DEC_CAP);
   private readonly dutyRing = new Uint8Array(DUTY_WIN);
@@ -82,12 +85,19 @@ export class SfxArbiter {
   private sumRSq = 0;
   private maxAbsR = 0;
 
+  private subCount = 0;
+  private subSumXSq = 0;
+  private subSumRSq = 0;
+  private subMaxAbsR = 0;
+  private sfxHoldSub = 0;
+  private warmupHops = 0;
+
   private dutyIdx = 0;
   private dutyLen = 0;
   private dutySum = 0;
   private burstHops = 0;
 
-  private erBgEma = 0.005;
+  private erBgEma = 0.004;
   private acEma = 0;
   private entEma = 0.5;
   private tonalEma = 0;
@@ -101,6 +111,7 @@ export class SfxArbiter {
   constructor(sampleRate = 48000) {
     this.sampleRate = Math.max(8000, Math.round(sampleRate));
     this.hopSamples = Math.max(128, Math.round(this.sampleRate * 0.01));
+    this.subHopSamples = Math.max(32, Math.floor(this.hopSamples / 4));
     this.winLen = Math.min(FFT_SIZE, this.hopSamples);
     this.hannWin = new Float32Array(this.winLen);
     for (let i = 0; i < this.winLen; i++) {
@@ -113,6 +124,8 @@ export class SfxArbiter {
     this.rWin.fill(0);
     this.specRi.fill(0);
     this.power.fill(0);
+    this.prevMag.fill(0);
+    this.hasPrevMag = false;
     this.resDecBuf.fill(0);
     this.dutyRing.fill(0);
     this.sampleCount = 0;
@@ -120,11 +133,17 @@ export class SfxArbiter {
     this.sumXSq = 0;
     this.sumRSq = 0;
     this.maxAbsR = 0;
+    this.subCount = 0;
+    this.subSumXSq = 0;
+    this.subSumRSq = 0;
+    this.subMaxAbsR = 0;
+    this.sfxHoldSub = 0;
+    this.warmupHops = 0;
     this.dutyIdx = 0;
     this.dutyLen = 0;
     this.dutySum = 0;
     this.burstHops = 0;
-    this.erBgEma = 0.005;
+    this.erBgEma = 0.004;
     this.acEma = 0;
     this.entEma = 0.5;
     this.tonalEma = 0;
@@ -172,8 +191,11 @@ export class SfxArbiter {
 
     this.sumXSq += d * d;
     this.sumRSq += r * r;
+    this.subSumXSq += d * d;
+    this.subSumRSq += r * r;
     const ar = Math.abs(r);
     if (ar > this.maxAbsR) this.maxAbsR = ar;
+    if (ar > this.subMaxAbsR) this.subMaxAbsR = ar;
 
     if (this.sampleCount < FFT_SIZE) {
       this.rHop[this.sampleCount] = r;
@@ -181,6 +203,44 @@ export class SfxArbiter {
     if (this.sampleCount % 4 === 0 && this.decLen < DEC_CAP) {
       this.resDecBuf[this.decLen] = Math.fround(r);
       this.decLen += 1;
+    }
+
+    this.subCount += 1;
+    if (this.subCount >= this.subHopSamples) {
+      const nSub = this.subCount;
+      const sEx = Math.sqrt(this.subSumXSq / nSub + 1e-12);
+      const sEr = Math.sqrt(this.subSumRSq / nSub + 1e-12);
+      const sRf = sEr / (sEx + 1e-5);
+      const sJump = sEr / (this.erBgEma + 0.005);
+      const sCrest = this.subMaxAbsR / (sEr + 1e-6);
+      this.subSumXSq = 0;
+      this.subSumRSq = 0;
+      this.subMaxAbsR = 0;
+      this.subCount = 0;
+
+      if (
+        this.warmupHops >= 3 &&
+        sEr >= 0.0055 &&
+        sRf >= 0.24 &&
+        sCrest >= 2.35 &&
+        sJump >= 2.1
+      ) {
+        if (this.musicBed < 0.55) {
+          this.sfxRestore = Math.max(this.sfxRestore, 0.92);
+          this.sfxHoldSub = 2;
+          if (this.verdict !== 'sfx_veto_restore') {
+            this.sfxProtectedCount += 1;
+          }
+          this.prevVerdict = this.verdict;
+          this.verdict = 'sfx_veto_restore';
+        } else if (sCrest >= 2.75 && sJump >= 2.4) {
+          const excess = clampRange((sEr - this.erBgEma) / (sEr + 1e-6), 0.0, 0.90);
+          this.sfxRestore = Math.max(this.sfxRestore, excess);
+          this.sfxHoldSub = 2;
+          this.prevVerdict = this.verdict;
+          this.verdict = 'sfx_music_negotiating';
+        }
+      }
     }
 
     this.sampleCount += 1;
@@ -228,12 +288,22 @@ export class SfxArbiter {
 
     // Quiet hop: decay music bed and release restore
     if (ex <= 1e-4 || er < 0.003) {
+      if (ex <= 1e-4) {
+        this.warmupHops = 0;
+      }
       this.musicBed = Math.max(0, this.musicBed - 0.03);
+      this.acEma *= 0.93;
+      this.tonalEma *= 0.93;
+      this.hasPrevMag = false;
       this.pushDuty(0);
       this.burstHops = 0;
       this.prevVerdict = this.verdict;
       this.verdict = 'music_wins';
-      this.sfxRestore = Math.max(0, this.sfxRestore - 0.30);
+      if (this.sfxHoldSub > 0) {
+        this.sfxHoldSub -= 1;
+      } else {
+        this.sfxRestore = Math.max(0, this.sfxRestore - 0.30);
+      }
       return;
     }
 
@@ -256,6 +326,27 @@ export class SfxArbiter {
         totE += pk;
       }
     }
+
+    let fluxNum = 0;
+    let magSum = 0;
+    let dotP = 0;
+    let normCur = 0;
+    let normPrev = 0;
+    for (let k = 1; k <= 127; k++) {
+      const m = Math.sqrt(this.power[k]);
+      magSum += m;
+      normCur += m * m;
+      if (this.hasPrevMag) {
+        const pm = this.prevMag[k];
+        if (m > pm) fluxNum += m - pm;
+        dotP += m * pm;
+        normPrev += pm * pm;
+      }
+      this.prevMag[k] = m;
+    }
+    const flux = this.hasPrevMag ? fluxNum / (magSum + 1e-6) : 0;
+    const specCorr = this.hasPrevMag ? dotP / (Math.sqrt(normCur * normPrev) + 1e-9) : 0;
+    this.hasPrevMag = true;
 
     // 2. True Narrowband Tonal Peak Ratio
     let tonalSum = 0;
@@ -294,7 +385,7 @@ export class SfxArbiter {
     const acR = this.computeAutocorr(decLen);
 
     // 5. Rolling 80-hop duty, burst_hops, slow er_bg_ema
-    const sigRes = er >= 0.008 && rf >= 0.28;
+    const sigRes = er >= 0.0055 && rf >= 0.24;
     this.pushDuty(sigRes ? 1 : 0);
     const duty = this.dutyLen > 0 ? this.dutySum / this.dutyLen : 0;
     if (sigRes) {
@@ -303,25 +394,28 @@ export class SfxArbiter {
       this.burstHops = 0;
     }
 
-    const jump = er / (this.erBgEma + 0.008);
-    if (jump < 1.9) {
+    const jump = er / (this.erBgEma + 0.005);
+    if (jump < 1.8) {
       this.erBgEma = 0.90 * this.erBgEma + 0.10 * er;
     } else {
       this.erBgEma = 0.985 * this.erBgEma + 0.015 * er;
     }
 
-    this.acEma = 0.85 * this.acEma + 0.15 * acR;
-    this.entEma = 0.85 * this.entEma + 0.15 * ent;
-    this.tonalEma = 0.85 * this.tonalEma + 0.15 * tonal;
+    this.acEma = 0.80 * this.acEma + 0.20 * acR;
+    this.entEma = 0.80 * this.entEma + 0.20 * ent;
+    this.tonalEma = 0.80 * this.tonalEma + 0.20 * tonal;
+    this.warmupHops = Math.min(10, this.warmupHops + 1);
 
     // 6. Engine 1: MusicEngine
     const musicFrame =
-      (acR >= 0.56 && ent <= 0.54 && crest < 3.1) ||
-      (tonal >= 0.24 && ent <= 0.58) ||
-      (this.acEma >= 0.62 && this.entEma <= 0.50 && duty > 0.55);
+      sigRes &&
+      rf >= 0.35 &&
+      ((acR >= 0.56 && ent <= 0.53 && crest < 3.1) ||
+        (tonal >= 0.22 && ent <= 0.56) ||
+        (this.acEma >= 0.62 && this.entEma <= 0.50 && duty > 0.55));
 
     if (musicFrame) {
-      const delta = acR >= 0.65 || tonal >= 0.35 ? 0.14 : 0.07;
+      const delta = acR >= 0.65 || tonal >= 0.32 ? 0.16 : 0.08;
       this.musicBed = Math.min(1.0, this.musicBed + delta);
     } else {
       this.musicBed = Math.max(0.0, this.musicBed - 0.08);
@@ -329,35 +423,44 @@ export class SfxArbiter {
 
     // 7. Engine 2: SfxEngine
     const broadbandSfx =
-      (ent >= 0.56 && acR <= 0.50 && tonal < 0.22) ||
-      (ent >= 0.66 && tonal < 0.25);
-    const impulsiveSfx =
-      tonal < 0.14 &&
-      this.tonalEma < 0.16 &&
-      this.burstHops <= 32 &&
-      duty < 0.55 &&
-      (jump > 2.0 || crest > 2.45);
+      sigRes &&
+      ((ent >= 0.52 && acR <= 0.50 && tonal < 0.22) ||
+        (ent >= 0.63 && tonal < 0.25));
+    const isolatedResonantTransient =
+      this.dutyLen >= 25 && duty < 0.22 && crest >= 2.35 && jump >= 2.0;
+    const transientSfx =
+      sigRes &&
+      (jump >= 1.80 || crest >= 2.35 || flux >= 0.36) &&
+      (tonal < 0.28 || specCorr < 0.68 || isolatedResonantTransient) &&
+      (!musicFrame || isolatedResonantTransient);
+    const unsteadyNonmusic =
+      sigRes &&
+      !musicFrame &&
+      duty < 0.65 &&
+      this.tonalEma < 0.18 &&
+      this.acEma < 0.54 &&
+      ent >= 0.45;
 
     // 8. Consensus Arbiter
     let nextVerdict: ConsensusVerdict = 'music_wins';
     let targetRestore = 0.0;
 
-    if (er >= 0.008 && rf >= 0.25) {
-      if (broadbandSfx && this.musicBed < 0.55) {
-        nextVerdict = 'sfx_veto_restore';
-        targetRestore = 0.94;
-      } else if (impulsiveSfx && this.musicBed < 0.45) {
-        nextVerdict = 'sfx_veto_restore';
-        targetRestore = 0.92;
-      } else if (
-        this.musicBed >= 0.55 &&
-        broadbandSfx &&
-        crest >= 2.9 &&
-        jump >= 2.0
-      ) {
-        nextVerdict = 'sfx_music_negotiating';
-        targetRestore = clampRange((er - this.erBgEma) / (er + 1e-6), 0.0, 0.85);
-      }
+    if (
+      (broadbandSfx || transientSfx || unsteadyNonmusic) &&
+      ((this.musicBed < 0.55 && !musicFrame) ||
+        (this.musicBed < 0.75 && isolatedResonantTransient))
+    ) {
+      nextVerdict = 'sfx_veto_restore';
+      targetRestore = 0.94;
+    } else if (musicFrame) {
+      this.sfxHoldSub = 0;
+    } else if (
+      this.musicBed >= 0.55 &&
+      ((broadbandSfx && crest >= 2.65 && jump >= 2.0) ||
+        (jump >= 2.25 && (crest >= 2.75 || flux >= 0.42)))
+    ) {
+      nextVerdict = 'sfx_music_negotiating';
+      targetRestore = clampRange((er - this.erBgEma) / (er + 1e-6), 0.0, 0.90);
     }
 
     if (nextVerdict === 'sfx_veto_restore' && this.prevVerdict !== 'sfx_veto_restore') {
@@ -367,9 +470,11 @@ export class SfxArbiter {
     this.verdict = nextVerdict;
 
     if (targetRestore > this.sfxRestore) {
-      this.sfxRestore = Math.min(targetRestore, this.sfxRestore + 0.70);
+      this.sfxRestore = Math.min(targetRestore, this.sfxRestore + 0.85);
+    } else if (this.sfxHoldSub > 0) {
+      this.sfxHoldSub -= 1;
     } else {
-      this.sfxRestore = Math.max(targetRestore, this.sfxRestore - 0.30);
+      this.sfxRestore = Math.max(targetRestore, this.sfxRestore - 0.32);
     }
   }
 

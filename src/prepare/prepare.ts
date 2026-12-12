@@ -500,19 +500,77 @@ dropZone.addEventListener('drop', (e) => {
   if (f) void handleFile(f);
 });
 
+const STREAMING_PAGE_HOSTS = [
+  'youtube.com',
+  'youtu.be',
+  'twitch.tv',
+  'vimeo.com',
+  'tiktok.com',
+  'x.com',
+  'twitter.com',
+  'facebook.com',
+  'instagram.com',
+  'kick.com',
+];
+
+function isStreamingPageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    const isDirectMedia = /\.(mp4|webm|mkv|mp3|wav|m4a|ogg)(\?|$)/i.test(parsed.pathname);
+    if (isDirectMedia) return false;
+    return STREAMING_PAGE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+  } catch {
+    return false;
+  }
+}
+
+function showWebpageStreamHelp(): void {
+  errorBox.innerHTML = '';
+  const txt = document.createElement('div');
+  txt.textContent =
+    lang === 'ar'
+      ? 'روابط صفحات البث (مثل YouTube وTwitch) تستخدم بثاً مجزّأً (blob:) يمنع المتصفح تحميله من الرابط. استخدم المعالجة المباشرة على التبويب المفتوح أو اسحب ملف فيديو محلياً هنا:'
+      : 'Streaming page URLs (YouTube, Twitch, etc.) use MSE blob: streams that cannot be fetched by URL. Start live dual-engine processing on the active tab or drop a local video file here:';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent =
+    lang === 'ar' ? 'تشغيل المعالجة الحية على التبويب المفتوح' : 'Start Live Processing on Active Tab';
+  btn.style.cssText =
+    'margin-top:8px;background:#e2a03f;color:#1a1308;border:none;border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer;';
+  btn.onclick = () => {
+    void chrome.runtime.sendMessage({ type: 'START_CAPTURE' }).catch(() => {});
+  };
+  errorBox.appendChild(txt);
+  errorBox.appendChild(btn);
+  errorBox.hidden = false;
+}
+
+async function loadFromUrl(u: string): Promise<void> {
+  clearError();
+  if (isStreamingPageUrl(u)) {
+    showWebpageStreamHelp();
+    return;
+  }
+  try {
+    const resp = await fetch(u);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+      showWebpageStreamHelp();
+      return;
+    }
+    const buf = await resp.arrayBuffer();
+    await processMediaSource(u, buf);
+  } catch (err) {
+    showError(err instanceof Error ? err.message : String(err));
+  }
+}
+
 loadUrlBtn.addEventListener('click', () => {
   const u = urlInput.value.trim();
   if (!u) return;
-  void (async () => {
-    try {
-      const resp = await fetch(u);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const buf = await resp.arrayBuffer();
-      await processMediaSource(u, buf);
-    } catch (err) {
-      showError(err instanceof Error ? err.message : String(err));
-    }
-  })();
+  void loadFromUrl(u);
 });
 
 playBtn.addEventListener('click', () => {
@@ -569,3 +627,9 @@ downloadWavBtn.addEventListener('click', () => {
 
 langBtn.addEventListener('click', () => setLang(lang === 'ar' ? 'en' : 'ar'));
 setLang('ar');
+
+const initialUrl = new URLSearchParams(window.location.search).get('url');
+if (initialUrl) {
+  urlInput.value = initialUrl;
+  void loadFromUrl(initialUrl);
+}

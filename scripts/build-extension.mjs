@@ -97,6 +97,7 @@ await esbuild.build({
     offscreen: path.join(ROOT, 'src/offscreen/offscreen.ts'),
     popup: path.join(ROOT, 'src/popup/popup.ts'),
     prepare: path.join(ROOT, 'src/prepare/prepare.ts'),
+    'content/video-button': path.join(ROOT, 'src/content/video-button.ts'),
     'worklet/audio-bridge-processor': path.join(ROOT, 'src/worklet/audio-bridge-processor.ts'),
     'worker/inference-worker': path.join(ROOT, 'src/worker/inference-worker.ts'),
   },

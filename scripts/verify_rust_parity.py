@@ -562,9 +562,33 @@ def main() -> None:
             x = np.clip(0.14 * noise, -0.95, 0.95)
             return np.stack([x, x], axis=1)
 
+        def make_sfx_footsteps(n: int = 48000 * 3) -> np.ndarray:
+            x = np.zeros(n, dtype=np.float32)
+            for pos in range(18000, n - 3000, 21600):
+                t_f = np.arange(2880, dtype=np.float32) / 48000.0
+                step = rng.standard_normal(2880).astype(np.float32) * np.exp(-t_f * 35.0)
+                x[pos : pos + 2880] += 0.10 * step
+            return np.stack([x, x], axis=1)
+
+        def make_sfx_metallic(n: int = 48000 * 3) -> np.ndarray:
+            x = np.zeros(n, dtype=np.float32)
+            for pos in (22000, 66000, 108000):
+                dur = 7200
+                t_m = np.arange(dur, dtype=np.float32) / 48000.0
+                ring = (
+                    np.sin(2 * np.pi * 980 * t_m)
+                    + 0.6 * np.sin(2 * np.pi * 1540 * t_m)
+                    + 0.4 * np.sin(2 * np.pi * 2310 * t_m)
+                ) * np.exp(-t_m / 0.04)
+                crack = rng.standard_normal(dur).astype(np.float32) * np.exp(-t_m / 0.004) * 0.5
+                x[pos : pos + dur] += 0.25 * (ring + crack).astype(np.float32)
+            return np.stack([x, x], axis=1)
+
         sfx_cases = {
             "sfx_claps": make_sfx_claps(),
             "sfx_impacts": make_sfx_impacts(),
+            "sfx_footsteps": make_sfx_footsteps(),
+            "sfx_metallic": make_sfx_metallic(),
             "sfx_explosion": make_sfx_explosion(),
             "sfx_applause": make_sfx_applause(),
             "sfx_rain": make_sfx_rain(),

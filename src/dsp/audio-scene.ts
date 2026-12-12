@@ -375,7 +375,10 @@ export class AudioSceneEngine {
     this.subSumRSq += rSq;
 
     this.sfxArbiter.stepSample(dl, dr, wl, wr);
-    const isSfxVeto = this.smartScenesEnabled && this.sfxArbiter.getVerdict() === 'sfx_veto_restore';
+    const verdictNow = this.sfxArbiter.getVerdict();
+    const isSfxVeto =
+      this.smartScenesEnabled &&
+      (verdictNow === 'sfx_veto_restore' || verdictNow === 'sfx_music_negotiating');
 
     if (this.sampleCount % 4 === 0 && this.decLen < MONO_DEC_CAP) {
       this.monoDecBuf[this.decLen] = Math.fround(0.5 * (dl + dr));
@@ -591,31 +594,29 @@ export class AudioSceneEngine {
     const wasPass = this.passthrough > 0.25 || this.fastSubAttack;
 
     if (this.smartScenesEnabled) {
-      if (sfxVeto) {
-        // SfxVetoRestore: do NOT break CleanSpeechPassthrough
-      } else if (instantMusic) {
+      if (instantMusic) {
         this.cleanHold = 0;
         this.passthrough = 0.0;
         if (this.onsetHops >= 6) {
           this.cleanCtx = 0.0;
           this.repair = 0.0;
         }
-      } else if (this.passthrough > 0.05 && isClean && p25Er < 0.044 && p50Ratio < 0.22) {
+      } else if (this.passthrough > 0.05 && isClean && p25Er < 0.044 && p50Ratio < 0.22 && musicBed < 0.25) {
         this.passthrough = Math.min(1.0, this.passthrough + 0.08);
       } else if (
         isClean &&
         !quietBed &&
-        musicBed < 0.15 &&
+        musicBed < 0.25 &&
         this.cleanCtx >= 0.85 &&
         this.fEx >= 45 &&
         p25Er < 0.044 &&
         p50Ratio < 0.22
       ) {
         this.cleanHold = Math.min(200, this.cleanHold + 1);
-        if (this.cleanHold >= 22) {
+        if (this.cleanHold >= 18) {
           this.passthrough = Math.min(1.0, this.passthrough + 0.08);
         }
-      } else {
+      } else if (!sfxVeto) {
         this.cleanHold = Math.max(0, this.cleanHold - 2);
         this.passthrough = Math.max(0.0, this.passthrough - 0.10);
       }

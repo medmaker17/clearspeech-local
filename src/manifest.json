@@ -37,6 +37,13 @@
     "service_worker": "background.js",
     "type": "module"
   },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/video-button.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "permissions": [
     "tabCapture",
     "activeTab",

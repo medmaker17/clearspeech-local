@@ -12,11 +12,15 @@
  *   PeakLimiterActive, AutoFallbackWasm, DualMonoDedup / StereoSceneActive.
  */
 
+import { SfxArbiter } from './sfx-arbiter';
+
 const SHELL_GAPS = [57, 23, 10, 4, 1];
 const WIN_EX = 150;
 const WIN_ER = 40;
 const MONO_DEC_CAP = 128;
 export const SCENE_HISTORY_CAP = 6;
+
+export type ContentProfile = 'speech' | 'sfx_rich' | 'music_heavy' | 'balanced';
 
 export type AudioSceneStateId =
   | 'warmup_sync'
@@ -29,6 +33,8 @@ export type AudioSceneStateId =
   | 'speech_plus_music'
   | 'music_only_suppress'
   | 'post_music_tail'
+  | 'sfx_veto_restore'
+  | 'sfx_music_negotiating'
   | 'manual_bypass'
   | 'model_warm_switching'
   | 'underrun_recovery'
@@ -48,6 +54,8 @@ export const SCENE_LABELS_AR: Record<AudioSceneStateId, string> = {
   speech_plus_music: 'عزل نشط (كلام + موسيقى)',
   music_only_suppress: 'عزل موسيقى فقط',
   post_music_tail: 'انتهاء الموسيقى (تهدئة)',
+  sfx_veto_restore: 'حماية مؤثر صوتي',
+  sfx_music_negotiating: 'تفاهم المحركين (موسيقى + مؤثر)',
   manual_bypass: 'تجاوز يدوي (أصلي)',
   model_warm_switching: 'تبديل النموذج بسلاسة',
   underrun_recovery: 'تعافي من التقطع',
@@ -68,6 +76,8 @@ export const SCENE_LABELS_EN: Record<AudioSceneStateId, string> = {
   speech_plus_music: 'Active Separation (Speech + Music)',
   music_only_suppress: 'Music-Only Suppression',
   post_music_tail: 'Post-Music Cooldown',
+  sfx_veto_restore: 'SFX Protected (Veto)',
+  sfx_music_negotiating: 'Dual-Engine Arbitration',
   manual_bypass: 'Manual Bypass',
   model_warm_switching: 'Model Switching',
   underrun_recovery: 'Underrun Recovery',
@@ -95,6 +105,11 @@ export interface SceneTelemetry {
   p25Er: number;
   p50Ratio: number;
   smartScenesEnabled: boolean;
+  musicActivity: number;
+  sfxRestore: number;
+  speechActivity: number;
+  sfxProtectedCount: number;
+  contentProfile: ContentProfile;
   peakLimiterActive?: boolean;
   underrunActive?: boolean;
   history: SceneTransition[];
@@ -144,6 +159,7 @@ export class AudioSceneEngine {
   private readonly sampleRate: number;
   private readonly hopSamples: number;
   private readonly subHopSamples: number;
+  private readonly sfxArbiter: SfxArbiter;
   private smartScenesEnabled = true;
 
   private readonly exRing = new Float32Array(WIN_EX);
@@ -158,6 +174,7 @@ export class AudioSceneEngine {
   private sampleCount = 0;
   private sumXSq = 0;
   private sumRSq = 0;
+  private sumWSq = 0;
   private subCount = 0;
   private subSumXSq = 0;
   private subSumRSq = 0;
@@ -172,6 +189,11 @@ export class AudioSceneEngine {
   private repair = 0.0;
   private passthrough = 0.0;
   private currentGain = 1.0;
+
+  private speechActivity = 0.0;
+  private musicActivityAvg = 0.0;
+  private speechActivityAvg = 0.0;
+  private sfxActivityAvg = 0.0;
 
   private hopsSinceQuiet = 0;
   private consecMusic = 0;
@@ -200,6 +222,7 @@ export class AudioSceneEngine {
     this.sampleRate = Math.max(8000, Math.round(sampleRate));
     this.hopSamples = Math.max(128, Math.round(this.sampleRate * 0.01));
     this.subHopSamples = Math.max(32, Math.floor(this.hopSamples / 4));
+    this.sfxArbiter = new SfxArbiter(this.sampleRate);
   }
 
   setEnabled(enabled: boolean): void {
@@ -224,6 +247,7 @@ export class AudioSceneEngine {
     this.sampleCount = 0;
     this.sumXSq = 0;
     this.sumRSq = 0;
+    this.sumWSq = 0;
     this.subCount = 0;
     this.subSumXSq = 0;
     this.subSumRSq = 0;
@@ -236,6 +260,11 @@ export class AudioSceneEngine {
     this.repair = 0.0;
     this.passthrough = 0.0;
     this.currentGain = 1.0;
+    this.speechActivity = 0.0;
+    this.musicActivityAvg = 0.0;
+    this.speechActivityAvg = 0.0;
+    this.sfxActivityAvg = 0.0;
+    this.sfxArbiter.reset();
     this.hopsSinceQuiet = 0;
     this.consecMusic = 0;
     this.consecStrong = 0;
@@ -262,8 +291,25 @@ export class AudioSceneEngine {
     return this.currentGain;
   }
 
+  getSfxRestore(): number {
+    return this.smartScenesEnabled ? this.sfxArbiter.getRestore() : 0.0;
+  }
+
   getState(): AudioSceneStateId {
     return this.state;
+  }
+
+  private getContentProfile(): ContentProfile {
+    if (this.sfxActivityAvg > 0.12 || this.sfxArbiter.getSfxProtectedCount() >= 2 && this.musicActivityAvg < 0.35) {
+      return 'sfx_rich';
+    }
+    if (this.musicActivityAvg > 0.45) {
+      return 'music_heavy';
+    }
+    if (this.speechActivityAvg > 0.35 && this.musicActivityAvg < 0.20) {
+      return 'speech';
+    }
+    return 'balanced';
   }
 
   getTelemetry(): SceneTelemetry {
@@ -286,6 +332,11 @@ export class AudioSceneEngine {
       p25Er: this.lastP25Er,
       p50Ratio: this.lastP50Ratio,
       smartScenesEnabled: this.smartScenesEnabled,
+      musicActivity: this.sfxArbiter.getMusicActivity(),
+      sfxRestore: this.getSfxRestore(),
+      speechActivity: this.speechActivity,
+      sfxProtectedCount: this.sfxArbiter.getSfxProtectedCount(),
+      contentProfile: this.getContentProfile(),
       history: ordered,
     };
   }
@@ -312,14 +363,19 @@ export class AudioSceneEngine {
     const wr = sanitizeF32(wR);
 
     const xSq = 0.5 * (dl * dl + dr * dr);
+    const wSq = 0.5 * (wl * wl + wr * wr);
     const rl = dl - wl;
     const rr = dr - wr;
     const rSq = 0.5 * (rl * rl + rr * rr);
 
     this.sumXSq += xSq;
     this.sumRSq += rSq;
+    this.sumWSq += wSq;
     this.subSumXSq += xSq;
     this.subSumRSq += rSq;
+
+    this.sfxArbiter.stepSample(dl, dr, wl, wr);
+    const isSfxVeto = this.smartScenesEnabled && this.sfxArbiter.getVerdict() === 'sfx_veto_restore';
 
     if (this.sampleCount % 4 === 0 && this.decLen < MONO_DEC_CAP) {
       this.monoDecBuf[this.decLen] = Math.fround(0.5 * (dl + dr));
@@ -335,7 +391,7 @@ export class AudioSceneEngine {
       this.subSumRSq = 0;
       this.subCount = 0;
 
-      if (this.smartScenesEnabled && this.passthrough > 0.05) {
+      if (this.smartScenesEnabled && this.passthrough > 0.05 && !isSfxVeto) {
         const sRf = sEr / (sEx + 1e-5);
         const sRr = sEr / (this.activeEx + 1e-5);
         if (sEx > 0.008 && sRf > 0.85 && sRr > 0.30) {
@@ -401,12 +457,26 @@ export class AudioSceneEngine {
     const n = Math.max(1, this.sampleCount);
     const ex = Math.sqrt(this.sumXSq / n + 1e-12);
     const er = Math.sqrt(this.sumRSq / n + 1e-12);
+    const ew = Math.sqrt(this.sumWSq / n + 1e-12);
     this.elapsedMs += Math.floor((n * 1000) / this.sampleRate);
     this.sumXSq = 0;
     this.sumRSq = 0;
+    this.sumWSq = 0;
     this.sampleCount = 0;
     const decLen = this.decLen;
     this.decLen = 0;
+
+    const verdict = this.sfxArbiter.getVerdict();
+    const sfxVeto = this.smartScenesEnabled && verdict === 'sfx_veto_restore';
+    const sfxNegotiating = this.smartScenesEnabled && verdict === 'sfx_music_negotiating';
+    const musicBed = this.sfxArbiter.getMusicActivity();
+    const sfxRestore = this.getSfxRestore();
+
+    const instSpeech = clamp01((ew - 0.005) / 0.08);
+    this.speechActivity = 0.85 * this.speechActivity + 0.15 * instSpeech;
+    this.speechActivityAvg = 0.9983 * this.speechActivityAvg + 0.0017 * this.speechActivity;
+    this.musicActivityAvg = 0.9983 * this.musicActivityAvg + 0.0017 * musicBed;
+    this.sfxActivityAvg = 0.9983 * this.sfxActivityAvg + 0.0017 * sfxRestore;
 
     if (ex <= 1e-4) {
       this.silenceHops = Math.min(1000, this.silenceHops + 1);
@@ -453,15 +523,17 @@ export class AudioSceneEngine {
       this.consecStrong = 0;
     } else {
       this.hopsSinceQuiet += 1;
-      if ((rf > 0.60 && rr > 0.12) || (rf > 0.35 && rr > 0.18)) {
-        this.consecMusic = Math.min(30, this.consecMusic + 1);
-      } else {
-        this.consecMusic = Math.max(0, this.consecMusic - 3);
-      }
-      if (rf > 0.78 && rr > 0.25) {
-        this.consecStrong = Math.min(20, this.consecStrong + 1);
-      } else {
-        this.consecStrong = Math.max(0, this.consecStrong - 3);
+      if (!sfxVeto) {
+        if ((rf > 0.60 && rr > 0.12) || (rf > 0.35 && rr > 0.18)) {
+          this.consecMusic = Math.min(30, this.consecMusic + 1);
+        } else {
+          this.consecMusic = Math.max(0, this.consecMusic - 3);
+        }
+        if (rf > 0.78 && rr > 0.25) {
+          this.consecStrong = Math.min(20, this.consecStrong + 1);
+        } else {
+          this.consecStrong = Math.max(0, this.consecStrong - 3);
+        }
       }
     }
 
@@ -479,10 +551,12 @@ export class AudioSceneEngine {
     const quietBed = this.fEx >= 40 && p15Ex >= 0.095 && p25Er >= 0.042 && p50Ratio >= 0.18;
     const noBed = p15Ex < 0.075 || (p25Er < 0.07 && p50Ratio < 0.35);
 
-    if (ex > 0.005 && rf > 0.75 && rr > 0.22) {
-      this.onsetHops = Math.min(20, this.onsetHops + 1);
-    } else {
-      this.onsetHops = Math.max(0, this.onsetHops - 2);
+    if (!sfxVeto) {
+      if (ex > 0.005 && rf > 0.75 && rr > 0.22) {
+        this.onsetHops = Math.min(20, this.onsetHops + 1);
+      } else {
+        this.onsetHops = Math.max(0, this.onsetHops - 2);
+      }
     }
 
     const isClean = !contMusic && !steadyBed && noBed;
@@ -512,29 +586,33 @@ export class AudioSceneEngine {
     }
 
     const instantMusic =
-      this.fastSubAttack || this.onsetHops >= 6 || contMusic || steadyBed || quietBed;
+      !sfxVeto &&
+      (this.fastSubAttack || this.onsetHops >= 6 || contMusic || steadyBed || quietBed);
     const wasPass = this.passthrough > 0.25 || this.fastSubAttack;
 
     if (this.smartScenesEnabled) {
-      if (instantMusic) {
+      if (sfxVeto) {
+        // SfxVetoRestore: do NOT break CleanSpeechPassthrough
+      } else if (instantMusic) {
         this.cleanHold = 0;
         this.passthrough = 0.0;
         if (this.onsetHops >= 6) {
           this.cleanCtx = 0.0;
           this.repair = 0.0;
         }
-      } else if (this.passthrough > 0.05 && isClean && p25Er < 0.042 && p50Ratio < 0.21) {
+      } else if (this.passthrough > 0.05 && isClean && p25Er < 0.044 && p50Ratio < 0.22) {
         this.passthrough = Math.min(1.0, this.passthrough + 0.08);
       } else if (
         isClean &&
         !quietBed &&
+        musicBed < 0.15 &&
         this.cleanCtx >= 0.85 &&
         this.fEx >= 45 &&
-        p25Er < 0.036 &&
-        p50Ratio < 0.18
+        p25Er < 0.044 &&
+        p50Ratio < 0.22
       ) {
         this.cleanHold = Math.min(200, this.cleanHold + 1);
-        if (this.cleanHold >= 35) {
+        if (this.cleanHold >= 22) {
           this.passthrough = Math.min(1.0, this.passthrough + 0.08);
         }
       } else {
@@ -542,7 +620,7 @@ export class AudioSceneEngine {
         this.passthrough = Math.max(0.0, this.passthrough - 0.10);
       }
 
-      const isCollapse = rx > 0.10 && rf > 0.50 && this.onsetHops < 6;
+      const isCollapse = !sfxVeto && rx > 0.10 && rf > 0.50 && this.onsetHops < 6;
       const targetRepair = isCollapse ? this.cleanCtx : 0.0;
       if (targetRepair > this.repair) {
         this.repair = targetRepair;
@@ -556,7 +634,13 @@ export class AudioSceneEngine {
     }
 
     let nextState: AudioSceneStateId;
-    if (instantMusic && wasPass) {
+    if (sfxVeto) {
+      nextState = 'sfx_veto_restore';
+    } else if (sfxNegotiating) {
+      this.wasMusic = true;
+      this.postMusicHops = 0;
+      nextState = 'sfx_music_negotiating';
+    } else if (instantMusic && wasPass) {
       this.wasMusic = true;
       this.postMusicHops = 0;
       nextState = 'music_onset_fast_attack';

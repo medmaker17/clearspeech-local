@@ -11,135 +11,233 @@
     <header class="topbar">
       <div class="brand">
         <img src="icons/icon32.png" alt="" class="logo" width="24" height="24" />
-        <div>
-          <h1 id="app-name">ClearSpeech Local</h1>
+        <div class="brand-text">
+          <h1 id="app-name"><bdi dir="ltr">ClearSpeech Local</bdi></h1>
           <p id="app-subtitle" class="subtitle"></p>
         </div>
       </div>
       <div class="topbar-actions">
-        <span id="status-pill" class="pill pill-idle"></span>
+        <span id="status-pill" class="status-tag status-idle"></span>
         <button id="lang-btn" type="button" class="btn-ghost" aria-label="Switch language">EN</button>
       </div>
     </header>
 
-    <section class="card capture-card">
+    <section class="card hero-card">
       <div id="tab-info" class="tab-info hidden">
         <span id="tab-info-label" class="tab-info-label"></span>
-        <strong id="tab-info-title" class="tab-info-title"></strong>
+        <strong id="tab-info-title" class="tab-info-title"><bdi dir="auto"></bdi></strong>
+      </div>
+      <div id="remembered-site-hint" class="remembered-hint hidden">
+        <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+        <span id="remembered-site-text"></span>
       </div>
       <div id="alert-box" class="alert hidden" role="status"></div>
       <div id="warning-box" class="warning-box hidden" role="status"></div>
+
       <div class="capture-actions">
         <button id="primary-btn" type="button" class="btn-primary"></button>
         <button id="move-btn" type="button" class="btn-secondary hidden"></button>
       </div>
-    </section>
 
-    <section class="card controls-card">
-      <div class="bypass-row">
+      <div class="secondary-actions">
         <button id="bypass-btn" type="button" class="btn-bypass" aria-pressed="false">
-          <span class="dot"></span>
+          <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 3h5v5"/>
+            <path d="M8 3H3v5"/>
+            <path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/>
+            <path d="m15 9 6-6"/>
+          </svg>
           <span id="bypass-label"></span>
         </button>
-        <p id="bypass-hint" class="hint"></p>
-      </div>
-
-      <div class="mix-row">
-        <div class="mix-header">
-          <label for="wet-slider" id="mix-label"></label>
-          <span id="mix-readout" class="mono">100%</span>
-        </div>
-        <input id="wet-slider" type="range" min="0" max="100" step="1" value="100" />
-        <div class="mix-ends">
-          <span id="mix-orig"></span>
-          <span id="mix-proc"></span>
-        </div>
-      </div>
-
-      <div id="scene-card" class="scene-box">
-        <div class="scene-top">
-          <span id="scene-heading" class="scene-title"></span>
-          <span id="scene-pill" class="pill pill-idle">—</span>
-        </div>
-        <button id="scene-toggle-btn" type="button" class="btn-smart-toggle active" aria-pressed="true">
-          <span class="dot"></span>
-          <span id="smart-scenes-label"></span>
+        <button id="prepare-btn" type="button" class="btn-prepare">
+          <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="4" width="20" height="16" rx="2"/>
+            <path d="m10 9 5 3-5 3z"/>
+          </svg>
+          <span id="prepare-label"></span>
         </button>
-        <p id="scene-meta" class="hint"></p>
-        <div class="scene-chips">
-          <span id="chip-limiter" class="scene-chip"></span>
-          <span id="chip-channel" class="scene-chip"></span>
-          <span id="chip-switch" class="scene-chip"></span>
-          <span id="chip-wasm" class="scene-chip hidden"></span>
-        </div>
-        <div id="scene-history-wrap" class="scene-history hidden">
-          <span id="scene-history-heading" class="hint"></span>
-          <div id="scene-history-list" class="scene-history-list"></div>
-        </div>
       </div>
     </section>
 
-    <section class="card">
-      <h2 id="engine-heading" class="section-title"></h2>
-      <div id="engine-list" class="engine-list" role="radiogroup"></div>
+    <section id="dual-engine-strip" class="card strip-card">
+      <div class="strip-head">
+        <div class="strip-title-group">
+          <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12h2"/>
+            <path d="M6 8v8"/>
+            <path d="M10 5v14"/>
+            <path d="M14 9v6"/>
+            <path d="M18 7v10"/>
+            <path d="M22 12h-2"/>
+          </svg>
+          <span id="dual-engine-heading" class="section-title"></span>
+        </div>
+        <span id="scene-pill" class="status-tag status-idle">—</span>
+      </div>
 
-      <div id="nc-gate" class="nc-gate hidden">
-        <h3 id="nc-gate-title"></h3>
-        <p id="nc-gate-body"></p>
-        <a id="opt-download-link" class="opt-link hidden" target="_blank" rel="noopener noreferrer"></a>
-        <p id="opt-sha-hint" class="hint mono hidden"></p>
-        <div class="nc-actions">
-          <button id="nc-accept-btn" type="button" class="btn-warning"></button>
-          <div id="nc-import-wrap" class="nc-import hidden">
-            <label for="nc-file-input" id="nc-import-label"></label>
-            <input id="nc-file-input" type="file" accept=".onnx" />
-            <span id="nc-weights-status" class="hint"></span>
-            <button id="nc-remove-btn" type="button" class="btn-ghost btn-remove hidden"></button>
+      <div class="meters-grid">
+        <div class="meter-row">
+          <div class="meter-label-row">
+            <span id="lbl-meter-speech" class="meter-label"></span>
+            <span id="meter-speech-val" class="meter-val mono">0%</span>
+          </div>
+          <div class="meter-track"><div id="meter-speech-fill" class="meter-fill meter-speech" style="width: 0%"></div></div>
+        </div>
+        <div class="meter-row">
+          <div class="meter-label-row">
+            <span id="lbl-meter-music" class="meter-label"></span>
+            <span id="meter-music-val" class="meter-val mono">0%</span>
+          </div>
+          <div class="meter-track"><div id="meter-music-fill" class="meter-fill meter-music" style="width: 0%"></div></div>
+        </div>
+        <div class="meter-row">
+          <div class="meter-label-row">
+            <span id="lbl-meter-sfx" class="meter-label"></span>
+            <span id="meter-sfx-val" class="meter-val mono">0%</span>
+          </div>
+          <div class="meter-track"><div id="meter-sfx-fill" class="meter-fill meter-sfx" style="width: 0%"></div></div>
+        </div>
+      </div>
+
+      <div class="strip-meta">
+        <span id="sfx-protected-count" class="meta-item mono"></span>
+        <span id="content-profile-tag" class="meta-tag"></span>
+      </div>
+    </section>
+
+    <details id="advanced-details" class="card advanced-details">
+      <summary id="advanced-summary" class="advanced-summary">
+        <span class="advanced-summary-label">
+          <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span id="advanced-summary-text"></span>
+        </span>
+        <svg class="icon-16 chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m6 9 6 6 6-6"/>
+        </svg>
+      </summary>
+
+      <div class="advanced-body">
+        <div class="adv-section">
+          <div class="mix-row">
+            <div class="mix-header">
+              <label for="wet-slider" id="mix-label"></label>
+              <span id="mix-readout" class="mono">100%</span>
+            </div>
+            <input id="wet-slider" type="range" min="0" max="100" step="1" value="100" />
+            <div class="mix-ends">
+              <span id="mix-orig"></span>
+              <span id="mix-proc"></span>
+            </div>
+          </div>
+          <p id="bypass-hint" class="hint"></p>
+        </div>
+
+        <div id="scene-card" class="adv-section">
+          <div class="scene-top">
+            <span id="scene-heading" class="section-title"></span>
+          </div>
+          <button id="scene-toggle-btn" type="button" class="btn-smart-toggle active" aria-pressed="true">
+            <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2v4"/>
+              <path d="m16.2 7.8 2.9-2.9"/>
+              <path d="M18 12h4"/>
+              <path d="m16.2 16.2 2.9 2.9"/>
+              <path d="M12 18v4"/>
+              <path d="m4.9 19.1 2.9-2.9"/>
+              <path d="M2 12h4"/>
+              <path d="m4.9 4.9 2.9 2.9"/>
+            </svg>
+            <span id="smart-scenes-label"></span>
+          </button>
+          <p id="scene-meta" class="hint"></p>
+          <div class="scene-chips">
+            <span id="chip-limiter" class="scene-chip"></span>
+            <span id="chip-channel" class="scene-chip"></span>
+            <span id="chip-switch" class="scene-chip"></span>
+            <span id="chip-wasm" class="scene-chip hidden"></span>
+          </div>
+          <div id="scene-history-wrap" class="scene-history hidden">
+            <span id="scene-history-heading" class="hint"></span>
+            <div id="scene-history-list" class="scene-history-list"></div>
           </div>
         </div>
-      </div>
-    </section>
 
-    <section class="card">
-      <div class="backend-row">
-        <span id="backend-heading" class="section-title"></span>
-        <div class="segmented" role="group">
-          <button id="backend-wasm" type="button" class="seg-btn active"></button>
-          <button id="backend-webgpu" type="button" class="seg-btn"></button>
-        </div>
-      </div>
-      <p id="backend-note" class="hint hidden"></p>
-    </section>
+        <div class="adv-section">
+          <h2 id="engine-heading" class="section-title"></h2>
+          <div id="engine-list" class="engine-list" role="radiogroup"></div>
 
-    <section id="telemetry-card" class="card telemetry-card hidden">
-      <h2 id="telemetry-heading" class="section-title"></h2>
-      <dl class="metrics-grid">
-        <div class="metric">
-          <dt id="lbl-latency"></dt>
-          <dd id="val-latency" class="mono">—</dd>
+          <div id="nc-gate" class="nc-gate hidden">
+            <h3 id="nc-gate-title"></h3>
+            <p id="nc-gate-body"></p>
+            <a id="opt-download-link" class="opt-link hidden" target="_blank" rel="noopener noreferrer"></a>
+            <p id="opt-sha-hint" class="hint mono hidden"></p>
+            <div class="nc-actions">
+              <button id="nc-accept-btn" type="button" class="btn-warning"></button>
+              <div id="nc-import-wrap" class="nc-import hidden">
+                <label for="nc-file-input" id="nc-import-label"></label>
+                <input id="nc-file-input" type="file" accept=".onnx" />
+                <span id="nc-weights-status" class="hint"></span>
+                <button id="nc-remove-btn" type="button" class="btn-ghost btn-remove hidden"></button>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="metric">
-          <dt id="lbl-rtf"></dt>
-          <dd id="val-rtf" class="mono">—</dd>
+
+        <div class="adv-section">
+          <div class="backend-row">
+            <span id="backend-heading" class="section-title"></span>
+            <div class="segmented" role="group">
+              <button id="backend-wasm" type="button" class="seg-btn active"></button>
+              <button id="backend-webgpu" type="button" class="seg-btn"></button>
+            </div>
+          </div>
+          <p id="backend-note" class="hint hidden"></p>
         </div>
-        <div class="metric">
-          <dt id="lbl-infer"></dt>
-          <dd id="val-infer" class="mono">—</dd>
+
+        <div id="forget-site-row" class="adv-section forget-site-row hidden">
+          <div class="backend-row">
+            <span id="forget-site-label" class="hint"></span>
+            <button id="forget-site-btn" type="button" class="btn-ghost btn-remove"></button>
+          </div>
         </div>
-        <div class="metric">
-          <dt id="lbl-underruns"></dt>
-          <dd id="val-underruns" class="mono">0</dd>
-        </div>
-        <div class="metric">
-          <dt id="lbl-heap"></dt>
-          <dd id="val-heap" class="mono">—</dd>
-        </div>
-        <div class="metric">
-          <dt id="lbl-mono"></dt>
-          <dd id="val-mono" class="mono">—</dd>
-        </div>
-      </dl>
-    </section>
+
+        <section id="telemetry-card" class="adv-section telemetry-card hidden">
+          <h2 id="telemetry-heading" class="section-title"></h2>
+          <dl class="metrics-grid">
+            <div class="metric">
+              <dt id="lbl-latency"></dt>
+              <dd id="val-latency" class="mono">—</dd>
+            </div>
+            <div class="metric">
+              <dt id="lbl-rtf"></dt>
+              <dd id="val-rtf" class="mono">—</dd>
+            </div>
+            <div class="metric">
+              <dt id="lbl-infer"></dt>
+              <dd id="val-infer" class="mono">—</dd>
+            </div>
+            <div class="metric">
+              <dt id="lbl-underruns"></dt>
+              <dd id="val-underruns" class="mono">0</dd>
+            </div>
+            <div class="metric">
+              <dt id="lbl-heap"></dt>
+              <dd id="val-heap" class="mono">—</dd>
+            </div>
+            <div class="metric">
+              <dt id="lbl-mono"></dt>
+              <dd id="val-mono" class="mono">—</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </details>
 
     <footer class="footer">
       <p id="privacy-note"></p>

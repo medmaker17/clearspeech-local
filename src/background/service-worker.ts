@@ -1,6 +1,8 @@
 import {
+  computeToolbarBadge,
   createInitialState,
   evaluateCapturedTabUpdate,
+  extractHostname,
   extractOrigin,
   isRestrictedTabUrl,
   type ExtensionState,
@@ -21,6 +23,7 @@ async function loadPersistedPrefs(): Promise<void> {
     'smartScenes',
     'stemgenLicenseAccepted',
     'language',
+    'rememberedSites',
   ]);
   if (typeof stored.modelId === 'string' && VALID_MODELS.has(stored.modelId as ModelId)) {
     state.modelId = stored.modelId as ModelId;
@@ -39,6 +42,11 @@ async function loadPersistedPrefs(): Promise<void> {
   }
   if (stored.language === 'ar' || stored.language === 'en') {
     state.language = stored.language;
+  }
+  if (Array.isArray(stored.rememberedSites)) {
+    state.rememberedSites = stored.rememberedSites
+      .filter((s): s is string => typeof s === 'string' && s.length > 0)
+      .slice(-200);
   }
   // Never leave StemgenRT active if license not accepted
   if (state.modelId === 'stemgen_rt' && !state.stemgenLicenseAccepted) {
@@ -82,7 +90,35 @@ async function closeOffscreenIfOpen(): Promise<void> {
   }
 }
 
+let lastBadgeKey = '';
+
+async function updateToolbarBadge(): Promise<void> {
+  if (!chrome.action?.setBadgeText) return;
+  let activeHost: string | null = null;
+  if (!state.active) {
+    try {
+      const tab = await getTargetNormalTab();
+      activeHost = extractHostname(tab?.url);
+    } catch {
+      activeHost = null;
+    }
+  }
+  const badge = computeToolbarBadge(state, activeHost);
+  const key = `${badge.text}|${badge.color}`;
+  if (key === lastBadgeKey) return;
+  lastBadgeKey = key;
+  try {
+    await chrome.action.setBadgeText({ text: badge.text });
+    if (badge.text && chrome.action.setBadgeBackgroundColor) {
+      await chrome.action.setBadgeBackgroundColor({ color: badge.color });
+    }
+  } catch {
+    // Ignore badge errors in unsupported contexts
+  }
+}
+
 function broadcastState(): void {
+  void updateToolbarBadge();
   chrome.runtime.sendMessage({ type: 'STATE_UPDATE', state }).catch(() => {});
 }
 
@@ -182,6 +218,11 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
     state.telemetry = null;
     state.sceneTelemetry = null;
     state.modelSwitching = false;
+    const hostname = extractHostname(tab.url);
+    if (hostname && !state.rememberedSites.includes(hostname)) {
+      state.rememberedSites = [...state.rememberedSites.slice(-199), hostname];
+      await chrome.storage.local.set({ rememberedSites: state.rememberedSites });
+    }
     broadcastState();
     return { ok: true };
   } catch (err) {
@@ -204,7 +245,38 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }
 });
 
+chrome.tabs.onActivated.addListener(() => {
+  void updateToolbarBadge();
+});
+
+chrome.commands?.onCommand?.addListener((command) => {
+  void (async () => {
+    await prefsReady;
+    if (command === 'toggle-capture') {
+      if (state.active) {
+        await stopCapture('command_toggle');
+      } else {
+        const activeTab = await getTargetNormalTab();
+        if (activeTab) {
+          await startCaptureOnTab(activeTab);
+        }
+      }
+      return;
+    }
+    if (command === 'toggle-bypass') {
+      state.bypass = !state.bypass;
+      if (state.active) {
+        await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_BYPASS', bypass: state.bypass }).catch(() => {});
+      }
+      broadcastState();
+    }
+  })();
+});
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (!state.active && tab.active && (changeInfo.url || changeInfo.status === 'complete')) {
+    void updateToolbarBadge();
+  }
   const decision = evaluateCapturedTabUpdate(state, tabId, changeInfo, tab);
   if (decision.action === 'ignore') return;
   if (decision.action === 'stop') {
@@ -392,6 +464,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'SET_LANGUAGE') {
       state.language = msg.language === 'en' ? 'en' : 'ar';
       await chrome.storage.local.set({ language: state.language });
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'FORGET_SITE') {
+      let host = typeof msg.hostname === 'string' ? msg.hostname.trim() : '';
+      if (!host) {
+        const activeTab = await getTargetNormalTab();
+        host = extractHostname(activeTab?.url) ?? '';
+      }
+      if (host) {
+        state.rememberedSites = state.rememberedSites.filter((s) => s !== host);
+        await chrome.storage.local.set({ rememberedSites: state.rememberedSites });
+        lastBadgeKey = '';
+      }
       broadcastState();
       sendResponse({ ok: true, state });
       return;

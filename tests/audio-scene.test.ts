@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { AudioSceneEngine, type AudioSceneStateId } from '../src/dsp/audio-scene';
+import {
+  AudioSceneEngine,
+  SCENE_LABELS_AR,
+  SCENE_LABELS_EN,
+  type AudioSceneStateId,
+} from '../src/dsp/audio-scene';
 import { DelayCompensatedMixer } from '../src/dsp/delay-mix';
 
 function feedConstantHops(
@@ -152,5 +157,41 @@ describe('AudioSceneEngine (16-state machine)', () => {
     expect(metrics.peakLimiterHits).toBeGreaterThan(0);
     expect(mixer.getLastPeakLimiterHits()).toBeGreaterThan(0);
     expect(Math.max(...outL)).toBeLessThan(1.0);
+  });
+
+  it('exposes complete SCENE_LABELS_AR/EN and Dual-Engine SceneTelemetry fields', () => {
+    const expectedStates: AudioSceneStateId[] = [
+      'warmup_sync',
+      'silence_standby',
+      'clean_speech_passthrough',
+      'singing_or_chant',
+      'speech_collapse_repair',
+      'music_onset_fast_attack',
+      'quiet_bed_guard',
+      'speech_plus_music',
+      'music_only_suppress',
+      'post_music_tail',
+      'sfx_veto_restore',
+      'sfx_music_negotiating',
+      'manual_bypass',
+      'model_warm_switching',
+      'underrun_recovery',
+      'peak_limiter_active',
+      'auto_fallback_wasm',
+      'dual_mono_dedup',
+      'stereo_scene_active',
+    ];
+    for (const s of expectedStates) {
+      expect(SCENE_LABELS_AR[s].length).toBeGreaterThan(0);
+      expect(SCENE_LABELS_EN[s].length).toBeGreaterThan(0);
+    }
+
+    const engine = new AudioSceneEngine(48000);
+    const t = engine.getTelemetry();
+    expect(typeof t.musicActivity).toBe('number');
+    expect(typeof t.sfxRestore).toBe('number');
+    expect(typeof t.speechActivity).toBe('number');
+    expect(typeof t.sfxProtectedCount).toBe('number');
+    expect(['speech', 'sfx_rich', 'music_heavy', 'balanced']).toContain(t.contentProfile);
   });
 });

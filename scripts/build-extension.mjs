@@ -96,6 +96,7 @@ await esbuild.build({
     background: path.join(ROOT, 'src/background/service-worker.ts'),
     offscreen: path.join(ROOT, 'src/offscreen/offscreen.ts'),
     popup: path.join(ROOT, 'src/popup/popup.ts'),
+    prepare: path.join(ROOT, 'src/prepare/prepare.ts'),
     'worklet/audio-bridge-processor': path.join(ROOT, 'src/worklet/audio-bridge-processor.ts'),
     'worker/inference-worker': path.join(ROOT, 'src/worker/inference-worker.ts'),
   },
@@ -116,6 +117,8 @@ fs.copyFileSync(path.join(ROOT, 'src/manifest.json'), path.join(outDir, 'manifes
 fs.copyFileSync(path.join(ROOT, 'src/offscreen/offscreen.html'), path.join(outDir, 'offscreen.html'));
 fs.copyFileSync(path.join(ROOT, 'src/popup/popup.html'), path.join(outDir, 'popup.html'));
 fs.copyFileSync(path.join(ROOT, 'src/popup/popup.css'), path.join(outDir, 'popup.css'));
+fs.copyFileSync(path.join(ROOT, 'src/prepare/prepare.html'), path.join(outDir, 'prepare.html'));
+fs.copyFileSync(path.join(ROOT, 'src/prepare/prepare.css'), path.join(outDir, 'prepare.css'));
 copyDir(path.join(ROOT, 'public/icons'), path.join(outDir, 'icons'));
 
 // 3. Copy local onnxruntime-web WASM & MJS files actually required at runtime (zero CDN!)

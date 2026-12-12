@@ -151,6 +151,10 @@ async function run() {
       });
 
       // 2. Switch -> experimental FastEnhancer live audio
+      await popup.evaluate(() => {
+        const adv = document.getElementById('advanced-details');
+        if (adv && !adv.hasAttribute('open')) adv.querySelector('summary')?.click();
+      });
       await popup.click('#experimental-engines > summary');
       await popup.click('[data-model-id="fastenhancer"]');
       const stFast = await waitForStats(

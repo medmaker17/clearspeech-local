@@ -31,6 +31,7 @@ export interface ExtensionState {
   telemetry: WorkerTelemetry | null;
   language: 'ar' | 'en';
   platform: 'desktop' | 'mobile';
+  rememberedSites: string[];
 }
 
 export function createInitialState(
@@ -64,6 +65,7 @@ export function createInitialState(
     telemetry: null,
     language: 'ar',
     platform,
+    rememberedSites: [],
   };
 }
 
@@ -91,6 +93,45 @@ export function extractOrigin(url: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+export function extractHostname(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.hostname || null;
+  } catch {
+    return null;
+  }
+}
+
+export interface ToolbarBadgeSpec {
+  text: string;
+  color: string;
+}
+
+export function computeToolbarBadge(
+  state: Pick<ExtensionState, 'active' | 'bypass' | 'sceneTelemetry' | 'rememberedSites'>,
+  activeTabHostname: string | null
+): ToolbarBadgeSpec {
+  if (state.active) {
+    if (state.bypass) {
+      return { text: 'RAW', color: '#8a8378' };
+    }
+    const sceneState = state.sceneTelemetry?.state;
+    if (sceneState === 'sfx_veto_restore' || sceneState === 'sfx_music_negotiating') {
+      return { text: 'SFX', color: '#4cc38a' };
+    }
+    if (sceneState === 'clean_speech_passthrough' || sceneState === 'singing_or_chant') {
+      return { text: 'CLR', color: '#4cc38a' };
+    }
+    return { text: 'ON', color: '#e2a03f' };
+  }
+  if (activeTabHostname && state.rememberedSites.includes(activeTabHostname)) {
+    return { text: '•', color: '#e2a03f' };
+  }
+  return { text: '', color: '#e2a03f' };
 }
 
 export type TabUpdateAction =

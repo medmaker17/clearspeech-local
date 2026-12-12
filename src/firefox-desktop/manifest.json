@@ -19,6 +19,18 @@
         "default": "Alt+Shift+S"
       },
       "description": "Open ClearSpeech Local popup"
+    },
+    "toggle-capture": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "Start or stop ClearSpeech audio capture on the active tab"
+    },
+    "toggle-bypass": {
+      "suggested_key": {
+        "default": "Alt+Shift+B"
+      },
+      "description": "Toggle Instant Bypass (Original vs. Cleaned audio)"
     }
   },
   "background": {

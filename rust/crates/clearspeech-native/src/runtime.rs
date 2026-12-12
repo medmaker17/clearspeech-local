@@ -2,6 +2,7 @@
 
 use crate::wav::{read_stereo_wav, write_stereo_wav_f32};
 use clearspeech_dsp::audio_scene::{AudioSceneEngine, SceneTelemetry};
+use clearspeech_dsp::auto_leveler::AutoLeveler;
 use clearspeech_dsp::delay_mix::{BlockAudioMetrics, DelayCompensatedMixer};
 use clearspeech_dsp::model_dsp::{DpdfNetDsp, FastEnhancerDsp, GtcrnDsp};
 use clearspeech_dsp::onnx_meta::{extract_dpdfnet_meta, DpdfNetMeta};
@@ -319,6 +320,7 @@ impl NativeEngine {
         let mut scene = AudioSceneEngine::new(48_000);
         scene.set_enabled(guard_enabled);
         mixer.set_audio_scene(Some(scene));
+        mixer.set_auto_leveler(Some(AutoLeveler::new(48_000)));
 
         Ok(Self {
             ort,
@@ -587,6 +589,159 @@ pub fn run_wav_file(
         eprintln!("[SCENE_STATS] {stats}");
     }
     Ok(())
+}
+
+/// Runs a 2-pass zero-lag (`0`-sample delay) pre-clean on 48 kHz stereo PCM buffers.
+///
+/// Pass 1 warms up the neural model, scene classifier, SFX arbiter, and auto-leveler
+/// using up to 2 seconds of audio plus a delay flush; Pass 2 processes the full buffer
+/// and trims the exact algorithmic delay `D` so the output has `0`-sample lag.
+pub fn run_preclean_2pass_samples(
+    ort: &OrtRuntime,
+    models_dir: &Path,
+    model_id: ModelId,
+    guard_enabled: bool,
+    wet_mix: f32,
+    in_l: &[f32],
+    in_r: &[f32],
+) -> Result<(Vec<f32>, Vec<f32>, Value), String> {
+    let orig_len = in_l.len().min(in_r.len());
+    let mut eng = NativeEngine::new(
+        ort.clone(),
+        models_dir.to_path_buf(),
+        model_id,
+        guard_enabled,
+    )?;
+    eng.set_wet_mix(wet_mix);
+
+    let hop = eng.hop_size();
+    let delay = model_id.spec().algorithmic_delay_samples;
+    let flush_hops = delay.div_ceil(hop).max(1);
+    let zeros = vec![0.0_f32; hop];
+    let mut scratch_l = vec![0.0_f32; hop];
+    let mut scratch_r = vec![0.0_f32; hop];
+
+    // Pass 1: warmup up to 2 seconds + delay flush
+    let warmup_len = orig_len.min(48_000 * 2);
+    let warmup_padded = warmup_len.div_ceil(hop) * hop;
+    for off in (0..warmup_padded).step_by(hop) {
+        let end = (off + hop).min(warmup_len);
+        let chunk_len = end.saturating_sub(off);
+        let mut wl = vec![0.0_f32; hop];
+        let mut wr = vec![0.0_f32; hop];
+        if chunk_len > 0 {
+            wl[..chunk_len].copy_from_slice(&in_l[off..end]);
+            wr[..chunk_len].copy_from_slice(&in_r[off..end]);
+        }
+        eng.process_hop(&wl, &wr, &mut scratch_l, &mut scratch_r)?;
+    }
+    for _ in 0..flush_hops {
+        eng.process_hop(&zeros, &zeros, &mut scratch_l, &mut scratch_r)?;
+    }
+
+    // Pass 2: full signal + trailing delay padding, then slice [delay .. delay + orig_len]
+    let total_needed = orig_len + delay;
+    let padded_len = total_needed.div_ceil(hop) * hop;
+    let mut p2_l = Vec::with_capacity(padded_len);
+    let mut p2_r = Vec::with_capacity(padded_len);
+    p2_l.extend_from_slice(&in_l[..orig_len]);
+    p2_r.extend_from_slice(&in_r[..orig_len]);
+    p2_l.resize(padded_len, 0.0);
+    p2_r.resize(padded_len, 0.0);
+
+    let mut out_l = vec![0.0_f32; padded_len];
+    let mut out_r = vec![0.0_f32; padded_len];
+    let mut total_ms = 0.0_f64;
+    let mut hops = 0usize;
+    let mut peak_limiter_hops = 0usize;
+
+    for off in (0..padded_len).step_by(hop) {
+        let ms = eng.process_hop(
+            &p2_l[off..off + hop],
+            &p2_r[off..off + hop],
+            &mut out_l[off..off + hop],
+            &mut out_r[off..off + hop],
+        )?;
+        total_ms += ms;
+        hops += 1;
+        if eng.peak_limiter_active() {
+            peak_limiter_hops += 1;
+        }
+    }
+
+    let aligned_l = out_l[delay..delay + orig_len].to_vec();
+    let aligned_r = out_r[delay..delay + orig_len].to_vec();
+
+    let mut in_sq = 0.0_f64;
+    let mut out_sq = 0.0_f64;
+    for i in 0..orig_len {
+        let il = in_l[i] as f64;
+        let ir = in_r[i] as f64;
+        let ol = aligned_l[i] as f64;
+        let or = aligned_r[i] as f64;
+        if !ol.is_finite() || !or.is_finite() {
+            return Err("non-finite sample produced in 2-pass preclean".to_string());
+        }
+        in_sq += 0.5 * (il * il + ir * ir);
+        out_sq += 0.5 * (ol * ol + or * or);
+    }
+    let denom = orig_len.max(1) as f64;
+    let in_rms = (in_sq / denom).sqrt();
+    let out_rms = (out_sq / denom).sqrt();
+    let avg_ms = if hops > 0 { total_ms / hops as f64 } else { 0.0 };
+    let rtf = avg_ms / (hop as f64 / 48.0);
+    let sc = eng.scene_telemetry();
+
+    let report = json!({
+        "model": model_id.as_str(),
+        "sampleRate": 48_000,
+        "samples": orig_len,
+        "lagSamples": 0,
+        "algorithmicDelaySamples": delay,
+        "inRms": in_rms,
+        "outRms": out_rms,
+        "rtf": rtf,
+        "sfxProtectedCount": sc.map_or(0, |s| s.sfx_protected_count),
+        "contentProfile": sc.map_or("balanced", |s| s.content_profile.as_str()),
+        "peakLimiterHops": peak_limiter_hops,
+    });
+
+    Ok((aligned_l, aligned_r, report))
+}
+
+/// Processes a 48 kHz WAV file with 2-pass zero-lag pre-clean and writes the aligned Float32 WAV.
+#[allow(clippy::too_many_arguments)]
+pub fn run_preclean_2pass_wav(
+    ort: &OrtRuntime,
+    models_dir: &Path,
+    model_id: ModelId,
+    guard_enabled: bool,
+    wet_mix: f32,
+    wav_in: &Path,
+    wav_out: &Path,
+) -> Result<Value, String> {
+    let wav = read_stereo_wav(wav_in)?;
+    if wav.sample_rate != 48_000 {
+        return Err(format!("expected 48000 Hz WAV, got {} Hz", wav.sample_rate));
+    }
+    let (out_l, out_r, report) = run_preclean_2pass_samples(
+        ort,
+        models_dir,
+        model_id,
+        guard_enabled,
+        wet_mix,
+        &wav.left,
+        &wav.right,
+    )?;
+    write_stereo_wav_f32(wav_out, 48_000, &out_l, &out_r)?;
+    println!(
+        "[NATIVE PRECLEAN OK] model={} samples={} lagSamples=0 rtf={:.4} -> {}",
+        model_id.as_str(),
+        out_l.len(),
+        report["rtf"].as_f64().unwrap_or(0.0),
+        wav_out.display()
+    );
+    Ok(report)
 }
 
 /// Runs a built-in synthetic 48 kHz self-test (no external WAV required).

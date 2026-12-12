@@ -211,6 +211,10 @@ async function run() {
 
     // 3. Switch live to dpdfnet_hr & wait for new activeGraphId + fresh statsSeq >= 2
     const graphBeforeDpdf = stBypass.activeGraphId;
+    await popup.evaluate(() => {
+      const adv = document.getElementById('advanced-details');
+      if (adv && !adv.hasAttribute('open')) adv.querySelector('summary')?.click();
+    });
     await popup.click('[data-model-id="dpdfnet_hr"]');
     const stDpdf = await waitForStats(
       popup,

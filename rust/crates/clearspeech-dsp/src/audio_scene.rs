@@ -11,11 +11,13 @@
 //! All buffers are fixed-size and pre-allocated for real-time audio threads.
 
 use crate::sanitize::sanitize_f32;
+use crate::sfx_arbiter::{ConsensusVerdict, SfxArbiter};
 
 const SHELL_GAPS: [usize; 5] = [57, 23, 10, 4, 1];
 const WIN_EX: usize = 150;
 const WIN_ER: usize = 40;
 const MONO_DEC_CAP: usize = 128;
+const PROFILE_WIN: usize = 600;
 /// Number of recent state transitions retained in the fixed telemetry ring.
 pub const SCENE_HISTORY_CAP: usize = 6;
 
@@ -43,6 +45,10 @@ pub enum AudioSceneState {
     MusicOnlySuppress,
     /// Post-music cooldown / reverb tail allowing model normalizers to relax cleanly.
     PostMusicTail,
+    /// Dual-engine cross-check vetoed music suppression to preserve an SFX event.
+    SfxVetoRestore,
+    /// Dual-engine arbitration during simultaneous music bed and transient SFX.
+    SfxMusicNegotiating,
     /// User-triggered Instant Bypass (operational overlay).
     ManualBypass,
     /// Live model switch in progress (operational overlay).
@@ -73,6 +79,8 @@ impl AudioSceneState {
             Self::SpeechPlusMusic => "speech_plus_music",
             Self::MusicOnlySuppress => "music_only_suppress",
             Self::PostMusicTail => "post_music_tail",
+            Self::SfxVetoRestore => "sfx_veto_restore",
+            Self::SfxMusicNegotiating => "sfx_music_negotiating",
             Self::ManualBypass => "manual_bypass",
             Self::ModelWarmSwitching => "model_warm_switching",
             Self::UnderrunRecovery => "underrun_recovery",
@@ -96,6 +104,8 @@ impl AudioSceneState {
             Self::SpeechPlusMusic => "عزل نشط (كلام + موسيقى)",
             Self::MusicOnlySuppress => "عزل موسيقى فقط",
             Self::PostMusicTail => "انتهاء الموسيقى (تهدئة)",
+            Self::SfxVetoRestore => "حماية مؤثر صوتي",
+            Self::SfxMusicNegotiating => "تفاهم المحركين (موسيقى + مؤثر)",
             Self::ManualBypass => "تجاوز يدوي (أصلي)",
             Self::ModelWarmSwitching => "تبديل النموذج بسلاسة",
             Self::UnderrunRecovery => "تعافي من التقطع",
@@ -119,6 +129,8 @@ impl AudioSceneState {
             Self::SpeechPlusMusic => "Active Separation (Speech + Music)",
             Self::MusicOnlySuppress => "Music-Only Suppression",
             Self::PostMusicTail => "Post-Music Cooldown",
+            Self::SfxVetoRestore => "SFX Protected (Veto)",
+            Self::SfxMusicNegotiating => "Dual-Engine Arbitration",
             Self::ManualBypass => "Manual Bypass",
             Self::ModelWarmSwitching => "Model Switching",
             Self::UnderrunRecovery => "Underrun Recovery",
@@ -157,6 +169,31 @@ pub struct SceneTransition {
     pub wet_gain: f64,
 }
 
+/// Rolling 4-8 s audio content profile classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContentProfile {
+    /// Predominantly clean spoken dialogue.
+    Speech,
+    /// Frequent broadband/impulsive sound effects.
+    SfxRich,
+    /// Heavy or continuous background music bed.
+    MusicHeavy,
+    /// Mixed speech, SFX, and music.
+    Balanced,
+}
+
+impl ContentProfile {
+    /// Returns the stable snake_case identifier for JSON/API serialization.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Speech => "speech",
+            Self::SfxRich => "sfx_rich",
+            Self::MusicHeavy => "music_heavy",
+            Self::Balanced => "balanced",
+        }
+    }
+}
+
 /// Diagnostic telemetry snapshot from [`AudioSceneEngine`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SceneTelemetry {
@@ -180,6 +217,16 @@ pub struct SceneTelemetry {
     pub p50_ratio: f64,
     /// Whether smart scene adaptation is enabled.
     pub smart_scenes_enabled: bool,
+    /// Music bed activity in `[0, 1]`.
+    pub music_activity: f64,
+    /// SFX restoration fraction in `[0, 1]`.
+    pub sfx_restore: f64,
+    /// Active speech activity in `[0, 1]`.
+    pub speech_activity: f64,
+    /// Cumulative count of `SfxVetoRestore` rising-edge events.
+    pub sfx_protected_count: u64,
+    /// Rolling 6 s content profile classification.
+    pub content_profile: ContentProfile,
     /// Recent transitions ordered oldest-to-newest (up to [`SCENE_HISTORY_CAP`]).
     pub history: [Option<SceneTransition>; SCENE_HISTORY_CAP],
     /// Number of valid entries in `history`.
@@ -277,6 +324,15 @@ pub struct AudioSceneEngine {
     history: [Option<SceneTransition>; SCENE_HISTORY_CAP],
     history_head: usize,
     history_len: usize,
+
+    sfx_arbiter: SfxArbiter,
+    speech_activity: f64,
+    profile_ring: [u8; PROFILE_WIN],
+    profile_idx: usize,
+    profile_fill: usize,
+    profile_speech: usize,
+    profile_music: usize,
+    profile_sfx: usize,
 }
 
 impl AudioSceneEngine {
@@ -333,6 +389,14 @@ impl AudioSceneEngine {
             history: [None; SCENE_HISTORY_CAP],
             history_head: 0,
             history_len: 0,
+            sfx_arbiter: SfxArbiter::new(sr),
+            speech_activity: 0.0,
+            profile_ring: [0; PROFILE_WIN],
+            profile_idx: 0,
+            profile_fill: 0,
+            profile_speech: 0,
+            profile_music: 0,
+            profile_sfx: 0,
         }
     }
 
@@ -393,6 +457,50 @@ impl AudioSceneEngine {
         self.history = [None; SCENE_HISTORY_CAP];
         self.history_head = 0;
         self.history_len = 0;
+        self.sfx_arbiter.reset();
+        self.speech_activity = 0.0;
+        self.profile_ring.fill(0);
+        self.profile_idx = 0;
+        self.profile_fill = 0;
+        self.profile_speech = 0;
+        self.profile_music = 0;
+        self.profile_sfx = 0;
+    }
+
+    /// Returns the current SFX restoration fraction in `[0, 1]`.
+    #[inline]
+    pub fn sfx_restore(&self) -> f64 {
+        if self.smart_scenes_enabled {
+            self.sfx_arbiter.sfx_restore()
+        } else {
+            0.0
+        }
+    }
+
+    /// Returns a reference to the internal [`SfxArbiter`].
+    #[inline]
+    pub fn sfx_arbiter(&self) -> &SfxArbiter {
+        &self.sfx_arbiter
+    }
+
+    fn content_profile(&self) -> ContentProfile {
+        let active = self.profile_speech + self.profile_music + self.profile_sfx;
+        if active < 20 {
+            return ContentProfile::Balanced;
+        }
+        let f = active as f64;
+        let sfx_r = (self.profile_sfx as f64) / f;
+        let mus_r = (self.profile_music as f64) / f;
+        let sp_r = (self.profile_speech as f64) / f;
+        if sfx_r >= 0.12 {
+            ContentProfile::SfxRich
+        } else if mus_r >= 0.45 {
+            ContentProfile::MusicHeavy
+        } else if sp_r >= 0.50 && mus_r < 0.20 {
+            ContentProfile::Speech
+        } else {
+            ContentProfile::Balanced
+        }
     }
 
     /// Returns the current wet fraction in `[0, 1]`.
@@ -431,6 +539,11 @@ impl AudioSceneEngine {
             p25_er: self.last_p25_er,
             p50_ratio: self.last_p50_ratio,
             smart_scenes_enabled: self.smart_scenes_enabled,
+            music_activity: self.sfx_arbiter.music_bed(),
+            sfx_restore: self.sfx_restore(),
+            speech_activity: self.speech_activity,
+            sfx_protected_count: self.sfx_arbiter.sfx_protected_count(),
+            content_profile: self.content_profile(),
             history: ordered,
             history_len: self.history_len,
         }
@@ -477,6 +590,9 @@ impl AudioSceneEngine {
             self.dec_len += 1;
         }
 
+        self.sfx_arbiter.step_sample(d_l, d_r, w_l, w_r);
+        let sfx_veto_now = self.sfx_arbiter.verdict() == ConsensusVerdict::SfxVetoRestore;
+
         self.sub_count += 1;
         if self.sub_count >= self.sub_hop_samples {
             let n_sub = self.sub_count as f64;
@@ -486,7 +602,7 @@ impl AudioSceneEngine {
             self.sub_sum_r_sq = 0.0;
             self.sub_count = 0;
 
-            if self.smart_scenes_enabled && self.passthrough > 0.05 {
+            if self.smart_scenes_enabled && self.passthrough > 0.05 && !sfx_veto_now {
                 let s_rf = s_er / (s_ex + 1e-5);
                 let s_rr = s_er / (self.active_ex + 1e-5);
                 if s_ex > 0.008 && s_rf > 0.85 && s_rr > 0.30 {
@@ -612,21 +728,28 @@ impl AudioSceneEngine {
             self.f_er += 1;
         }
 
+        let sfx_verdict = self.sfx_arbiter.verdict();
+        let sfx_veto = sfx_verdict == ConsensusVerdict::SfxVetoRestore;
+        let sfx_neg = sfx_verdict == ConsensusVerdict::SfxMusicNegotiating;
+        let music_bed = self.sfx_arbiter.music_bed();
+
         if rx < 0.085 {
             self.hops_since_quiet = 0;
             self.consec_music = 0;
             self.consec_strong = 0;
         } else {
             self.hops_since_quiet += 1;
-            if (rf > 0.60 && rr > 0.12) || (rf > 0.35 && rr > 0.18) {
-                self.consec_music = (self.consec_music + 1).min(30);
-            } else {
-                self.consec_music = self.consec_music.saturating_sub(3);
-            }
-            if rf > 0.78 && rr > 0.25 {
-                self.consec_strong = (self.consec_strong + 1).min(20);
-            } else {
-                self.consec_strong = self.consec_strong.saturating_sub(3);
+            if !sfx_veto {
+                if (rf > 0.60 && rr > 0.12) || (rf > 0.35 && rr > 0.18) {
+                    self.consec_music = (self.consec_music + 1).min(30);
+                } else {
+                    self.consec_music = self.consec_music.saturating_sub(3);
+                }
+                if rf > 0.78 && rr > 0.25 {
+                    self.consec_strong = (self.consec_strong + 1).min(20);
+                } else {
+                    self.consec_strong = self.consec_strong.saturating_sub(3);
+                }
             }
         }
 
@@ -642,12 +765,12 @@ impl AudioSceneEngine {
         let cont_music = strong_onset
             || (self.hops_since_quiet >= 20 && self.consec_music >= 16 && p25_er > 0.08);
         let steady_bed = p15_ex >= 0.095 && (p25_er > 0.10 || p50_ratio > 0.42);
-        let quiet_bed = self.f_ex >= 40 && p15_ex >= 0.095 && p25_er >= 0.042 && p50_ratio >= 0.18;
+        let quiet_bed = self.f_ex >= 40 && p15_ex >= 0.095 && p25_er >= 0.044 && p50_ratio >= 0.22;
         let no_bed = p15_ex < 0.075 || (p25_er < 0.07 && p50_ratio < 0.35);
 
-        if ex > 0.005 && rf > 0.75 && rr > 0.22 {
+        if !sfx_veto && ex > 0.005 && rf > 0.75 && rr > 0.22 {
             self.onset_hops = (self.onset_hops + 1).min(20);
-        } else {
+        } else if !sfx_veto {
             self.onset_hops = self.onset_hops.saturating_sub(2);
         }
 
@@ -656,7 +779,7 @@ impl AudioSceneEngine {
             self.clean_ctx = 0.0;
         } else if is_clean && self.onset_hops == 0 {
             self.clean_ctx = (self.clean_ctx + 0.10).min(1.0);
-        } else if !is_clean {
+        } else if !is_clean && !sfx_veto {
             self.clean_ctx = (self.clean_ctx - 0.10).max(0.0);
         }
 
@@ -678,8 +801,12 @@ impl AudioSceneEngine {
             self.prev_pitch_lag = -1;
         }
 
-        let instant_music =
-            self.fast_sub_attack || self.onset_hops >= 6 || cont_music || steady_bed || quiet_bed;
+        let instant_music = !sfx_veto
+            && (self.fast_sub_attack
+                || self.onset_hops >= 6
+                || cont_music
+                || steady_bed
+                || quiet_bed);
         let was_pass = self.passthrough > 0.25 || self.fast_sub_attack;
 
         if self.smart_scenes_enabled {
@@ -690,17 +817,26 @@ impl AudioSceneEngine {
                     self.clean_ctx = 0.0;
                     self.repair = 0.0;
                 }
-            } else if self.passthrough > 0.05 && is_clean && p25_er < 0.042 && p50_ratio < 0.21 {
+            } else if sfx_veto && self.passthrough > 0.05 {
+                // Preserve CleanSpeechPassthrough during SFX veto.
+            } else if self.passthrough > 0.05
+                && is_clean
+                && p25_er < 0.044
+                && p50_ratio < 0.22
+                && music_bed < 0.15
+            {
                 self.passthrough = (self.passthrough + 0.08).min(1.0);
             } else if is_clean
                 && !quiet_bed
+                && !sfx_veto
+                && music_bed < 0.15
                 && self.clean_ctx >= 0.85
                 && self.f_ex >= 45
-                && p25_er < 0.036
-                && p50_ratio < 0.18
+                && p25_er < 0.044
+                && p50_ratio < 0.22
             {
                 self.clean_hold = (self.clean_hold + 1).min(200);
-                if self.clean_hold >= 35 {
+                if self.clean_hold >= 22 {
                     self.passthrough = (self.passthrough + 0.08).min(1.0);
                 }
             } else {
@@ -708,7 +844,7 @@ impl AudioSceneEngine {
                 self.passthrough = (self.passthrough - 0.10).max(0.0);
             }
 
-            let is_collapse = rx > 0.10 && rf > 0.50 && self.onset_hops < 6;
+            let is_collapse = !sfx_veto && rx > 0.10 && rf > 0.50 && self.onset_hops < 6;
             let target_repair = if is_collapse { self.clean_ctx } else { 0.0 };
             if target_repair > self.repair {
                 self.repair = target_repair;
@@ -721,11 +857,52 @@ impl AudioSceneEngine {
             self.clean_hold = 0;
         }
 
+        let sp_target = if ex > 0.005 && !cont_music && !sfx_veto && rx > 0.15 {
+            1.0
+        } else {
+            0.0
+        };
+        self.speech_activity = 0.92 * self.speech_activity + 0.08 * sp_target;
+
+        let prof_tag = if sfx_veto || sfx_neg {
+            3_u8
+        } else if cont_music || steady_bed || quiet_bed || music_bed >= 0.45 {
+            2_u8
+        } else if ex > 0.005 {
+            1_u8
+        } else {
+            0_u8
+        };
+        if self.profile_fill == PROFILE_WIN {
+            match self.profile_ring[self.profile_idx] {
+                1 => self.profile_speech = self.profile_speech.saturating_sub(1),
+                2 => self.profile_music = self.profile_music.saturating_sub(1),
+                3 => self.profile_sfx = self.profile_sfx.saturating_sub(1),
+                _ => {}
+            }
+        } else {
+            self.profile_fill += 1;
+        }
+        self.profile_ring[self.profile_idx] = prof_tag;
+        match prof_tag {
+            1 => self.profile_speech += 1,
+            2 => self.profile_music += 1,
+            3 => self.profile_sfx += 1,
+            _ => {}
+        }
+        self.profile_idx = (self.profile_idx + 1) % PROFILE_WIN;
+
         let next_state = if instant_music && was_pass {
             self.was_music = true;
             self.post_music_hops = 0;
             AudioSceneState::MusicOnsetFastAttack
-        } else if cont_music || (ex > 0.005 && rf > 0.75 && rr > 0.25 && !is_clean) {
+        } else if sfx_veto && self.passthrough < 0.50 {
+            AudioSceneState::SfxVetoRestore
+        } else if sfx_neg {
+            self.was_music = true;
+            self.post_music_hops = 0;
+            AudioSceneState::SfxMusicNegotiating
+        } else if cont_music || (ex > 0.005 && rf > 0.75 && rr > 0.25 && !is_clean && !sfx_veto) {
             self.was_music = true;
             self.post_music_hops = 0;
             AudioSceneState::MusicOnlySuppress

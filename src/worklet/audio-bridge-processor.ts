@@ -1,4 +1,5 @@
 import { AudioSceneEngine } from '../dsp/audio-scene';
+import { AutoLeveler } from '../dsp/auto-leveler';
 import { DelayCompensatedMixer, type BlockAudioMetrics } from '../dsp/delay-mix';
 
 declare class AudioWorkletProcessor {
@@ -84,6 +85,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
   private readonly zeroBlock = new Float32Array(128);
   private readonly mixer = new DelayCompensatedMixer(384, 32768);
   private readonly audioScene = new AudioSceneEngine(sampleRate);
+  private readonly autoLeveler = new AutoLeveler(sampleRate);
 
   private workerPort: MessagePort | null = null;
   private seq = 0;
@@ -108,6 +110,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
   constructor(options?: AudioWorkletNodeOptions) {
     super();
     this.mixer.setAudioScene(this.audioScene);
+    this.mixer.setAutoLeveler(this.autoLeveler);
     const po = (options?.processorOptions ?? {}) as {
       hopSize?: number;
       algorithmicDelaySamples?: number;

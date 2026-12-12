@@ -5,6 +5,7 @@
 #![deny(missing_docs)]
 
 pub mod audio_scene;
+pub mod auto_leveler;
 pub mod clean_speech_guard;
 pub mod delay_mix;
 pub mod dual_mono;
@@ -14,6 +15,7 @@ pub mod model_dsp;
 pub mod onnx_meta;
 pub mod resampler;
 pub mod sanitize;
+pub mod sfx_arbiter;
 pub mod window;
 
 /// Supported neural speech enhancement / vocal separation model identifiers.

@@ -2,15 +2,17 @@
 
 use crate::audio::{AudioBackend, AudioDevice};
 use crate::licenses::load_license_notices;
-use crate::runtime::{parse_model_id, resolve_models_dir, NativeEngine};
+use crate::runtime::{parse_model_id, resolve_models_dir, run_preclean_2pass_wav, NativeEngine};
 use crate::state::AppState;
 use crate::ui_html::render_control_page;
 use clearspeech_ort::OrtRuntime;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -19,7 +21,9 @@ use std::time::Duration;
 const MAX_CONCURRENT_CONNS: usize = 8;
 const MAX_HEADER_BYTES: usize = 8192;
 const MAX_BODY_BYTES: usize = 4096;
+const MAX_CLEAN_FILE_BODY_BYTES: usize = 128 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+static TEMP_FILE_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// Generates a 256-bit CSPRNG session token (64 lowercase hex chars).
 pub fn generate_session_token() -> Result<String, String> {
@@ -144,7 +148,13 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedRequest, ParseError
             .map_err(|_| ParseError::BadRequest("invalid Content-Length"))?,
         None => 0,
     };
-    if content_len > MAX_BODY_BYTES {
+    let req_path = target.split_once('?').map_or(target.as_str(), |(p, _)| p);
+    let max_body = if method == "POST" && req_path == "/api/clean-file" {
+        MAX_CLEAN_FILE_BODY_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
+    if content_len > max_body {
         return Err(ParseError::PayloadTooLarge);
     }
 
@@ -636,6 +646,274 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                 send_json(stream, 200, "OK", &json!({ "ok": true }));
             }
         }
+        "/api/clean-file" => {
+            if req.method != "POST" {
+                if !is_allowed_host(&req.headers, &ctx.expected_host)
+                    || !is_allowed_origin(&req.headers, &ctx.expected_host, false)
+                {
+                    send_text(stream, 403, "Forbidden", "Forbidden");
+                    return;
+                }
+                send_response(
+                    stream,
+                    405,
+                    "Method Not Allowed",
+                    "text/plain; charset=utf-8",
+                    &[("Allow", "POST")],
+                    b"Method Not Allowed",
+                );
+                return;
+            }
+            if !is_allowed_host(&req.headers, &ctx.expected_host)
+                || !is_allowed_origin(&req.headers, &ctx.expected_host, true)
+            {
+                send_text(stream, 403, "Forbidden", "Forbidden");
+                return;
+            }
+            let tok = req
+                .headers
+                .get("x-clearspeech-token")
+                .map(String::as_str)
+                .unwrap_or("");
+            if !constant_time_eq(tok, &ctx.session_token) {
+                send_text(
+                    stream,
+                    401,
+                    "Unauthorized",
+                    "Unauthorized: missing or invalid session token",
+                );
+                return;
+            }
+            if req.body.is_empty() {
+                send_text(stream, 400, "Bad Request", "Empty request body");
+                return;
+            }
+
+            let Some(ort) = ctx.ort.clone() else {
+                send_text(
+                    stream,
+                    500,
+                    "Internal Server Error",
+                    "ONNX Runtime not initialized",
+                );
+                return;
+            };
+            let models_dir = match ctx
+                .models_dir
+                .clone()
+                .ok_or_else(|| "missing models_dir".to_string())
+                .or_else(|_| resolve_models_dir(ctx.exe_dir.as_deref()))
+            {
+                Ok(d) => d,
+                Err(e) => {
+                    send_text(stream, 500, "Internal Server Error", &e);
+                    return;
+                }
+            };
+
+            let (model_id, guard_enabled, wet_mix) = match ctx.state.lock() {
+                Ok(st) => (st.model, st.smart_scenes, st.wet_mix),
+                Err(_) => {
+                    send_text(stream, 500, "Internal Server Error", "State lock poisoned");
+                    return;
+                }
+            };
+
+            let raw_name = req
+                .headers
+                .get("x-clearspeech-filename")
+                .map(String::as_str)
+                .or_else(|| extract_query_param(&req.target, "filename"))
+                .unwrap_or(if req.body.starts_with(b"RIFF") {
+                    "input.wav"
+                } else {
+                    "input.bin"
+                });
+            let ext = raw_name
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            let (content_type, is_video) = match ext.as_str() {
+                "wav" => ("audio/wav", false),
+                "mp4" => ("video/mp4", true),
+                "mkv" => ("video/x-matroska", true),
+                "webm" => ("video/webm", true),
+                "mp3" => ("audio/mpeg", false),
+                "m4a" => ("audio/mp4", false),
+                _ => {
+                    send_text(
+                        stream,
+                        400,
+                        "Bad Request",
+                        "Unsupported file extension; expected wav, mp4, mkv, webm, mp3, or m4a",
+                    );
+                    return;
+                }
+            };
+
+            let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+            let pid = std::process::id();
+            let tmp_dir = std::env::temp_dir();
+            let in_path = tmp_dir.join(format!("clearspeech_clean_in_{pid}_{seq}.{ext}"));
+            let wav_in_path = tmp_dir.join(format!("clearspeech_clean_wavin_{pid}_{seq}.wav"));
+            let wav_out_path = tmp_dir.join(format!("clearspeech_clean_wavout_{pid}_{seq}.wav"));
+            let out_path = tmp_dir.join(format!("clearspeech_clean_out_{pid}_{seq}.{ext}"));
+
+            let cleanup = || {
+                let _ = fs::remove_file(&in_path);
+                let _ = fs::remove_file(&wav_in_path);
+                let _ = fs::remove_file(&wav_out_path);
+                let _ = fs::remove_file(&out_path);
+            };
+
+            if let Err(e) = fs::write(&in_path, &req.body) {
+                cleanup();
+                send_text(
+                    stream,
+                    500,
+                    "Internal Server Error",
+                    &format!("Failed to write temp input: {e}"),
+                );
+                return;
+            }
+
+            let actual_wav_in = if ext == "wav" {
+                &in_path
+            } else {
+                let ff_ok = Command::new("ffmpeg")
+                    .arg("-version")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if !ff_ok {
+                    cleanup();
+                    send_json(
+                        stream,
+                        501,
+                        "Not Implemented",
+                        &json!({ "error": "ffmpeg is required on PATH for non-WAV media" }),
+                    );
+                    return;
+                }
+                let status = Command::new("ffmpeg")
+                    .args([
+                        "-y",
+                        "-i",
+                        &in_path.to_string_lossy(),
+                        "-vn",
+                        "-acodec",
+                        "pcm_f32le",
+                        "-ar",
+                        "48000",
+                        "-ac",
+                        "2",
+                        &wav_in_path.to_string_lossy(),
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                if !status.map(|s| s.success()).unwrap_or(false) {
+                    cleanup();
+                    send_text(
+                        stream,
+                        400,
+                        "Bad Request",
+                        "ffmpeg failed to decode input audio",
+                    );
+                    return;
+                }
+                &wav_in_path
+            };
+
+            let report = match run_preclean_2pass_wav(
+                &ort,
+                &models_dir,
+                model_id,
+                guard_enabled,
+                wet_mix,
+                actual_wav_in,
+                &wav_out_path,
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    cleanup();
+                    send_text(stream, 400, "Bad Request", &e);
+                    return;
+                }
+            };
+
+            let out_bytes = if ext == "wav" {
+                fs::read(&wav_out_path)
+            } else {
+                let mut cmd = Command::new("ffmpeg");
+                cmd.arg("-y");
+                if is_video {
+                    cmd.args([
+                        "-i",
+                        &in_path.to_string_lossy(),
+                        "-i",
+                        &wav_out_path.to_string_lossy(),
+                        "-c:v",
+                        "copy",
+                        "-map",
+                        "0:v:0?",
+                        "-map",
+                        "1:a:0",
+                        "-shortest",
+                    ]);
+                } else {
+                    cmd.args(["-i", &wav_out_path.to_string_lossy()]);
+                }
+                cmd.arg(out_path.to_string_lossy().as_ref())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                if !cmd.status().map(|s| s.success()).unwrap_or(false) {
+                    cleanup();
+                    send_text(
+                        stream,
+                        500,
+                        "Internal Server Error",
+                        "ffmpeg failed to encode cleaned output",
+                    );
+                    return;
+                }
+                fs::read(&out_path)
+            };
+
+            cleanup();
+            match out_bytes {
+                Ok(bytes) => {
+                    let report_str = report.to_string();
+                    let disp = format!("attachment; filename=\"cleaned.{ext}\"");
+                    send_response(
+                        stream,
+                        200,
+                        "OK",
+                        content_type,
+                        &[
+                            ("Content-Disposition", disp.as_str()),
+                            ("X-ClearSpeech-Report", report_str.as_str()),
+                        ],
+                        &bytes,
+                    );
+                }
+                Err(e) => {
+                    send_text(
+                        stream,
+                        500,
+                        "Internal Server Error",
+                        &format!("Failed to read cleaned output: {e}"),
+                    );
+                }
+            }
+        }
         _ => send_text(stream, 404, "Not Found", "Not Found"),
     }
 }
@@ -1028,6 +1306,36 @@ mod tests {
         );
         let (code, _, _) = send_raw(&addr, &req_stop)?;
         assert_eq!(code, 200);
+
+        srv.stop();
+        Ok(())
+    }
+
+    #[test]
+    fn clean_file_enforces_401_403_405_and_keeps_other_body_cap() -> Result<(), String> {
+        let (mut srv, addr, tok) = spawn_test_server()?;
+
+        // 405 on GET /api/clean-file
+        let get_req = format!(
+            "GET /api/clean-file HTTP/1.1\r\nHost: {addr}\r\nX-ClearSpeech-Token: {tok}\r\n\r\n"
+        );
+        let (st, head, _) = send_raw(&addr, &get_req)?;
+        assert_eq!(st, 405);
+        assert!(head.contains("Allow: POST"));
+
+        // 403 on missing/cross-origin Origin on POST /api/clean-file
+        let bad_org = format!(
+            "POST /api/clean-file HTTP/1.1\r\nHost: {addr}\r\nOrigin: https://evil.example\r\nX-ClearSpeech-Token: {tok}\r\nContent-Length: 4\r\n\r\nRIFF"
+        );
+        let (st, _, _) = send_raw(&addr, &bad_org)?;
+        assert_eq!(st, 403);
+
+        // 401 on missing/bad token on POST /api/clean-file
+        let bad_tok = format!(
+            "POST /api/clean-file HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nX-ClearSpeech-Token: wrong\r\nContent-Length: 4\r\n\r\nRIFF"
+        );
+        let (st, _, _) = send_raw(&addr, &bad_tok)?;
+        assert_eq!(st, 401);
 
         srv.stop();
         Ok(())

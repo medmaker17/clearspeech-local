@@ -7,87 +7,452 @@ const CONTROL_PAGE_TEMPLATE: &str = r#"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>ClearSpeech Local Native (v__VERSION__)</title>
 <style>
-  body{margin:0;background:#0b1220;color:#e6edf7;font-family:system-ui,sans-serif;display:flex;justify-content:center;padding:24px}
-  .card{width:100%;max-width:500px;background:#111b2e;border:1px solid #24334d;border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:14px}
-  h1{font-size:18px;margin:0} .sub{font-size:12px;color:#93a4bd;margin:2px 0 0}
-  label{font-size:12px;color:#93a4bd;display:block;margin-bottom:4px}
-  select,button,input[type=range]{width:100%;padding:10px;border-radius:8px;border:1px solid #24334d;background:#162238;color:#e6edf7;font-size:14px}
-  .btn-primary{background:#14b8a6;color:#042f2e;font-weight:700;border:none;cursor:pointer}
-  .btn-stop{background:#7f1d1d;color:#fecaca;border:none;cursor:pointer;font-weight:700}
-  .btn-sec{background:#162238;color:#93a4bd;border:1px solid #24334d;cursor:pointer;font-size:12px;padding:8px}
-  .btn-sec.on{border-color:rgba(20,184,166,.55);color:#5eead4;background:rgba(20,184,166,.12)}
-  .row{display:flex;gap:8px;align-items:center}
-  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12px;background:#162238;padding:10px;border-radius:8px}
-  .scene-card{background:#162238;border:1px solid #24334d;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
-  .scene-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
-  .scene-pill{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;border:1px solid rgba(20,184,166,.45);background:rgba(20,184,166,.15);color:#5eead4}
-  .scene-pill.pass{border-color:rgba(56,189,248,.5);background:rgba(56,189,248,.16);color:#7dd3fc}
-  .scene-pill.warn{border-color:rgba(245,158,11,.5);background:rgba(245,158,11,.16);color:#fcd34d}
-  .scene-pill.idle{border-color:#24334d;background:#0b1220;color:#93a4bd}
-  .chips{display:flex;flex-wrap:wrap;gap:6px}
-  .chip{font-size:11px;padding:2px 7px;border-radius:6px;background:#0b1220;border:1px solid #24334d;color:#93a4bd}
-  .chip.active{border-color:rgba(245,158,11,.5);color:#fcd34d;background:rgba(245,158,11,.12)}
-  .chip.ok{border-color:rgba(20,184,166,.5);color:#5eead4;background:rgba(20,184,166,.12)}
-  .hist{display:flex;flex-direction:column;gap:3px;font-size:11px;color:#93a4bd;border-top:1px solid #24334d;padding-top:6px}
-  .note{font-size:11.5px;color:#93a4bd;line-height:1.5}
-  pre{white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #24334d;border-radius:8px;padding:10px;font-size:11px;max-height:240px;overflow:auto;display:none;direction:ltr;text-align:left}
+  :root {
+    --bg: #141311;
+    --surface: #1b1916;
+    --surface-raised: #24211d;
+    --border: rgba(242, 237, 228, 0.09);
+    --text: #f2ede4;
+    --text-secondary: #b5aea2;
+    --text-muted: #8a8378;
+    --accent: #e2a03f;
+    --accent-hover: #eba94a;
+    --accent-text: #1a1308;
+    --ok: #4cc38a;
+    --danger: #e5484d;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Noto Sans Arabic", "IBM Plex Sans Arabic", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+    letter-spacing: 0;
+    display: flex;
+    justify-content: center;
+    padding: 24px 16px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell {
+    width: 100%;
+    max-width: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .icon-16 { width: 16px; height: 16px; flex-shrink: 0; }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  h1 {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: 0;
+    color: var(--text);
+  }
+  .sub {
+    font-size: 13px;
+    color: var(--text-muted);
+    margin-top: 4px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .status-tag {
+    padding-block: 4px;
+    padding-inline: 8px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .status-tag.active {
+    background: rgba(76, 195, 138, 0.12);
+    color: var(--ok);
+    border-color: rgba(76, 195, 138, 0.35);
+  }
+  .status-tag.warn {
+    background: rgba(226, 160, 63, 0.14);
+    color: var(--accent);
+    border-color: rgba(226, 160, 63, 0.35);
+  }
+  .row { display: flex; gap: 8px; align-items: center; }
+  button, select {
+    font-family: inherit;
+    letter-spacing: 0;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+    color: var(--text);
+    font-size: 14px;
+    transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease), transform 120ms var(--ease);
+  }
+  button { cursor: pointer; }
+  button:active:not(:disabled) { transform: scale(0.98); }
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  select { width: 100%; padding: 8px 12px; min-height: 40px; }
+  .btn-primary {
+    flex: 1;
+    min-height: 44px;
+    padding: 8px 16px;
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: transparent;
+    font-weight: 600;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-stop {
+    flex: 1;
+    min-height: 44px;
+    padding: 8px 16px;
+    background: rgba(229, 72, 77, 0.16);
+    color: var(--text);
+    border-color: rgba(229, 72, 77, 0.45);
+    font-weight: 600;
+  }
+  .btn-sec {
+    min-height: 44px;
+    padding: 8px 12px;
+    background: var(--surface-raised);
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .btn-sec:hover { border-color: rgba(242, 237, 228, 0.2); color: var(--text); }
+  .btn-sec.on {
+    border-color: rgba(76, 195, 138, 0.35);
+    color: var(--ok);
+    background: rgba(76, 195, 138, 0.1);
+  }
+  .btn-sec.bypass-on {
+    border-color: rgba(226, 160, 63, 0.45);
+    color: var(--accent);
+    background: rgba(226, 160, 63, 0.14);
+  }
+  .strip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .strip-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+  .meters { display: flex; flex-direction: column; gap: 8px; }
+  .meter-row { display: flex; flex-direction: column; gap: 4px; }
+  .meter-top { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-secondary); }
+  .meter-val { font-size: 12px; color: var(--text-muted); }
+  .meter-track {
+    height: 6px;
+    width: 100%;
+    border-radius: 4px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .meter-fill { height: 100%; border-radius: 4px; transition: width 160ms var(--ease); }
+  .meter-speech { background: var(--ok); }
+  .meter-music { background: var(--accent); }
+  .meter-sfx { background: #e8c37e; }
+  .strip-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  .meta-tag {
+    padding-block: 2px;
+    padding-inline: 8px;
+    border-radius: 6px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .dropzone {
+    border: 1px dashed rgba(226, 160, 63, 0.45);
+    border-radius: 8px;
+    background: var(--surface-raised);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
+  }
+  .dropzone.dragover {
+    border-color: var(--accent);
+    background: rgba(226, 160, 63, 0.08);
+  }
+  .dropzone-title { font-size: 14px; font-weight: 500; color: var(--text); }
+  .dropzone-sub { font-size: 13px; color: var(--text-muted); }
+  .clean-status { font-size: 13px; color: var(--text-secondary); display: none; }
+  .clean-report {
+    display: none;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .clean-dl {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-text);
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 13px;
+  }
+  details.adv { padding: 0; }
+  details.adv summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    user-select: none;
+  }
+  details.adv summary::-webkit-details-marker { display: none; }
+  .adv-body {
+    padding: 16px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  label.field-label { font-size: 13px; color: var(--text-secondary); display: block; margin-bottom: 8px; }
+  input[type=range] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--bg);
+    cursor: pointer;
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--bg);
+    cursor: pointer;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    font-size: 13px;
+  }
+  .stat-box {
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+  }
+  .stat-k { font-size: 12px; color: var(--text-muted); }
+  .stat-v { font-size: 13px; font-weight: 600; color: var(--text); margin-top: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    font-size: 12px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+  .chip.active { border-color: rgba(226, 160, 63, 0.4); color: var(--accent); background: rgba(226, 160, 63, 0.1); }
+  .chip.ok { border-color: rgba(76, 195, 138, 0.35); color: var(--ok); background: rgba(76, 195, 138, 0.1); }
+  .hist { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 8px; }
+  .note { font-size: 13px; color: var(--text-muted); line-height: 1.6; }
+  .err { font-size: 13px; color: var(--danger); }
+  .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 12px;
+    max-height: 240px;
+    overflow: auto;
+    display: none;
+    direction: ltr;
+    text-align: start;
+  }
 </style>
 </head>
 <body>
-<div class="card">
-  <div>
-    <h1>كلام واضح — ClearSpeech Native (v__VERSION__)</h1>
-    <p class="sub">إزالة موسيقى الخلفية محلياً مع نظام الحالات الذكية (16 حالة)</p>
-  </div>
-  <div>
-    <label>المحرك العصبي (ONNX محلي)</label>
-    <select id="model">
-      <option value="dpdfnet_hr">DPDFNet-2 HR (48 kHz افتراضي • Apache-2.0)</option>
-      <option value="dpdfnet8_hr">DPDFNet-8 HR (48 kHz عالي السعة • Apache-2.0)</option>
-      <option value="fastenhancer_s">FastEnhancer-S (48 kHz • MIT)</option>
-      <option value="fastenhancer_t">FastEnhancer-T (48 kHz فائق الخفة • MIT)</option>
-      <option value="fastenhancer_m">FastEnhancer-M (48 kHz • MIT)</option>
-      <option value="gtcrn">GTCRN (16 kHz مع إعادة تشكيل • MIT)</option>
-    </select>
-  </div>
-  <div>
-    <label>جهاز الإخراج (إن وُجد)</label>
-    <select id="outdev"><option value="">الافتراضي للنظام</option></select>
-  </div>
-  <div class="row">
-    <button id="toggleBtn" class="btn-primary">ابدأ المعالجة</button>
-    <button id="bypassBtn">تجاوز فوري: مغلق</button>
-  </div>
-  <div class="row">
-    <button id="guardBtn" class="btn-sec on">الحالات الذكية التلقائية: مفعّلة</button>
-  </div>
-  <div class="scene-card">
-    <div class="scene-head">
-      <span style="font-size:12px;color:#93a4bd">الحالة النشطة الآن</span>
-      <span id="scenePill" class="scene-pill idle">متوقف</span>
+<main class="shell">
+  <header class="topbar">
+    <div>
+      <h1>كلام واضح — <bdi dir="ltr">ClearSpeech Native (v__VERSION__)</bdi></h1>
+      <p class="sub">عزل موسيقى الخلفية محلياً مع حماية المؤثرات الصوتية (<bdi dir="ltr">Dual-Engine</bdi>)</p>
     </div>
-    <div id="sceneMeta" style="font-size:11.5px;color:#93a4bd">—</div>
-    <div class="chips">
-      <span id="chipLimiter" class="chip">حماية التشويش: هادئ</span>
-      <span id="chipMono" class="chip">القنوات: —</span>
-      <span id="chipSwitch" class="chip">النموذج: مستقر</span>
+    <span id="scenePill" class="status-tag">متوقف</span>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <button id="toggleBtn" class="btn-primary">ابدأ المعالجة</button>
+      <button id="bypassBtn" class="btn-sec">تجاوز فوري: مغلق</button>
     </div>
-    <div id="sceneHist" class="hist" style="display:none"></div>
-  </div>
-  <div>
-    <label>مزج الأصلي / المعالَج: <span id="mixPct">100%</span></label>
-    <input id="mix" type="range" min="0" max="100" value="100"/>
-  </div>
-  <div class="stats">
-    <div>RTF: <b id="rtf">—</b></div>
-    <div>القفزة: <b id="infer">—</b></div>
-    <div>التأخير: <b id="lat">—</b></div>
-  </div>
-  <p id="err" class="note" style="color:#fca5a5"></p>
-  <p class="note">ملاحظة: على Linux يظهر جهاز افتراضي باسم <b>ClearSpeech_Input</b> في إعدادات الصوت؛ وجّه صوت أي تطبيق إليه لسماعه معالجاً عبر السماعات.</p>
-  <button id="licensesBtn" class="btn-sec">عرض التراخيص وإشعارات الطرف الثالث</button>
-  <pre id="licensesBox"></pre>
-</div>
+    <p id="err" class="err"></p>
+  </section>
+
+  <section class="card">
+    <div class="strip-head">
+      <div class="strip-title">
+        <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 12h2"/><path d="M6 8v8"/><path d="M10 5v14"/><path d="M14 9v6"/><path d="M18 7v10"/><path d="M22 12h-2"/>
+        </svg>
+        <span>التحكم الثنائي الحي</span>
+      </div>
+      <span id="contentProfileTag" class="meta-tag">متوازن</span>
+    </div>
+    <div class="meters">
+      <div class="meter-row">
+        <div class="meter-top"><span>الكلام</span><span id="speechVal" class="meter-val mono">0%</span></div>
+        <div class="meter-track"><div id="speechFill" class="meter-fill meter-speech" style="width:0%"></div></div>
+      </div>
+      <div class="meter-row">
+        <div class="meter-top"><span>عزل الموسيقى</span><span id="musicVal" class="meter-val mono">0%</span></div>
+        <div class="meter-track"><div id="musicFill" class="meter-fill meter-music" style="width:0%"></div></div>
+      </div>
+      <div class="meter-row">
+        <div class="meter-top"><span>حماية المؤثرات</span><span id="sfxVal" class="meter-val mono">0%</span></div>
+        <div class="meter-track"><div id="sfxFill" class="meter-fill meter-sfx" style="width:0%"></div></div>
+      </div>
+    </div>
+    <div class="strip-meta">
+      <span id="sfxProtectedCount" class="mono">مؤثرات محمية: 0</span>
+      <span id="sceneMeta" class="note">جاهز للتحليل التلقائي للمشهد الصوتي</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="strip-title">
+      <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+      <span>تنظيف ملف بمرورين (<bdi dir="ltr">0 ms</bdi>)</span>
+    </div>
+    <div id="cleanDropzone" class="dropzone" tabindex="0" role="button">
+      <div class="dropzone-title">اسحب ملف صوت أو فيديو هنا أو انقر للاختيار</div>
+      <div class="dropzone-sub">يدعم <bdi dir="ltr">.wav</bdi> و<bdi dir="ltr">.mp4</bdi> و<bdi dir="ltr">.mkv</bdi> و<bdi dir="ltr">.webm</bdi> و<bdi dir="ltr">.mp3</bdi> عبر <bdi dir="ltr">POST /api/clean-file</bdi></div>
+      <input id="cleanFileInput" type="file" accept=".wav,.mp4,.mkv,.webm,.mp3,.m4a" style="display:none"/>
+    </div>
+    <div id="cleanStatus" class="clean-status"></div>
+    <div id="cleanReport" class="clean-report">
+      <div id="cleanReportSummary"></div>
+      <a id="cleanDownloadLink" class="clean-dl" download="cleaned.wav">تنزيل الملف المنظّف (<bdi dir="ltr">.wav</bdi>)</a>
+    </div>
+  </section>
+
+  <details id="advancedDetails" class="card adv">
+    <summary>
+      <span>إعدادات متقدمة</span>
+      <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m6 9 6 6 6-6"/>
+      </svg>
+    </summary>
+    <div class="adv-body">
+      <div>
+        <label class="field-label" for="mix">مزج الأصلي / المعالَج: <span id="mixPct" class="mono">100%</span></label>
+        <input id="mix" type="range" min="0" max="100" value="100"/>
+      </div>
+      <div>
+        <button id="guardBtn" class="btn-sec on" style="width:100%">الحالات الذكية التلقائية: مفعّلة</button>
+      </div>
+      <div>
+        <label class="field-label" for="model">المحرك العصبي (<bdi dir="ltr">ONNX</bdi> محلي)</label>
+        <select id="model">
+          <option value="dpdfnet_hr">DPDFNet-2 HR (48 kHz افتراضي • Apache-2.0)</option>
+          <option value="dpdfnet8_hr">DPDFNet-8 HR (48 kHz عالي السعة • Apache-2.0)</option>
+          <option value="fastenhancer_s">FastEnhancer-S (48 kHz • MIT)</option>
+          <option value="fastenhancer_t">FastEnhancer-T (48 kHz فائق الخفة • MIT)</option>
+          <option value="fastenhancer_m">FastEnhancer-M (48 kHz • MIT)</option>
+          <option value="gtcrn">GTCRN (16 kHz مع إعادة تشكيل • MIT)</option>
+        </select>
+      </div>
+      <div>
+        <label class="field-label" for="outdev">جهاز الإخراج (إن وُجد)</label>
+        <select id="outdev"><option value="">الافتراضي للنظام</option></select>
+      </div>
+      <div class="stats">
+        <div class="stat-box"><div class="stat-k"><bdi dir="ltr">RTF</bdi></div><div id="rtf" class="stat-v mono">—</div></div>
+        <div class="stat-box"><div class="stat-k">القفزة</div><div id="infer" class="stat-v mono">—</div></div>
+        <div class="stat-box"><div class="stat-k">التأخير</div><div id="lat" class="stat-v mono">—</div></div>
+      </div>
+      <div class="chips">
+        <span id="chipLimiter" class="chip">حماية التشويش: هادئ</span>
+        <span id="chipMono" class="chip">القنوات: —</span>
+        <span id="chipSwitch" class="chip">النموذج: مستقر</span>
+      </div>
+      <div id="sceneHist" class="hist" style="display:none"></div>
+      <p class="note">ملاحظة: على <bdi dir="ltr">Linux</bdi> يظهر جهاز افتراضي باسم <bdi dir="ltr">ClearSpeech_Input</bdi> في إعدادات الصوت؛ وجّه صوت أي تطبيق إليه لسماعه معالجاً عبر السماعات.</p>
+      <button id="licensesBtn" class="btn-sec" style="width:100%">عرض التراخيص وإشعارات الطرف الثالث</button>
+      <pre id="licensesBox"></pre>
+    </div>
+  </details>
+</main>
 <script>
 const SESSION_TOKEN = "__SESSION_TOKEN__";
 if (window.location.search) {
@@ -97,38 +462,65 @@ function apiFetch(url, opts = {}) {
   const headers = Object.assign({}, opts.headers || {}, { "X-ClearSpeech-Token": SESSION_TOKEN });
   return fetch(url, Object.assign({}, opts, { headers }));
 }
-function scenePillClass(id, running) {
-  if (!running) return 'scene-pill idle';
-  if (id === 'clean_speech_passthrough' || id === 'singing_or_chant') return 'scene-pill pass';
-  if (id === 'manual_bypass' || id === 'underrun_recovery' || id === 'model_warm_switching' || id === 'speech_collapse_repair') return 'scene-pill warn';
-  return 'scene-pill';
+function sceneTagClass(id, running) {
+  if (!running) return 'status-tag';
+  if (id === 'manual_bypass' || id === 'underrun_recovery' || id === 'model_warm_switching' || id === 'speech_collapse_repair') return 'status-tag warn';
+  return 'status-tag active';
+}
+function profileLabel(p) {
+  if (p === 'speech') return 'حوار صافي';
+  if (p === 'sfx_rich') return 'غني بالمؤثرات';
+  if (p === 'music_heavy') return 'موسيقى كثيفة';
+  return 'متوازن';
+}
+function pct(v) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(100, Math.round(v * 100)));
 }
 async function refresh() {
   const res = await apiFetch('/api/state');
   if (!res.ok) return;
   const r = await res.json();
-  document.getElementById('toggleBtn').textContent = r.running ? 'إيقاف المعالجة' : 'ابدأ المعالجة';
-  document.getElementById('toggleBtn').className = r.running ? 'btn-stop' : 'btn-primary';
-  document.getElementById('bypassBtn').textContent = r.bypass ? 'تجاوز فوري: مفعّل' : 'تجاوز فوري: مغلق';
+  const tBtn = document.getElementById('toggleBtn');
+  tBtn.textContent = r.running ? 'إيقاف المعالجة' : 'ابدأ المعالجة';
+  tBtn.className = r.running ? 'btn-stop' : 'btn-primary';
+
+  const bBtn = document.getElementById('bypassBtn');
+  bBtn.textContent = r.bypass ? 'تجاوز فوري: مفعّل' : 'تجاوز فوري: مغلق';
+  bBtn.className = r.bypass ? 'btn-sec bypass-on' : 'btn-sec';
+
   const smartOn = r.smartScenes !== undefined ? r.smartScenes : r.cleanSpeechGuard;
   const gb = document.getElementById('guardBtn');
   gb.textContent = smartOn ? 'الحالات الذكية التلقائية: مفعّلة' : 'الحالات الذكية التلقائية: مغلقة';
   gb.className = smartOn ? 'btn-sec on' : 'btn-sec';
+
   document.getElementById('model').value = r.model;
   document.getElementById('mix').value = Math.round(r.wetMix * 100);
   document.getElementById('mixPct').textContent = Math.round(r.wetMix * 100) + '%';
   document.getElementById('rtf').textContent = r.running ? r.lastRtf.toFixed(3) : '—';
-  document.getElementById('infer').textContent = r.running ? r.lastInferMs.toFixed(2)+' ms' : '—';
-  document.getElementById('lat').textContent = r.running ? r.latencyMs.toFixed(1)+' ms' : '—';
+  document.getElementById('infer').textContent = r.running ? r.lastInferMs.toFixed(2) + ' ms' : '—';
+  document.getElementById('lat').textContent = r.running ? r.latencyMs.toFixed(1) + ' ms' : '—';
 
   const pill = document.getElementById('scenePill');
   pill.textContent = r.running ? (r.activeStateAr || 'قيد التشغيل') : 'متوقف';
-  pill.className = scenePillClass(r.activeState, r.running);
+  pill.className = sceneTagClass(r.activeState, r.running);
+
+  const sc = r.sceneTelemetry || {};
+  const sp = r.running ? pct(sc.speechActivity !== undefined ? sc.speechActivity : (r.bypass ? 0.5 : 0.65)) : 0;
+  const mu = (r.running && !r.bypass) ? pct(sc.musicActivity !== undefined ? sc.musicActivity : sc.wetGain) : 0;
+  const sx = (r.running && !r.bypass) ? pct(sc.sfxRestore) : 0;
+  document.getElementById('speechFill').style.width = sp + '%';
+  document.getElementById('musicFill').style.width = mu + '%';
+  document.getElementById('sfxFill').style.width = sx + '%';
+  document.getElementById('speechVal').textContent = sp + '%';
+  document.getElementById('musicVal').textContent = mu + '%';
+  document.getElementById('sfxVal').textContent = sx + '%';
+  document.getElementById('sfxProtectedCount').textContent = 'مؤثرات محمية: ' + (sc.sfxProtectedCount || 0);
+  document.getElementById('contentProfileTag').textContent = profileLabel(sc.contentProfile);
 
   const metaEl = document.getElementById('sceneMeta');
   if (r.running && r.sceneTelemetry) {
-    const sc = r.sceneTelemetry;
-    metaEl.textContent = 'نسبة العزل الحالية: ' + Math.round(sc.wetGain * 100) + '% • سياق نظيف: ' + Math.round(sc.cleanContext * 100) + '% • ترميم: ' + Math.round(sc.repair * 100) + '%';
+    metaEl.textContent = 'العزل: ' + Math.round((sc.wetGain || 0) * 100) + '% — سياق نظيف: ' + Math.round((sc.cleanContext || 0) * 100) + '%';
   } else {
     metaEl.textContent = smartOn ? 'جاهز للتحليل التلقائي للمشهد الصوتي' : 'الوضع الذكي مغلق (عزل ثابت)';
   }
@@ -146,13 +538,13 @@ async function refresh() {
   sw.className = r.modelSwitching ? 'chip active' : 'chip';
 
   const histEl = document.getElementById('sceneHist');
-  const hist = (r.sceneTelemetry && Array.isArray(r.sceneTelemetry.history)) ? r.sceneTelemetry.history : [];
+  const hist = Array.isArray(sc.history) ? sc.history : [];
   if (r.running && hist.length > 0) {
     histEl.style.display = 'flex';
     histEl.replaceChildren();
     for (const item of hist.slice(-5).reverse()) {
       const row = document.createElement('div');
-      row.textContent = (item.fromAr || item.from) + ' ← ' + (item.toAr || item.to) + ' (' + Math.round(item.wetGain * 100) + '%)';
+      row.textContent = (item.fromAr || item.from) + ' → ' + (item.toAr || item.to) + ' (' + Math.round(item.wetGain * 100) + '%)';
       histEl.appendChild(row);
     }
   } else {
@@ -170,6 +562,68 @@ async function loadDevs() {
     o.value = d.id; o.textContent = d.name; sel.appendChild(o);
   }
 }
+async function cleanSelectedFile(file) {
+  if (!file) return;
+  const statusEl = document.getElementById('cleanStatus');
+  const reportEl = document.getElementById('cleanReport');
+  const summaryEl = document.getElementById('cleanReportSummary');
+  const dlEl = document.getElementById('cleanDownloadLink');
+  reportEl.style.display = 'none';
+  statusEl.style.display = 'block';
+  statusEl.textContent = 'جارٍ التنظيف بمرورين والتحقق من: ' + file.name + '…';
+  try {
+    const buf = await file.arrayBuffer();
+    const res = await apiFetch('/api/clean-file?filename=' + encodeURIComponent(file.name), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-ClearSpeech-Filename': encodeURIComponent(file.name)
+      },
+      body: buf
+    });
+    if (!res.ok) {
+      const errTxt = await res.text();
+      statusEl.textContent = 'تعذر تنظيف الملف: ' + (errTxt || res.status);
+      return;
+    }
+    const reportHdr = res.headers.get('X-ClearSpeech-Report');
+    const outBlob = await res.blob();
+    const url = URL.createObjectURL(outBlob);
+    dlEl.href = url;
+    const base = file.name.replace(/\.[^.]+$/, '') || 'audio';
+    dlEl.download = base + '_clearspeech.wav';
+    let summary = 'اكتمل التنظيف بمرورين (التأخير: 0.0 ms).';
+    if (reportHdr) {
+      try {
+        const rep = JSON.parse(reportHdr);
+        const sfx = rep.sfxProtectedCount ?? rep.sfx_protected_count ?? 0;
+        const db = typeof rep.musicRemovedDb === 'number' ? rep.musicRemovedDb.toFixed(1) + ' dB' : '—';
+        summary = 'اكتمل التنظيف — إزالة الموسيقى: ' + db + ' — مؤثرات محمية: ' + sfx + ' — التأخير: 0.0 ms';
+      } catch {}
+    }
+    summaryEl.textContent = summary;
+    statusEl.style.display = 'none';
+    reportEl.style.display = 'flex';
+  } catch (e) {
+    statusEl.textContent = 'خطأ أثناء المعالجة المحلية: ' + (e && e.message ? e.message : e);
+  }
+}
+const dropzone = document.getElementById('cleanDropzone');
+const fileInput = document.getElementById('cleanFileInput');
+dropzone.onclick = () => fileInput.click();
+dropzone.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } };
+dropzone.ondragover = (e) => { e.preventDefault(); dropzone.classList.add('dragover'); };
+dropzone.ondragleave = () => dropzone.classList.remove('dragover');
+dropzone.ondrop = (e) => {
+  e.preventDefault();
+  dropzone.classList.remove('dragover');
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+    cleanSelectedFile(e.dataTransfer.files[0]);
+  }
+};
+fileInput.onchange = (e) => {
+  if (e.target.files && e.target.files[0]) cleanSelectedFile(e.target.files[0]);
+};
 document.getElementById('toggleBtn').onclick = async () => {
   const r = await (await apiFetch('/api/state')).json();
   await apiFetch(r.running ? '/api/stop' : '/api/start', {

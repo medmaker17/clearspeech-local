@@ -50,4 +50,20 @@ describe('Build verification & manifest preservation', () => {
     expect(fetchPy).not.toMatch(/https:\/\/[^\s"']*\/continuous\//);
     expect(buildNativeJs).toContain('--runtime-file');
   });
+
+  it('registers keyboard shortcuts and prepares 0 ms pre-render player assets', () => {
+    for (const rel of ['src/manifest.json', 'src/firefox-desktop/manifest.json']) {
+      const m = JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
+      expect(m.commands?.['_execute_action']?.suggested_key?.default).toBe('Alt+Shift+S');
+      expect(m.commands?.['toggle-capture']?.suggested_key?.default).toBe('Alt+Shift+C');
+      expect(m.commands?.['toggle-bypass']?.suggested_key?.default).toBe('Alt+Shift+B');
+    }
+    expect(fs.existsSync(path.join(ROOT, 'src/prepare/prepare.html'))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, 'src/prepare/prepare.css'))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, 'src/prepare/prepare.ts'))).toBe(true);
+    const buildExt = fs.readFileSync(path.join(ROOT, 'scripts/build-extension.mjs'), 'utf8');
+    expect(buildExt).toContain('src/prepare/prepare.ts');
+    expect(buildExt).toContain('prepare.html');
+    expect(buildExt).toContain('prepare.css');
+  });
 });

@@ -309,6 +309,7 @@ def run_native_wav(
     wav_out: Path,
     no_guard: bool = False,
     scene_stats: bool = False,
+    preclean: bool = False,
 ) -> dict | None:
     env = os.environ.copy()
     env["ORT_LIB_PATH"] = str(
@@ -327,6 +328,8 @@ def run_native_wav(
         cmd.append("--no-guard")
     if scene_stats:
         cmd.append("--scene-stats")
+    if preclean:
+        cmd.append("--preclean")
     proc = subprocess.run(
         cmd, env=env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
@@ -515,6 +518,101 @@ def main() -> None:
         assert dyn_c2 <= 1.0, f"dyn_c2 gate failed: {dyn_c2:.2f}% > 1.0%"
         assert st_dyn["stateCounts"].get("silence_standby", 0) > 0
         assert st_dyn["stateCounts"].get("clean_speech_passthrough", 0) > 0
+
+        # 6. SFX preservation gates (attenuation <= 5.5 dB)
+        rng = np.random.default_rng(42)
+
+        def make_sfx_claps(n: int = 48000 * 3) -> np.ndarray:
+            x = np.zeros(n, dtype=np.float32)
+            for pos in (24000, 52000, 84000, 112000):
+                burst = rng.standard_normal(3600).astype(np.float32)
+                env = np.exp(-np.arange(3600, dtype=np.float32) / 1100.0)
+                x[pos : pos + 3600] += 0.35 * burst * env
+            return np.stack([x, x], axis=1)
+
+        def make_sfx_impacts(n: int = 48000 * 3) -> np.ndarray:
+            x = np.zeros(n, dtype=np.float32)
+            for pos in (28000, 68000, 108000):
+                t_i = np.arange(4800, dtype=np.float32) / 48000.0
+                thud = rng.standard_normal(4800).astype(np.float32) * np.exp(-t_i * 18.0)
+                crack = rng.standard_normal(4800).astype(np.float32) * np.exp(-t_i * 45.0)
+                x[pos : pos + 4800] += 0.32 * (0.45 * thud + 0.65 * crack)
+            return np.stack([x, x], axis=1)
+
+        def make_sfx_explosion(n: int = 48000 * 3) -> np.ndarray:
+            x = np.zeros(n, dtype=np.float32)
+            pos = 24000
+            dur = 28800
+            t_e = np.arange(dur, dtype=np.float32) / 48000.0
+            noise = rng.standard_normal(dur).astype(np.float32)
+            env = np.exp(-t_e * 6.5)
+            x[pos : pos + dur] = 0.35 * noise * env
+            return np.stack([x, x], axis=1)
+
+        def make_sfx_applause(n: int = 48000 * 3) -> np.ndarray:
+            noise = rng.standard_normal(n).astype(np.float32)
+            x = 0.14 * noise
+            for pos in range(4800, n - 1200, 2200):
+                x[pos : pos + 600] += 0.12 * rng.standard_normal(600).astype(np.float32)
+            x = np.clip(x, -0.95, 0.95)
+            return np.stack([x, x], axis=1)
+
+        def make_sfx_rain(n: int = 48000 * 3) -> np.ndarray:
+            noise = rng.standard_normal(n).astype(np.float32)
+            x = np.clip(0.14 * noise, -0.95, 0.95)
+            return np.stack([x, x], axis=1)
+
+        sfx_cases = {
+            "sfx_claps": make_sfx_claps(),
+            "sfx_impacts": make_sfx_impacts(),
+            "sfx_explosion": make_sfx_explosion(),
+            "sfx_applause": make_sfx_applause(),
+            "sfx_rain": make_sfx_rain(),
+        }
+        for name, sig in sfx_cases.items():
+            s_in = tmp / f"{name}.wav"
+            s_out = tmp / f"{name}_out.wav"
+            write_wav_f32(s_in, 48000, sig)
+            st_sfx = run_native_wav(
+                bin_path, "dpdfnet_hr", s_in, s_out, no_guard=False, scene_stats=True
+            )
+            _, est_sfx = read_wav_f32(s_out)
+            in_s = sig[:-2400]
+            out_s = est_sfx[2400:]
+            active = np.abs(in_s.mean(axis=1)) > 0.015
+            in_e_s = float(np.mean(in_s[active] ** 2) + 1e-12)
+            out_e_s = float(np.mean(out_s[active] ** 2) + 1e-12)
+            atten_db = 10.0 * np.log10(in_e_s / out_e_s)
+            print(f"  [SFX] {name:14s} atten={atten_db:.2f} dB (max 5.5 dB) states={st_sfx['stateCounts']}")
+            assert atten_db <= 5.5, f"{name} attenuated too much: {atten_db:.2f} dB > 5.5 dB"
+
+        for mix_name, sfx_fn in (("dlg+claps", make_sfx_claps), ("dlg+impacts", make_sfx_impacts)):
+            sfx_sig = sfx_fn(48000 * 3)
+            mix_sig = np.clip(dlg[: 48000 * 3] + sfx_sig, -0.98, 0.98).astype(np.float32)
+            m_in = tmp / f"{mix_name}.wav"
+            m_out = tmp / f"{mix_name}_out.wav"
+            write_wav_f32(m_in, 48000, mix_sig)
+            st_m = run_native_wav(
+                bin_path, "dpdfnet_hr", m_in, m_out, no_guard=False, scene_stats=True
+            )
+            _, est_m = read_wav_f32(m_out)
+            burst_mask = np.abs(sfx_sig[:-2400].mean(axis=1)) > 0.03
+            in_b = float(np.mean(mix_sig[:-2400][burst_mask] ** 2) + 1e-12)
+            out_b = float(np.mean(est_m[2400:][burst_mask] ** 2) + 1e-12)
+            burst_atten = 10.0 * np.log10(in_b / out_b)
+            print(f"  [SFX] {mix_name:14s} burst_atten={burst_atten:.2f} dB (max 5.5 dB) states={st_m['stateCounts']}")
+            assert burst_atten <= 5.5, f"{mix_name} burst attenuated too much: {burst_atten:.2f} dB"
+
+        # 7. --preclean 2-pass 0-sample lag check
+        pre_out = tmp / "dlg_preclean.wav"
+        run_native_wav(
+            bin_path, "dpdfnet_hr", dlg_wav, pre_out, no_guard=False, preclean=True
+        )
+        _, pre_est = read_wav_f32(pre_out)
+        assert len(pre_est) == len(dlg_short), f"preclean length mismatch: {len(pre_est)} != {len(dlg_short)}"
+        pre_lag = align_lag(dlg_short, pre_est)
+        print(f"  [PRECLEAN OK] lag={pre_lag} (expected 0)")
+        assert pre_lag == 0, f"preclean lag={pre_lag}, expected 0"
 
     print("[ALL PARITY & QUALITY GATES PASSED]")
 

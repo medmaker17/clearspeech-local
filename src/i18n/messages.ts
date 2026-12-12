@@ -88,6 +88,20 @@ export interface LocaleMessages {
   chipSwitchOk: string;
   chipSwitchBusy: string;
   chipWasmFallback: string;
+  prepareBtn: string;
+  rememberedSiteHint: string;
+  forgetSiteLabel: string;
+  forgetSiteBtn: string;
+  advancedSettings: string;
+  dualEngineHeading: string;
+  meterSpeech: string;
+  meterMusic: string;
+  meterSfx: string;
+  sfxProtectedPrefix: string;
+  profileSpeech: string;
+  profileSfxRich: string;
+  profileMusicHeavy: string;
+  profileBalanced: string;
   engines: Record<ModelId, EngineText>;
 }
 
@@ -180,6 +194,20 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     chipSwitchOk: 'النموذج: مستقر',
     chipSwitchBusy: 'النموذج: جارٍ التبديل…',
     chipWasmFallback: 'تحويل تلقائي إلى WASM',
+    prepareBtn: 'تحضير فيديو (0 ms)',
+    rememberedSiteHint: 'موقع محفوظ — جاهز للتشغيل على',
+    forgetSiteLabel: 'الموقع المحفوظ حالياً',
+    forgetSiteBtn: 'نسيان هذا الموقع',
+    advancedSettings: 'إعدادات متقدمة',
+    dualEngineHeading: 'التحكم الثنائي الحي',
+    meterSpeech: 'الكلام',
+    meterMusic: 'عزل الموسيقى',
+    meterSfx: 'حماية المؤثرات',
+    sfxProtectedPrefix: 'مؤثرات محمية:',
+    profileSpeech: 'حوار صافي',
+    profileSfxRich: 'غني بالمؤثرات',
+    profileMusicHeavy: 'موسيقى كثيفة',
+    profileBalanced: 'متوازن',
     engines: {
       stemgen_rt: {
         name: 'StemgenRT — فصل الصوت عن الموسيقى',
@@ -306,6 +334,20 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     chipSwitchOk: 'Model: Ready',
     chipSwitchBusy: 'Model: Switching…',
     chipWasmFallback: 'Auto-Fallback to WASM',
+    prepareBtn: 'Pre-Clean Video (0 ms)',
+    rememberedSiteHint: 'Remembered site — ready on',
+    forgetSiteLabel: 'Current remembered site',
+    forgetSiteBtn: 'Forget this site',
+    advancedSettings: 'Advanced settings',
+    dualEngineHeading: 'Live Dual-Engine',
+    meterSpeech: 'Speech',
+    meterMusic: 'Music Isolation',
+    meterSfx: 'SFX Protection',
+    sfxProtectedPrefix: 'SFX protected:',
+    profileSpeech: 'Speech',
+    profileSfxRich: 'SFX-Rich',
+    profileMusicHeavy: 'Music-Heavy',
+    profileBalanced: 'Balanced',
     engines: {
       stemgen_rt: {
         name: 'StemgenRT — Music / Vocal Separator',

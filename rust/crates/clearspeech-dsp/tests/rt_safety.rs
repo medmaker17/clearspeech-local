@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use clearspeech_dsp::audio_scene::AudioSceneEngine;
+use clearspeech_dsp::auto_leveler::AutoLeveler;
 use clearspeech_dsp::clean_speech_guard::CleanSpeechGuard;
 use clearspeech_dsp::delay_mix::{safety_peak_limit, DelayCompensatedMixer};
 use clearspeech_dsp::dual_mono::DualMonoTracker;
@@ -13,6 +14,7 @@ use clearspeech_dsp::fft960::{Fft960, FFT_LEN_960, FREQ_BINS_960};
 use clearspeech_dsp::model_dsp::{DpdfNetDsp, FastEnhancerDsp, GtcrnDsp, StemgenDsp};
 use clearspeech_dsp::onnx_meta::DpdfNetMeta;
 use clearspeech_dsp::resampler::{Resampler3to1, StreamingStereoResampler};
+use clearspeech_dsp::sfx_arbiter::SfxArbiter;
 use clearspeech_dsp::{ModelId, NeuralSession};
 
 struct CountingAlloc;
@@ -101,8 +103,11 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
 
     let mut guard = CleanSpeechGuard::new(48_000);
     let mut scene = AudioSceneEngine::new(48_000);
+    let mut arbiter = SfxArbiter::new(48_000);
+    let mut leveler = AutoLeveler::new(48_000);
     let mut mixer = DelayCompensatedMixer::new(512, 16_384);
     mixer.set_audio_scene(Some(AudioSceneEngine::new(48_000)));
+    mixer.set_auto_leveler(Some(AutoLeveler::new(48_000)));
     let mut dual_mono = DualMonoTracker::new(48_000, 2.5);
     let mut res3 = Resampler3to1::new();
     let mut res44 = StreamingStereoResampler::new(48_000, 44_100, 512, 128);
@@ -140,6 +145,8 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
 
                 let _ = guard.step_sample(0.1, 0.1, 0.05, 0.05);
                 let _ = scene.step_sample(0.1, 0.1, 0.05, 0.05);
+                let _ = arbiter.step_sample(0.1, 0.1, 0.05, 0.05);
+                let _ = leveler.process_sample(0.1, 0.1, 1.0);
                 mixer.process_block(
                     &hop512,
                     &hop512,

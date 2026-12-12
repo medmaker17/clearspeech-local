@@ -195,8 +195,12 @@ async function run() {
     assert.equal(vidState.muted, false);
     report.checks.videoStayedUnmutedAndPlaying = true;
 
-    // 3. Switch live to experimental FastEnhancer via real UI click (expand experimental drawer first)
+    // 3. Switch live to experimental FastEnhancer via real UI click (expand advanced & experimental drawers first)
     const graphBeforeFast = stDpdf.activeGraphId;
+    await popup.evaluate(() => {
+      const adv = document.getElementById('advanced-details');
+      if (adv && !adv.hasAttribute('open')) adv.querySelector('summary')?.click();
+    });
     await popup.click('#experimental-engines > summary');
     await popup.click('[data-model-id="fastenhancer"]');
     const stFast = await waitForStats(
@@ -443,6 +447,12 @@ async function run() {
       );
 
       // 1) UI gate blocks switching when StemgenRT weights are missing & keeps dpdfnet_hr playing
+      await popupP.evaluate(() => {
+        const adv = document.getElementById('advanced-details');
+        if (adv && !adv.hasAttribute('open')) adv.querySelector('summary')?.click();
+        const exp = document.getElementById('experimental-engines');
+        if (exp && !exp.hasAttribute('open')) exp.querySelector('summary')?.click();
+      });
       await popupP.click('[data-model-id="stemgen_rt"]');
       await popupP.waitForSelector('#nc-gate:not(.hidden)');
       await popupP.click('#nc-accept-btn');

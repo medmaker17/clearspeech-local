@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClearSpeech Local — تحضير فيديو (0 ms)</title>
+  <link rel="stylesheet" href="prepare.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v18M8 7v10M16 7v10M4 10v4M20 10v4" />
+        </svg>
+        <div class="brand-text">
+          <h1 id="page-title">تحضير مسبق بدون تأخير (<bdi dir="ltr">0 ms</bdi>)</h1>
+          <p id="page-subtitle" class="muted">معالجة ثنائية التمرير بالمحركين محلياً بالكامل قبل التشغيل</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="lang-btn" class="btn btn-ghost" type="button">EN</button>
+      </div>
+    </header>
+
+    <section class="notice-banner" id="mse-note">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 8v4M12 16h.01" />
+      </svg>
+      <span id="mse-note-text">
+        بثوث <bdi dir="ltr">blob:</bdi> مثل <bdi dir="ltr">YouTube / Twitch</bdi> تعمل بوضع المحركين المباشر من النافذة المنبثقة، بينما تدعم الملفات المحلية وروابط <bdi dir="ltr">CORS</bdi> التحضير المسبق بتأخير <bdi dir="ltr">0.0 ms</bdi>.
+      </span>
+    </section>
+
+    <section class="card drop-card" id="drop-zone" tabindex="0">
+      <input type="file" id="file-input" accept="video/*,audio/*,.mp4,.webm,.mkv,.mp3,.wav,.m4a" hidden />
+      <div class="drop-inner">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 16V4M7 9l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+        </svg>
+        <p id="drop-title" class="drop-title">اسحب ملف فيديو أو صوت هنا (<bdi dir="ltr">MP4 / WebM / MKV / MP3 / WAV</bdi>)</p>
+        <div class="drop-actions">
+          <button id="pick-file-btn" class="btn btn-primary" type="button">اختيار ملف محلي</button>
+          <span class="muted" id="or-label">أو</span>
+          <div class="url-row">
+            <input id="url-input" class="input" type="url" dir="ltr" placeholder="https://example.com/video.mp4" />
+            <button id="load-url-btn" class="btn btn-secondary" type="button">تحميل</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card progress-card" id="progress-card" hidden>
+      <div class="progress-head">
+        <span id="progress-stage">جاري فك ترميز الصوت...</span>
+        <span id="progress-eta" class="mono"><bdi dir="ltr">0%</bdi></span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+    </section>
+
+    <section class="card report-card" id="report-card" hidden>
+      <div class="report-grid">
+        <div class="metric">
+          <span class="metric-label" id="lbl-music-removed">عزل الموسيقى</span>
+          <strong class="metric-val" id="val-music-removed"><bdi dir="ltr">0.0 dB</bdi></strong>
+        </div>
+        <div class="metric">
+          <span class="metric-label" id="lbl-sfx-protected">مؤثرات محمية</span>
+          <strong class="metric-val ok" id="val-sfx-protected"><bdi dir="ltr">0</bdi></strong>
+        </div>
+        <div class="metric">
+          <span class="metric-label" id="lbl-lag">التأخير الفعلي</span>
+          <strong class="metric-val ok" id="val-lag"><bdi dir="ltr">0.0 ms</bdi></strong>
+        </div>
+      </div>
+    </section>
+
+    <section class="card player-card" id="player-card" hidden>
+      <video id="video-el" class="video-stage" playsinline muted></video>
+      <div class="player-controls">
+        <button id="play-btn" class="btn btn-primary" type="button">تشغيل</button>
+        <button id="ab-btn" class="btn btn-secondary" type="button">الوضع: معزول (<bdi dir="ltr">0 ms</bdi>)</button>
+        <input id="seek-slider" class="range" type="range" min="0" max="100" step="0.01" value="0" />
+        <span id="time-label" class="mono"><bdi dir="ltr">00:00 / 00:00</bdi></span>
+        <select id="rate-select" class="select" aria-label="Playback rate">
+          <option value="1">1.0x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2.0x</option>
+        </select>
+        <button id="download-wav-btn" class="btn btn-ghost" type="button">تنزيل <bdi dir="ltr">WAV</bdi></button>
+      </div>
+    </section>
+
+    <p id="error-box" class="error-box" hidden></p>
+  </main>
+  <script type="module" src="prepare.js"></script>
+</body>
+</html>

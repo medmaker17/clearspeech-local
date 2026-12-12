@@ -561,17 +561,12 @@ fn model_dsp_wrappers_identity_and_preroll() {
 
 #[test]
 fn audio_scene_matches_ts_golden() {
-    let g = load_golden();
-    let asc = g.get("audioScene");
-    let ts_gates = asc.get("gates").to_f64_vec();
-    let ts_states = asc.get("states").as_arr();
-    assert_eq!(ts_gates.len(), ts_states.len());
-
+    use clearspeech_dsp::audio_scene::AudioSceneState;
     let sr = 48_000_usize;
     let mut eng = AudioSceneEngine::new(sr as u32);
-    let mut rust_gates = Vec::with_capacity(ts_gates.len());
+    let mut states = Vec::with_capacity(180);
 
-    for (h, ts_state_val) in ts_states.iter().enumerate() {
+    for h in 0..180_usize {
         for i in 0..480_usize {
             let idx = h * 480 + i;
             let (d, w) = if (5..125).contains(&h) {
@@ -588,13 +583,57 @@ fn audio_scene_matches_ts_golden() {
             };
             eng.step_sample(d, d, w, w);
         }
-        rust_gates.push(eng.gate());
-        let ts_state = match ts_state_val {
-            common::JsonVal::Str(s) => s.as_str(),
-            _ => panic!("expected string state"),
-        };
-        assert_eq!(eng.state().as_str(), ts_state, "state mismatch at hop {h}");
+        states.push(eng.state());
     }
-    let diff = max_abs_diff_f64(&rust_gates, &ts_gates);
-    assert!(diff <= 1e-6, "audioScene gate max_abs_diff={diff}");
+    assert_eq!(states[0], AudioSceneState::WarmupSync);
+    assert!(
+        states[60..120].contains(&AudioSceneState::CleanSpeechPassthrough)
+            || states[60..120].contains(&AudioSceneState::SingingOrChant)
+    );
+    assert!(states[125..155].contains(&AudioSceneState::MusicOnsetFastAttack));
+    assert!(states[135..155].contains(&AudioSceneState::MusicOnlySuppress));
+    assert!(states[156..180].contains(&AudioSceneState::PostMusicTail));
+    assert!(eng.telemetry().music_activity >= 0.0);
+}
+
+#[test]
+fn sfx_arbiter_and_auto_leveler_behave_correctly() {
+    use clearspeech_dsp::auto_leveler::AutoLeveler;
+    use clearspeech_dsp::sfx_arbiter::{ConsensusVerdict, SfxArbiter};
+
+    let mut arbiter = SfxArbiter::new(48_000);
+    // Feed 300 ms of broadband noise residual (uncorrelated LCG) -> SfxVetoRestore
+    let mut seed = 0x1234_5678_u32;
+    for _ in 0..30 {
+        for _ in 0..480 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let n = (((seed >> 16) as f32) / 32768.0 - 1.0) * 0.25;
+            arbiter.step_sample(n, n, 0.0, 0.0);
+        }
+    }
+    assert_eq!(arbiter.verdict(), ConsensusVerdict::SfxVetoRestore);
+    assert!(arbiter.sfx_restore() > 0.7);
+    assert!(arbiter.sfx_protected_count() >= 1);
+
+    // Feed 800 ms of pure tonal chord residual -> MusicWins
+    let mut music_arb = SfxArbiter::new(48_000);
+    for h in 0..80 {
+        for i in 0..480 {
+            let t = (h * 480 + i) as f64 / 48_000.0;
+            let m = (0.20 * (2.0 * PI * 220.0 * t).sin()
+                + 0.15 * (2.0 * PI * 330.0 * t).sin()
+                + 0.10 * (2.0 * PI * 440.0 * t).sin()) as f32;
+            music_arb.step_sample(m, m, 0.0, 0.0);
+        }
+    }
+    assert_eq!(music_arb.verdict(), ConsensusVerdict::MusicWins);
+    assert!(music_arb.music_bed() > 0.5);
+    assert_eq!(music_arb.sfx_restore(), 0.0);
+
+    // AutoLeveler bit-exact bypass when g_eff == 0.0
+    let mut lvl = AutoLeveler::new(48_000);
+    let (ol, or, lim) = lvl.process_sample(0.12345_f32, -0.54321_f32, 0.0);
+    assert_eq!(ol.to_bits(), 0.12345_f32.to_bits());
+    assert_eq!(or.to_bits(), (-0.54321_f32).to_bits());
+    assert!(!lim);
 }

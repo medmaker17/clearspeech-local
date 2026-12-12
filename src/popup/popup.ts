@@ -14,11 +14,34 @@ import {
   SCENE_LABELS_AR,
   SCENE_LABELS_EN,
   type AudioSceneStateId,
+  type SceneTelemetry,
 } from '../dsp/audio-scene';
 import type { ExtensionState } from '../background/lifecycle';
 import type { ExecutionBackend } from '../worker/engines/types';
 
-let currentState: ExtensionState | null = null;
+type SceneTelemetryExt = SceneTelemetry & {
+  musicActivity?: number;
+  sfxRestore?: number;
+  speechActivity?: number;
+  sfxProtectedCount?: number;
+  contentProfile?: string;
+};
+
+type ExtensionStateExt = ExtensionState & {
+  rememberedSites?: string[];
+};
+
+const EXTRA_SCENE_LABELS_AR: Record<string, string> = {
+  sfx_veto_restore: 'حماية مؤثر صوتي',
+  sfx_music_negotiating: 'تفاهم المحركين (موسيقى + مؤثر)',
+};
+
+const EXTRA_SCENE_LABELS_EN: Record<string, string> = {
+  sfx_veto_restore: 'SFX Protected (Veto)',
+  sfx_music_negotiating: 'Dual-Engine Arbitration',
+};
+
+let currentState: ExtensionStateExt | null = null;
 let currentTab: { id: number | null; title: string; url?: string } | null = null;
 let pendingOptionalModel: OptionalModelId | null = null;
 let hasPackagedStemgen = false;
@@ -26,6 +49,46 @@ let storedOptionalIds = new Set<OptionalModelId>();
 let experimentalDrawerOpen = false;
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+const BIDI_TOKEN_RE =
+  /(<[a-z]+>|[a-z]+:\/\/|\.[a-z0-9]{2,6}\b|[+~><−-]?\d+(?:[.,–-]\d+)?(?:\s*(?:dB|kHz|Hz|ms|MB|KB|%|×))?|[A-Za-z][A-Za-z0-9._/+:-]*(?:\s+[A-Za-z0-9._/+:-]+)*)/g;
+
+/** Safely renders mixed Arabic/Latin text by isolating Latin, unit, extension, and signed-number spans in <bdi dir="ltr">. */
+function setBidiText(target: HTMLElement, text: string): void {
+  const frag = document.createDocumentFragment();
+  let lastIndex = 0;
+  BIDI_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = BIDI_TOKEN_RE.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    const bdi = document.createElement('bdi');
+    bdi.dir = 'ltr';
+    bdi.textContent = match[0];
+    frag.appendChild(bdi);
+    lastIndex = BIDI_TOKEN_RE.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+  }
+  target.replaceChildren(frag);
+}
+
+function clampPct(v: number | undefined): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(100, Math.round(v * 100)));
+}
+
+function extractHost(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname || null;
+  } catch {
+    return null;
+  }
+}
 
 async function refreshAvailability(): Promise<void> {
   storedOptionalIds = await listStoredModelIds().catch(() => new Set<OptionalModelId>());
@@ -45,7 +108,7 @@ function hasWeightsReady(id: ModelId): boolean {
   return storedOptionalIds.has(id);
 }
 
-async function sendBg<T = { ok: boolean; state?: ExtensionState; error?: string }>(
+async function sendBg<T = { ok: boolean; state?: ExtensionStateExt; error?: string }>(
   msg: Record<string, unknown>
 ): Promise<T> {
   return chrome.runtime.sendMessage(msg) as Promise<T>;
@@ -85,27 +148,27 @@ function render(): void {
   document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   document.body.classList.toggle('is-mobile', isMobile);
 
-  el('app-name').textContent = t.appName;
-  el('app-subtitle').textContent = isMobile ? t.subtitleMobile : t.subtitle;
+  setBidiText(el('app-name'), t.appName);
+  setBidiText(el('app-subtitle'), isMobile ? t.subtitleMobile : t.subtitle);
   el('lang-btn').textContent = t.langSwitch;
 
   const pill = el('status-pill');
-  pill.className = 'pill';
+  pill.className = 'status-tag';
   if (s.status === 'error') {
-    pill.textContent = t.statusError;
-    pill.classList.add('pill-error');
+    setBidiText(pill, t.statusError);
+    pill.classList.add('status-error');
   } else if (s.active && s.bypass) {
-    pill.textContent = t.statusBypassed;
-    pill.classList.add('pill-bypass');
+    setBidiText(pill, t.statusBypassed);
+    pill.classList.add('status-bypass');
   } else if (s.active) {
-    pill.textContent = t.statusActive;
-    pill.classList.add('pill-active');
+    setBidiText(pill, t.statusActive);
+    pill.classList.add('status-active');
   } else if (s.status === 'starting') {
-    pill.textContent = t.statusStarting;
-    pill.classList.add('pill-idle');
+    setBidiText(pill, t.statusStarting);
+    pill.classList.add('status-idle');
   } else {
-    pill.textContent = t.statusIdle;
-    pill.classList.add('pill-idle');
+    setBidiText(pill, t.statusIdle);
+    pill.classList.add('status-idle');
   }
 
   const tabInfo = el('tab-info');
@@ -115,30 +178,56 @@ function render(): void {
 
   if (s.active) {
     tabInfo.classList.remove('hidden');
-    el('tab-info-label').textContent = sameTab ? t.capturingThisTab : t.capturingOtherTab;
-    el('tab-info-title').textContent = s.capturedTitle || 'Tab';
-    primaryBtn.textContent = t.stopCapture;
+    setBidiText(el('tab-info-label'), sameTab ? t.capturingThisTab : t.capturingOtherTab);
+    const titleBdi = el('tab-info-title').querySelector('bdi');
+    if (titleBdi) {
+      titleBdi.textContent = s.capturedTitle || 'Tab';
+    } else {
+      el('tab-info-title').textContent = s.capturedTitle || 'Tab';
+    }
+    setBidiText(primaryBtn, t.stopCapture);
     primaryBtn.classList.add('is-stop');
     if (!sameTab && currentTab?.id) {
-      moveBtn.textContent = t.moveCapture;
+      setBidiText(moveBtn, t.moveCapture);
       moveBtn.classList.remove('hidden');
     } else {
       moveBtn.classList.add('hidden');
     }
   } else {
     tabInfo.classList.add('hidden');
-    primaryBtn.textContent = t.startOnTab;
+    setBidiText(primaryBtn, t.startOnTab);
     primaryBtn.classList.remove('is-stop');
     moveBtn.classList.add('hidden');
+  }
+
+  // Remembered site hint & forget row
+  const tabHost = extractHost(currentTab?.url);
+  const rememberedSites = Array.isArray(s.rememberedSites) ? s.rememberedSites : [];
+  const isRememberedSite = Boolean(tabHost && rememberedSites.includes(tabHost));
+  const remHint = el('remembered-site-hint');
+  if (isRememberedSite && !s.active && tabHost) {
+    remHint.classList.remove('hidden');
+    setBidiText(el('remembered-site-text'), `${t.rememberedSiteHint} ${tabHost}`);
+  } else {
+    remHint.classList.add('hidden');
+  }
+
+  const forgetRow = el('forget-site-row');
+  if (isRememberedSite && tabHost) {
+    forgetRow.classList.remove('hidden');
+    setBidiText(el('forget-site-label'), `${t.forgetSiteLabel}: ${tabHost}`);
+    setBidiText(el('forget-site-btn'), t.forgetSiteBtn);
+  } else {
+    forgetRow.classList.add('hidden');
   }
 
   const alertBox = el('alert-box');
   if (s.error) {
     alertBox.classList.remove('hidden');
-    alertBox.textContent = resolveErrorText(s.error, lang);
+    setBidiText(alertBox, resolveErrorText(s.error, lang));
   } else if (!s.active && s.stopReason === 'cross_origin_navigation') {
     alertBox.classList.remove('hidden');
-    alertBox.textContent = t.stopCrossOrigin;
+    setBidiText(alertBox, t.stopCrossOrigin);
   } else {
     alertBox.classList.add('hidden');
   }
@@ -146,7 +235,7 @@ function render(): void {
   const warningBox = el('warning-box');
   if (s.warning === 'CROSS_ORIGIN_SILENCE') {
     warningBox.classList.remove('hidden');
-    warningBox.textContent = t.warnCrossOriginSilence;
+    setBidiText(warningBox, t.warnCrossOriginSilence);
   } else {
     warningBox.classList.add('hidden');
   }
@@ -154,26 +243,72 @@ function render(): void {
   const bypassBtn = el<HTMLButtonElement>('bypass-btn');
   bypassBtn.classList.toggle('active', s.bypass);
   bypassBtn.setAttribute('aria-pressed', String(s.bypass));
-  el('bypass-label').textContent = t.bypassLabel;
-  el('bypass-hint').textContent = t.bypassHint;
+  setBidiText(el('bypass-label'), t.bypassLabel);
+  setBidiText(el('bypass-hint'), t.bypassHint);
+  setBidiText(el('prepare-label'), t.prepareBtn);
 
-  el('mix-label').textContent = t.mixLabel;
-  el('mix-orig').textContent = t.originalPct;
-  el('mix-proc').textContent = t.processedPct;
+  // Live Dual-Engine Strip
+  setBidiText(el('dual-engine-heading'), t.dualEngineHeading);
+  setBidiText(el('lbl-meter-speech'), t.meterSpeech);
+  setBidiText(el('lbl-meter-music'), t.meterMusic);
+  setBidiText(el('lbl-meter-sfx'), t.meterSfx);
+
+  const scExt = s.sceneTelemetry as SceneTelemetryExt | null | undefined;
+  const speechPct = s.active
+    ? clampPct(scExt?.speechActivity ?? (s.bypass ? 0.5 : 0.65))
+    : 0;
+  const musicPct = s.active && !s.bypass
+    ? clampPct(scExt?.musicActivity ?? scExt?.wetGain ?? 0)
+    : 0;
+  const sfxPct = s.active && !s.bypass
+    ? clampPct(scExt?.sfxRestore ?? 0)
+    : 0;
+
+  el('meter-speech-fill').style.width = `${speechPct}%`;
+  el('meter-music-fill').style.width = `${musicPct}%`;
+  el('meter-sfx-fill').style.width = `${sfxPct}%`;
+  el('meter-speech-val').textContent = `${speechPct}%`;
+  el('meter-music-val').textContent = `${musicPct}%`;
+  el('meter-sfx-val').textContent = `${sfxPct}%`;
+
+  const sfxCount = scExt?.sfxProtectedCount ?? 0;
+  setBidiText(el('sfx-protected-count'), `${t.sfxProtectedPrefix} ${sfxCount}`);
+
+  const profileKey = scExt?.contentProfile ?? 'balanced';
+  const profileLabel =
+    profileKey === 'speech'
+      ? t.profileSpeech
+      : profileKey === 'sfx_rich'
+        ? t.profileSfxRich
+        : profileKey === 'music_heavy'
+          ? t.profileMusicHeavy
+          : t.profileBalanced;
+  setBidiText(el('content-profile-tag'), profileLabel);
+
+  // Advanced Settings Summary
+  setBidiText(el('advanced-summary-text'), t.advancedSettings);
+
+  setBidiText(el('mix-label'), t.mixLabel);
+  setBidiText(el('mix-orig'), t.originalPct);
+  setBidiText(el('mix-proc'), t.processedPct);
   const pct = Math.round(s.wetMix * 100);
   el<HTMLInputElement>('wet-slider').value = String(pct);
   el('mix-readout').textContent = `${pct}%`;
 
-  // Live 16-State Smart Scene Card (pure DOM nodes, zero innerHTML)
-  el('scene-heading').textContent = t.sceneHeading;
+  // Live Smart Scene Card
+  setBidiText(el('scene-heading'), t.sceneHeading);
   const smartBtn = el<HTMLButtonElement>('scene-toggle-btn');
   const smartOn = s.smartScenes !== false;
   smartBtn.classList.toggle('active', smartOn);
   smartBtn.setAttribute('aria-pressed', String(smartOn));
-  el('smart-scenes-label').textContent = t.smartScenesLabel;
+  setBidiText(el('smart-scenes-label'), t.smartScenesLabel);
 
-  const sceneLabels = s.language === 'ar' ? SCENE_LABELS_AR : SCENE_LABELS_EN;
-  let activeSceneId: AudioSceneStateId = 'warmup_sync';
+  const sceneLabels: Record<string, string> =
+    s.language === 'ar'
+      ? { ...SCENE_LABELS_AR, ...EXTRA_SCENE_LABELS_AR }
+      : { ...SCENE_LABELS_EN, ...EXTRA_SCENE_LABELS_EN };
+
+  let activeSceneId: string = 'warmup_sync';
   if (s.bypass) {
     activeSceneId = 'manual_bypass';
   } else if (s.modelSwitching) {
@@ -185,52 +320,56 @@ function render(): void {
   }
 
   const scenePill = el('scene-pill');
-  scenePill.className = 'pill';
+  scenePill.className = 'status-tag';
   if (!s.active) {
-    scenePill.classList.add('pill-idle');
-    scenePill.textContent = t.statusIdle;
+    scenePill.classList.add('status-idle');
+    setBidiText(scenePill, t.statusIdle);
   } else {
     if (
       activeSceneId === 'clean_speech_passthrough' ||
       activeSceneId === 'singing_or_chant' ||
+      activeSceneId === 'sfx_veto_restore' ||
+      activeSceneId === 'sfx_music_negotiating' ||
       activeSceneId === 'speech_plus_music' ||
       activeSceneId === 'music_only_suppress' ||
       activeSceneId === 'quiet_bed_guard' ||
       activeSceneId === 'music_onset_fast_attack'
     ) {
-      scenePill.classList.add('pill-active');
+      scenePill.classList.add('status-active');
     } else if (
       activeSceneId === 'manual_bypass' ||
       activeSceneId === 'model_warm_switching' ||
       activeSceneId === 'underrun_recovery' ||
       activeSceneId === 'speech_collapse_repair'
     ) {
-      scenePill.classList.add('pill-bypass');
+      scenePill.classList.add('status-bypass');
     } else {
-      scenePill.classList.add('pill-idle');
+      scenePill.classList.add('status-idle');
     }
-    scenePill.textContent = sceneLabels[activeSceneId] ?? activeSceneId;
+    setBidiText(scenePill, sceneLabels[activeSceneId] ?? activeSceneId);
   }
 
   const sceneMeta = el('scene-meta');
   if (s.active && s.sceneTelemetry) {
     const sc = s.sceneTelemetry;
-    sceneMeta.textContent =
+    setBidiText(
+      sceneMeta,
       s.language === 'ar'
-        ? `العزل الفعلي: ${Math.round(sc.wetGain * 100)}% • سياق نظيف: ${Math.round(sc.cleanContext * 100)}% • ترميم: ${Math.round(sc.repair * 100)}%`
-        : `Wet: ${Math.round(sc.wetGain * 100)}% • Clean ctx: ${Math.round(sc.cleanContext * 100)}% • Repair: ${Math.round(sc.repair * 100)}%`;
+        ? `العزل الفعلي: ${Math.round(sc.wetGain * 100)}% — سياق نظيف: ${Math.round(sc.cleanContext * 100)}% — ترميم: ${Math.round(sc.repair * 100)}%`
+        : `Wet: ${Math.round(sc.wetGain * 100)}% — Clean ctx: ${Math.round(sc.cleanContext * 100)}% — Repair: ${Math.round(sc.repair * 100)}%`
+    );
   } else {
-    sceneMeta.textContent = smartOn ? t.sceneIdleNote : t.sceneDisabledNote;
+    setBidiText(sceneMeta, smartOn ? t.sceneIdleNote : t.sceneDisabledNote);
   }
 
   const chipLim = el('chip-limiter');
   const limOn = Boolean(s.active && s.sceneTelemetry?.peakLimiterActive);
-  chipLim.textContent = limOn ? t.chipLimiterActive : t.chipLimiterQuiet;
+  setBidiText(chipLim, limOn ? t.chipLimiterActive : t.chipLimiterQuiet);
   chipLim.className = limOn ? 'scene-chip active' : 'scene-chip';
 
   const chipChan = el('chip-channel');
   if (s.active && s.telemetry) {
-    chipChan.textContent = s.telemetry.dualMonoActive ? t.chipChannelMono : t.chipChannelStereo;
+    setBidiText(chipChan, s.telemetry.dualMonoActive ? t.chipChannelMono : t.chipChannelStereo);
     chipChan.className = 'scene-chip ok';
   } else {
     chipChan.textContent = '—';
@@ -238,7 +377,7 @@ function render(): void {
   }
 
   const chipSwitch = el('chip-switch');
-  chipSwitch.textContent = s.modelSwitching ? t.chipSwitchBusy : t.chipSwitchOk;
+  setBidiText(chipSwitch, s.modelSwitching ? t.chipSwitchBusy : t.chipSwitchOk);
   chipSwitch.className = s.modelSwitching ? 'scene-chip active' : 'scene-chip';
 
   const chipWasm = el('chip-wasm');
@@ -247,7 +386,7 @@ function render(): void {
   );
   chipWasm.classList.toggle('hidden', !wasmFallback);
   if (wasmFallback) {
-    chipWasm.textContent = t.chipWasmFallback;
+    setBidiText(chipWasm, t.chipWasmFallback);
     chipWasm.className = 'scene-chip active';
   }
 
@@ -256,13 +395,13 @@ function render(): void {
   const hist = s.sceneTelemetry?.history ?? [];
   if (s.active && hist.length > 0) {
     histWrap.classList.remove('hidden');
-    el('scene-history-heading').textContent = t.sceneHistoryHeading;
+    setBidiText(el('scene-history-heading'), t.sceneHistoryHeading);
     histList.replaceChildren();
     for (const item of hist.slice(-5).reverse()) {
       const row = document.createElement('div');
       const fromLabel = sceneLabels[item.from] ?? item.from;
       const toLabel = sceneLabels[item.to] ?? item.to;
-      row.textContent = `${fromLabel} → ${toLabel} (${Math.round(item.wetGain * 100)}%)`;
+      setBidiText(row, `${fromLabel} → ${toLabel} (${Math.round(item.wetGain * 100)}%)`);
       histList.appendChild(row);
     }
   } else {
@@ -270,7 +409,7 @@ function render(): void {
   }
 
   // Engine selector cards (pure DOM nodes, zero innerHTML)
-  el('engine-heading').textContent = t.engineHeading;
+  setBidiText(el('engine-heading'), t.engineHeading);
   const list = el('engine-list');
   list.replaceChildren();
 
@@ -297,26 +436,26 @@ function render(): void {
 
     const titleEl = document.createElement('span');
     titleEl.className = 'engine-item-title';
-    titleEl.textContent = info.name;
+    setBidiText(titleEl, info.name);
 
     const statusPill = document.createElement('span');
     statusPill.className = 'engine-status-pill' + (ready ? ' ready' : '');
     if (!isOptionalModelId(id)) {
-      statusPill.textContent = t.pillBundled;
+      setBidiText(statusPill, t.pillBundled);
     } else if (ready) {
-      statusPill.textContent = t.pillLoaded;
+      setBidiText(statusPill, t.pillLoaded);
     } else {
-      statusPill.textContent = t.pillImport;
+      setBidiText(statusPill, t.pillImport);
     }
     header.append(titleEl, statusPill);
 
     const badgeEl = document.createElement('span');
     badgeEl.className = 'engine-item-badge';
-    badgeEl.textContent = info.badge;
+    setBidiText(badgeEl, info.badge);
 
     const descEl = document.createElement('span');
     descEl.className = 'engine-item-desc';
-    descEl.textContent = info.desc;
+    setBidiText(descEl, info.desc);
 
     btn.append(header, badgeEl, descEl);
     btn.addEventListener('click', () => void onSelectModel(id));
@@ -326,7 +465,7 @@ function render(): void {
   const appendGroup = (label: string, ids: ModelId[]) => {
     const grp = document.createElement('div');
     grp.className = 'engine-group-label';
-    grp.textContent = label;
+    setBidiText(grp, label);
     list.appendChild(grp);
     for (const id of ids) {
       list.appendChild(createModelCard(id));
@@ -348,12 +487,12 @@ function render(): void {
 
   const expSummary = document.createElement('summary');
   expSummary.className = 'exp-summary';
-  expSummary.textContent = t.experimentalGroupLabel;
+  setBidiText(expSummary, t.experimentalGroupLabel);
   expDetails.appendChild(expSummary);
 
   const expWarn = document.createElement('p');
   expWarn.className = 'exp-warning';
-  expWarn.textContent = t.experimentalWarning;
+  setBidiText(expWarn, t.experimentalWarning);
   expDetails.appendChild(expWarn);
 
   for (const id of experimentalIds) {
@@ -378,22 +517,23 @@ function render(): void {
     const isReady = hasWeightsReady(drawerModel);
 
     ncGate.classList.remove('hidden');
-    el('nc-gate-title').textContent = isStemgen
-      ? t.ncGateTitle
-      : `${t.optGateTitlePrefix}${t.engines[drawerModel].name}`;
-    el('nc-gate-body').textContent = isStemgen ? t.ncGateBody : t.optGateBody;
+    setBidiText(
+      el('nc-gate-title'),
+      isStemgen ? t.ncGateTitle : `${t.optGateTitlePrefix}${t.engines[drawerModel].name}`
+    );
+    setBidiText(el('nc-gate-body'), isStemgen ? t.ncGateBody : t.optGateBody);
 
     const dlLink = el<HTMLAnchorElement>('opt-download-link');
     dlLink.href = spec.officialUrl;
-    dlLink.textContent = `${t.optDownloadLink} (${spec.fileName} • ${spec.sizeLabel})`;
+    setBidiText(dlLink, `${t.optDownloadLink} (${spec.fileName} — ${spec.sizeLabel})`);
     dlLink.classList.remove('hidden');
 
     const shaHint = el('opt-sha-hint');
-    shaHint.textContent = `${t.optShaHintPrefix}${spec.expectedSha256.slice(0, 16)}…`;
+    setBidiText(shaHint, `${t.optShaHintPrefix}${spec.expectedSha256.slice(0, 16)}…`);
     shaHint.classList.remove('hidden');
 
     const accBtn = el<HTMLButtonElement>('nc-accept-btn');
-    accBtn.textContent = t.ncAcceptBtn;
+    setBidiText(accBtn, t.ncAcceptBtn);
     accBtn.classList.toggle('hidden', !isStemgen || s.stemgenLicenseAccepted);
 
     const impWrap = el('nc-import-wrap');
@@ -401,26 +541,25 @@ function render(): void {
       impWrap.classList.add('hidden');
     } else {
       impWrap.classList.remove('hidden');
-      el('nc-import-label').textContent = t.ncImportLabel;
-      el('nc-weights-status').textContent = isReady
-        ? t.ncWeightsReady
-        : isStemgen
-          ? t.ncWeightsMissing
-          : t.optWeightsMissing;
+      setBidiText(el('nc-import-label'), t.ncImportLabel);
+      setBidiText(
+        el('nc-weights-status'),
+        isReady ? t.ncWeightsReady : isStemgen ? t.ncWeightsMissing : t.optWeightsMissing
+      );
       const removeBtn = el<HTMLButtonElement>('nc-remove-btn');
-      removeBtn.textContent = t.optRemoveBtn;
+      setBidiText(removeBtn, t.optRemoveBtn);
       removeBtn.classList.toggle('hidden', !isStored);
     }
   } else {
     ncGate.classList.add('hidden');
   }
 
-  // Unlocked Backend Selector (WASM SIMD + Experimental WebGPU with automatic fallback)
-  el('backend-heading').textContent = t.backendHeading;
+  // Backend Selector (WASM SIMD + Experimental WebGPU with automatic fallback)
+  setBidiText(el('backend-heading'), t.backendHeading);
   const wasmBtn = el<HTMLButtonElement>('backend-wasm');
   const webgpuBtn = el<HTMLButtonElement>('backend-webgpu');
-  wasmBtn.textContent = t.backendWasm;
-  webgpuBtn.textContent = t.backendWebgpu;
+  setBidiText(wasmBtn, t.backendWasm);
+  setBidiText(webgpuBtn, t.backendWebgpu);
   webgpuBtn.disabled = false;
   wasmBtn.classList.toggle('active', s.backend === 'wasm');
   webgpuBtn.classList.toggle('active', s.backend === 'webgpu');
@@ -429,26 +568,28 @@ function render(): void {
   backendNote.classList.remove('hidden', 'backend-fallback-alert');
   if (s.backend === 'webgpu' && s.telemetry?.activeBackend === 'wasm' && s.telemetry?.fallbackReason) {
     backendNote.classList.add('backend-fallback-alert');
-    backendNote.textContent = `${t.backendFallbackPrefix}${s.telemetry.fallbackReason}`;
+    setBidiText(backendNote, `${t.backendFallbackPrefix}${s.telemetry.fallbackReason}`);
   } else if (s.telemetry?.fallbackReason) {
     backendNote.classList.add('backend-fallback-alert');
-    backendNote.textContent = s.telemetry.fallbackReason;
+    setBidiText(backendNote, s.telemetry.fallbackReason);
   } else {
-    backendNote.textContent =
-      s.backend === 'webgpu' ? t.backendWebgpuNoteExperimental : t.backendWebgpuNoteWasm;
+    setBidiText(
+      backendNote,
+      s.backend === 'webgpu' ? t.backendWebgpuNoteExperimental : t.backendWebgpuNoteWasm
+    );
   }
 
   // Live Telemetry
   const telCard = el('telemetry-card');
   if (s.active) {
     telCard.classList.remove('hidden');
-    el('telemetry-heading').textContent = t.telemetryHeading;
-    el('lbl-latency').textContent = t.metricLatency;
-    el('lbl-rtf').textContent = t.metricRtf;
-    el('lbl-infer').textContent = t.metricInfer;
-    el('lbl-underruns').textContent = t.metricUnderruns;
-    el('lbl-heap').textContent = t.metricHeap;
-    el('lbl-mono').textContent = t.metricMono;
+    setBidiText(el('telemetry-heading'), t.telemetryHeading);
+    setBidiText(el('lbl-latency'), t.metricLatency);
+    setBidiText(el('lbl-rtf'), t.metricRtf);
+    setBidiText(el('lbl-infer'), t.metricInfer);
+    setBidiText(el('lbl-underruns'), t.metricUnderruns);
+    setBidiText(el('lbl-heap'), t.metricHeap);
+    setBidiText(el('lbl-mono'), t.metricMono);
 
     el('val-latency').textContent =
       s.measuredLatencyMs !== null ? `${s.measuredLatencyMs.toFixed(1)} ms` : '—';
@@ -458,16 +599,15 @@ function render(): void {
       : '—';
     el('val-underruns').textContent = String(s.underruns);
     el('val-heap').textContent = s.heapMb !== null ? `${s.heapMb.toFixed(1)} MB` : 'N/A';
-    el('val-mono').textContent = s.telemetry
-      ? s.telemetry.dualMonoActive
-        ? t.activeYes
-        : t.activeNo
-      : '—';
+    setBidiText(
+      el('val-mono'),
+      s.telemetry ? (s.telemetry.dualMonoActive ? t.activeYes : t.activeNo) : '—'
+    );
   } else {
     telCard.classList.add('hidden');
   }
 
-  el('privacy-note').textContent = isMobile ? t.privacyNoteMobile : t.privacyNote;
+  setBidiText(el('privacy-note'), isMobile ? t.privacyNoteMobile : t.privacyNote);
 }
 
 async function onSelectModel(id: ModelId): Promise<void> {
@@ -492,7 +632,9 @@ async function onSelectModel(id: ModelId): Promise<void> {
 
 async function init(): Promise<void> {
   await refreshAvailability();
-  const resp = await sendBg<{ state: ExtensionState; currentTab: typeof currentTab }>({ type: 'GET_STATE' });
+  const resp = await sendBg<{ state: ExtensionStateExt; currentTab: typeof currentTab }>({
+    type: 'GET_STATE',
+  });
   currentState = resp.state;
   currentTab = resp.currentTab;
   render();
@@ -529,6 +671,23 @@ async function init(): Promise<void> {
   el('bypass-btn').addEventListener('click', async () => {
     if (!currentState) return;
     const r = await sendBg({ type: 'SET_BYPASS', bypass: !currentState.bypass });
+    if (r.state) currentState = r.state;
+    render();
+  });
+
+  el('prepare-btn').addEventListener('click', () => {
+    const url = chrome.runtime.getURL('prepare.html');
+    if (chrome.tabs?.create) {
+      void chrome.tabs.create({ url });
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  });
+
+  el('forget-site-btn').addEventListener('click', async () => {
+    const host = extractHost(currentTab?.url);
+    if (!host) return;
+    const r = await sendBg({ type: 'FORGET_SITE', host });
     if (r.state) currentState = r.state;
     render();
   });
@@ -578,7 +737,7 @@ async function init(): Promise<void> {
     } catch {
       inputEl.value = '';
       const lang = currentState?.language ?? 'ar';
-      el('nc-weights-status').textContent = MESSAGES[lang].ncWeightsInvalid;
+      setBidiText(el('nc-weights-status'), MESSAGES[lang].ncWeightsInvalid);
     }
   });
 

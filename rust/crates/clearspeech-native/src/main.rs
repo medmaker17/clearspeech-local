@@ -13,7 +13,7 @@ use crate::http_server::{generate_session_token, start_http_server};
 use crate::licenses::load_license_notices;
 use crate::runtime::{
     default_guard_for_model, parse_model_id, resolve_models_dir, run_builtin_self_test,
-    run_wav_file,
+    run_preclean_2pass_wav, run_wav_file,
 };
 use crate::state::AppState;
 use clearspeech_dsp::ModelId;
@@ -30,6 +30,7 @@ struct CliArgs {
     list_devices: bool,
     self_test: bool,
     scene_stats: bool,
+    preclean: bool,
     model: ModelId,
     no_guard: bool,
     wet_mix: f32,
@@ -44,6 +45,7 @@ fn parse_args() -> Result<CliArgs, String> {
         list_devices: false,
         self_test: false,
         scene_stats: false,
+        preclean: false,
         model: ModelId::DpdfNetHr,
         no_guard: false,
         wet_mix: 1.0,
@@ -59,6 +61,7 @@ fn parse_args() -> Result<CliArgs, String> {
             "--list-devices" => out.list_devices = true,
             "--self-test" => out.self_test = true,
             "--scene-stats" => out.scene_stats = true,
+            "--preclean" => out.preclean = true,
             "--no-guard" => out.no_guard = true,
             "--model" => {
                 let val = args
@@ -168,6 +171,18 @@ fn run() -> Result<(), String> {
         let (Some(win), Some(wout)) = (cli.wav_in, cli.wav_out) else {
             return Err("both --wav-in and --wav-out must be specified together".to_string());
         };
+        if cli.preclean {
+            run_preclean_2pass_wav(
+                &ort,
+                &models_dir,
+                cli.model,
+                guard_enabled,
+                cli.wet_mix,
+                &win,
+                &wout,
+            )?;
+            return Ok(());
+        }
         return run_wav_file(
             &ort,
             &models_dir,

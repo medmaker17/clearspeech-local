@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createInitialState, evaluateCapturedTabUpdate, isRestrictedTabUrl } from '../src/background/lifecycle';
+import {
+  computeToolbarBadge,
+  createInitialState,
+  evaluateCapturedTabUpdate,
+  extractHostname,
+  isRestrictedTabUrl,
+} from '../src/background/lifecycle';
 
 describe('Extension Lifecycle & Permissions', () => {
   it('flags restricted browser/store URLs', () => {
@@ -37,5 +43,50 @@ describe('Extension Lifecycle & Permissions', () => {
     // activeTab revoked -> tab.url becomes undefined
     const crossOriginRevoked = evaluateCapturedTabUpdate(state, 7, { status: 'loading' }, {});
     expect(crossOriginRevoked).toEqual({ action: 'stop', reason: 'cross_origin_navigation' });
+  });
+
+  it('extracts hostnames and computes smart toolbar badges', () => {
+    expect(extractHostname('https://www.youtube.com/watch?v=abc')).toBe('www.youtube.com');
+    expect(extractHostname('chrome://extensions')).toBeNull();
+
+    const base = createInitialState();
+    expect(base.rememberedSites).toEqual([]);
+
+    expect(computeToolbarBadge({ ...base, rememberedSites: ['www.youtube.com'] }, 'www.youtube.com')).toEqual({
+      text: '•',
+      color: '#e2a03f',
+    });
+    expect(computeToolbarBadge(base, 'www.youtube.com')).toEqual({ text: '', color: '#e2a03f' });
+    expect(computeToolbarBadge({ ...base, active: true, bypass: true }, null)).toEqual({
+      text: 'RAW',
+      color: '#8a8378',
+    });
+    expect(
+      computeToolbarBadge(
+        {
+          ...base,
+          active: true,
+          sceneTelemetry: {
+            state: 'sfx_veto_restore',
+            wetGain: 1,
+            passthrough: 0,
+            cleanContext: 0,
+            repair: 0,
+            activeEx: 0.1,
+            p15Ex: 0.1,
+            p25Er: 0.01,
+            p50Ratio: 0.1,
+            smartScenesEnabled: true,
+            musicActivity: 0.1,
+            sfxRestore: 0.9,
+            speechActivity: 0.5,
+            sfxProtectedCount: 1,
+            contentProfile: 'sfx_rich',
+            history: [],
+          },
+        },
+        null
+      )
+    ).toEqual({ text: 'SFX', color: '#4cc38a' });
   });
 });

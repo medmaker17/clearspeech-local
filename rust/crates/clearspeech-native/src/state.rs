@@ -114,6 +114,11 @@ impl AppState {
                 "p25Er": sc.p25_er,
                 "p50Ratio": sc.p50_ratio,
                 "smartScenesEnabled": sc.smart_scenes_enabled,
+                "musicActivity": sc.music_activity,
+                "sfxRestore": sc.sfx_restore,
+                "speechActivity": sc.speech_activity,
+                "sfxProtectedCount": sc.sfx_protected_count,
+                "contentProfile": sc.content_profile.as_str(),
                 "history": hist,
             })
         });

@@ -1,4 +1,5 @@
 import { AudioSceneEngine } from './audio-scene';
+import { AutoLeveler } from './auto-leveler';
 import { CleanSpeechGuard } from './clean-speech-guard';
 
 /**
@@ -66,6 +67,7 @@ export class DelayCompensatedMixer {
   private readonly underrunRampStep = 1 / 480; // ~10 ms gentle crossfade on brief buffer underrun
   private cleanSpeechGuard: CleanSpeechGuard | null = null;
   private audioScene: AudioSceneEngine | null = null;
+  private autoLeveler: AutoLeveler | null = null;
   private lastPeakLimiterHits = 0;
 
   constructor(initialDelaySamples = 0, maxDelaySamples = 16384) {
@@ -79,6 +81,10 @@ export class DelayCompensatedMixer {
 
   setAudioScene(scene: AudioSceneEngine | null): void {
     this.audioScene = scene;
+  }
+
+  setAutoLeveler(leveler: AutoLeveler | null): void {
+    this.autoLeveler = leveler;
   }
 
   getLastPeakLimiterHits(): number {
@@ -119,6 +125,7 @@ export class DelayCompensatedMixer {
     this.lastPeakLimiterHits = 0;
     this.cleanSpeechGuard?.reset();
     this.audioScene?.reset();
+    this.autoLeveler?.reset();
   }
 
   /**
@@ -150,25 +157,33 @@ export class DelayCompensatedMixer {
       }
 
       let guardGain = 1.0;
+      let sfxRestore = 0.0;
       if (wetL && wetR) {
         if (this.audioScene) {
           guardGain = this.audioScene.stepSample(dL, dR, wetL[i], wetR[i]);
+          sfxRestore = this.audioScene.getSfxRestore();
         } else if (this.cleanSpeechGuard) {
           guardGain = this.cleanSpeechGuard.stepSample(dL, dR, wetL[i], wetR[i]);
         }
       }
       const g = this.currentWetGain * guardGain;
+      const gEff = g * (1.0 - sfxRestore);
       let oL: number;
       let oR: number;
-      if (g === 0.0) {
-        // Exact unmodified delayed original signal (no limiter in steady-state bypass)
+      if (g === 0.0 || gEff === 0.0) {
+        // Exact unmodified delayed original signal (no AutoLeveler or limiter in steady-state bypass)
         oL = dL;
         oR = dR;
       } else {
         const wL = wetL ? wetL[i] : dL;
         const wR = wetR ? wetR[i] : dR;
-        const rawL = dL * (1.0 - g) + wL * g;
-        const rawR = dR * (1.0 - g) + wR * g;
+        let rawL = dL * (1.0 - gEff) + wL * gEff;
+        let rawR = dR * (1.0 - gEff) + wR * gEff;
+        if (this.autoLeveler) {
+          const levelGain = this.autoLeveler.stepSampleGain(rawL, rawR, gEff);
+          rawL *= levelGain;
+          rawR *= levelGain;
+        }
         if (Math.abs(rawL) > 0.98 || Math.abs(rawR) > 0.98) {
           blockLimiterHits += 1;
         }

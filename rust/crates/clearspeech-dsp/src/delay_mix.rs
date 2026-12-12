@@ -1,6 +1,7 @@
 //! Delay-compensated stereo Dry/Wet mixer with Instant Bypass matching `src/dsp/delay-mix.ts`.
 
 use crate::audio_scene::AudioSceneEngine;
+use crate::auto_leveler::AutoLeveler;
 use crate::clean_speech_guard::CleanSpeechGuard;
 use crate::sanitize::sanitize_f32;
 
@@ -91,6 +92,7 @@ pub struct DelayCompensatedMixer {
     underrun_ramp_step: f64,
     clean_speech_guard: Option<CleanSpeechGuard>,
     audio_scene: Option<AudioSceneEngine>,
+    auto_leveler: Option<AutoLeveler>,
     last_peak_limited: bool,
 }
 
@@ -107,6 +109,7 @@ impl DelayCompensatedMixer {
             underrun_ramp_step: 1.0 / 480.0,
             clean_speech_guard: None,
             audio_scene: None,
+            auto_leveler: None,
             last_peak_limited: false,
         }
     }
@@ -139,6 +142,16 @@ impl DelayCompensatedMixer {
     /// Returns a mutable reference to the attached [`AudioSceneEngine`], if any.
     pub fn audio_scene_mut(&mut self) -> Option<&mut AudioSceneEngine> {
         self.audio_scene.as_mut()
+    }
+
+    /// Attaches or detaches a post-mix [`AutoLeveler`].
+    pub fn set_auto_leveler(&mut self, leveler: Option<AutoLeveler>) {
+        self.auto_leveler = leveler;
+    }
+
+    /// Returns a shared reference to the attached [`AutoLeveler`], if any.
+    pub fn auto_leveler(&self) -> Option<&AutoLeveler> {
+        self.auto_leveler.as_ref()
     }
 
     /// Returns `true` if the most recent processed block triggered [`safety_peak_limit`].
@@ -196,6 +209,9 @@ impl DelayCompensatedMixer {
         if let Some(scene) = &mut self.audio_scene {
             scene.reset();
         }
+        if let Some(leveler) = &mut self.auto_leveler {
+            leveler.reset();
+        }
     }
 
     /// Processes a stereo block.
@@ -238,41 +254,82 @@ impl DelayCompensatedMixer {
                 self.current_wet_gain = target_wet.max(self.current_wet_gain - step);
             }
 
-            let guard_gain = if let Some((wl, wr)) = wet_slices {
+            let (guard_gain, sfx_restore) = if let Some((wl, wr)) = wet_slices {
                 if let Some(scene) = &mut self.audio_scene {
-                    scene.step_sample(dl, dr, wl[i], wr[i])
+                    let gg = scene.step_sample(dl, dr, wl[i], wr[i]);
+                    (gg, scene.sfx_restore())
                 } else if let Some(guard) = &mut self.clean_speech_guard {
-                    guard.step_sample(dl, dr, wl[i], wr[i])
+                    (guard.step_sample(dl, dr, wl[i], wr[i]), 0.0)
                 } else {
-                    1.0
+                    (1.0, 0.0)
                 }
             } else {
-                1.0
+                (1.0, 0.0)
             };
 
             let g = self.current_wet_gain * guard_gain;
-            let (ol, or) = if g == 0.0 {
-                (dl, dr)
+            let g_eff = g * (1.0 - sfx_restore);
+            let (ol, or) = if g_eff == 0.0 {
+                if let Some(leveler) = &mut self.auto_leveler {
+                    let (ll, lr, _) = leveler.process_sample(dl, dr, 0.0);
+                    (ll, lr)
+                } else {
+                    (dl, dr)
+                }
             } else if let Some((wl, wr)) = wet_slices {
                 let w_l = sanitize_f32(wl[i]) as f64;
                 let w_r = sanitize_f32(wr[i]) as f64;
                 let dl64 = dl as f64;
                 let dr64 = dr as f64;
-                let raw_l = (dl64 * (1.0 - g) + w_l * g) as f32;
-                let raw_r = (dr64 * (1.0 - g) + w_r * g) as f32;
-                if raw_l.abs() > 0.98 || raw_r.abs() > 0.98 {
-                    block_limiter_hits += 1;
+                let raw_l = (dl64 * (1.0 - g_eff) + w_l * g_eff) as f32;
+                let raw_r = (dr64 * (1.0 - g_eff) + w_r * g_eff) as f32;
+                if let Some(leveler) = &mut self.auto_leveler {
+                    let leveler_g = match self.audio_scene.as_ref().map(|s| s.state()) {
+                        Some(
+                            crate::audio_scene::AudioSceneState::MusicOnlySuppress
+                            | crate::audio_scene::AudioSceneState::PostMusicTail
+                            | crate::audio_scene::AudioSceneState::SilenceStandby
+                            | crate::audio_scene::AudioSceneState::WarmupSync,
+                        ) => 0.1,
+                        _ => g_eff,
+                    };
+                    let (ll, lr, limited) = leveler.process_sample(raw_l, raw_r, leveler_g);
+                    if limited {
+                        block_limiter_hits += 1;
+                    }
+                    (ll, lr)
+                } else {
+                    if raw_l.abs() > 0.98 || raw_r.abs() > 0.98 {
+                        block_limiter_hits += 1;
+                    }
+                    (safety_peak_limit(raw_l), safety_peak_limit(raw_r))
                 }
-                (safety_peak_limit(raw_l), safety_peak_limit(raw_r))
             } else {
                 let dl64 = dl as f64;
                 let dr64 = dr as f64;
-                let raw_l = (dl64 * (1.0 - g) + dl64 * g) as f32;
-                let raw_r = (dr64 * (1.0 - g) + dr64 * g) as f32;
-                if raw_l.abs() > 0.98 || raw_r.abs() > 0.98 {
-                    block_limiter_hits += 1;
+                let raw_l = (dl64 * (1.0 - g_eff) + dl64 * g_eff) as f32;
+                let raw_r = (dr64 * (1.0 - g_eff) + dr64 * g_eff) as f32;
+                if let Some(leveler) = &mut self.auto_leveler {
+                    let leveler_g = match self.audio_scene.as_ref().map(|s| s.state()) {
+                        Some(
+                            crate::audio_scene::AudioSceneState::MusicOnlySuppress
+                            | crate::audio_scene::AudioSceneState::PostMusicTail
+                            | crate::audio_scene::AudioSceneState::SilenceStandby
+                            | crate::audio_scene::AudioSceneState::WarmupSync,
+                        ) => 0.1,
+                        _ => g_eff,
+                    };
+                    let (ll, lr, limited) = leveler.process_sample(raw_l, raw_r, leveler_g);
+                    if limited {
+                        block_limiter_hits += 1;
+                    }
+                    (ll, lr)
+                } else {
+                    if raw_l.abs() > 0.98 || raw_r.abs() > 0.98 {
+                        block_limiter_hits += 1;
+                    }
+                    (safety_peak_limit(raw_l), safety_peak_limit(raw_r))
                 }
-                (safety_peak_limit(raw_l), safety_peak_limit(raw_r))
             };
 
             out_l[i] = ol;

@@ -1,6 +1,6 @@
 [package]
 name = "clearspeech-native"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 license = "MIT"
 description = "Hardened Rust native desktop daemon & CLI for ClearSpeech Local"

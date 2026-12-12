@@ -1,6 +1,6 @@
 [package]
 name = "clearspeech-ort"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 license = "MIT"
 description = "Safe, zero-allocation ONNX Runtime 1.22.0 FFI wrapper for ClearSpeech Local"

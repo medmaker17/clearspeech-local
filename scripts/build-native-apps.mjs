@@ -2,7 +2,7 @@
 /**
  * Build system-wide native desktop apps:
  *   - release/ClearSpeech-Local-<version>-x86_64.AppImage (Rust Linux PipeWire/PulseAudio + ORT 1.22.0 + pinned runtime)
- *   - release/ClearSpeech-Local-<version>-windows-x64.exe (Go Stage-1 Windows WASAPI Loopback fallback)
+ *   - release/ClearSpeech-Local-<version>-windows-x64.exe (Rust Windows WASAPI Loopback + ORT 1.22.0 + single-file embedded permissive bundle)
  *
  * Usage:
  *   node scripts/build-native-apps.mjs [--target=linux|windows|all]
@@ -101,33 +101,111 @@ for (const lf of buildLinux ? licenseFilesLinux : licenseFilesCommon) {
 
 const builtArtifacts = [];
 
-// 1. Optional Go Stage-1 Windows x64 .exe fallback
+// 1. Rust Windows x64 single-file .exe (WASAPI Loopback + ORT 1.22.0 + embedded permissive models)
 if (buildWindows) {
-  const embedDir = path.join(nativeDir, 'embedded');
-  const embedLicDir = path.join(embedDir, 'licenses');
-  fs.rmSync(embedDir, { recursive: true, force: true });
-  fs.mkdirSync(embedLicDir, { recursive: true });
-
-  fs.copyFileSync(winDll, path.join(embedDir, 'onnxruntime.dll'));
-  for (const m of ['fastenhancer_s.onnx', 'fastenhancer_t.onnx', 'gtcrn_simple.onnx']) {
-    fs.copyFileSync(path.join(modelsSrc, m), path.join(embedDir, m));
-  }
-  fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(embedDir, 'LICENSE'));
-  fs.copyFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), path.join(embedDir, 'THIRD_PARTY_NOTICES.md'));
-  for (const lf of licenseFilesCommon) {
-    fs.copyFileSync(lf.src, path.join(embedLicDir, lf.name));
+  const rustWinRoot = path.join(cacheDir, 'rust-win-1.100.1');
+  const rustcWin = path.join(rustWinRoot, 'bin/rustc');
+  const rustWinLib = path.join(rustWinRoot, 'lib');
+  if (!fs.existsSync(rustcWin)) {
+    throw new Error(
+      `Missing Rust Windows cross-toolchain at ${rustcWin}. Run: python3 scripts/fetch_native_deps.py --with-rust-windows`
+    );
   }
 
+  const winBundleDir = path.join(ROOT, 'rust/crates/clearspeech-native/win-bundle');
+  const winModelsDir = path.join(winBundleDir, 'models');
+  const winLicDir = path.join(winBundleDir, 'licenses');
   const exeName = `ClearSpeech-Local-${version}-windows-x64.exe`;
   const exeOut = path.join(releaseDir, exeName);
-  execFileSync('go', ['build', '-ldflags=-s -w', '-o', exeOut, '.'], {
-    cwd: nativeDir,
-    stdio: 'inherit',
-    env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' },
-  });
-  console.log(`[WINDOWS EXE OK] ${exeOut} (${(fs.statSync(exeOut).size / 1048576).toFixed(2)} MB)`);
-  fs.rmSync(embedDir, { recursive: true, force: true });
-  builtArtifacts.push(exeName);
+
+  try {
+    fs.rmSync(winBundleDir, { recursive: true, force: true });
+    fs.mkdirSync(winModelsDir, { recursive: true });
+    fs.mkdirSync(winLicDir, { recursive: true });
+
+    fs.copyFileSync(winDll, path.join(winBundleDir, 'onnxruntime.dll'));
+    for (const m of [
+      'dpdfnet2_48khz_hr.onnx',
+      'dpdfnet2_48khz_hr.meta.json',
+      'fastenhancer_s.onnx',
+      'fastenhancer_t.onnx',
+      'gtcrn_simple.onnx',
+    ]) {
+      fs.copyFileSync(path.join(modelsSrc, m), path.join(winModelsDir, m));
+    }
+    fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(winBundleDir, 'LICENSE'));
+    fs.copyFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), path.join(winBundleDir, 'THIRD_PARTY_NOTICES.md'));
+    for (const lf of licenseFilesLinux.filter((f) => f.name !== 'MIT-AppImage-type2-runtime.txt')) {
+      fs.copyFileSync(lf.src, path.join(winLicDir, lf.name));
+    }
+
+    assertNoForbiddenFiles(winBundleDir);
+
+    const rustManifest = path.join(ROOT, 'rust/Cargo.toml');
+    const prevLd = process.env.LD_LIBRARY_PATH ? `:${process.env.LD_LIBRARY_PATH}` : '';
+    const extraFlags =
+      '-C link-arg=-static-libgcc -C link-arg=-Wl,-Bstatic -C link-arg=-lwinpthread -C link-arg=-Wl,-Bdynamic';
+    const prevWinFlags = process.env.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS;
+    const winRustFlags = prevWinFlags ? `${prevWinFlags} ${extraFlags}` : extraFlags;
+
+    execFileSync(
+      'cargo',
+      [
+        'build',
+        '--offline',
+        '--release',
+        '--manifest-path',
+        rustManifest,
+        '-p',
+        'clearspeech-native',
+        '--target',
+        'x86_64-pc-windows-gnu',
+        '--features',
+        'embed-windows-bundle',
+      ],
+      {
+        cwd: ROOT,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          RUSTC: rustcWin,
+          LD_LIBRARY_PATH: `${rustWinLib}${prevLd}`,
+          ORT_INCLUDE_DIR: ortInc,
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: 'x86_64-w64-mingw32-gcc',
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: winRustFlags,
+          CC_x86_64_pc_windows_gnu: 'x86_64-w64-mingw32-gcc',
+          AR_x86_64_pc_windows_gnu: 'x86_64-w64-mingw32-ar',
+        },
+      }
+    );
+
+    const builtExe = path.join(ROOT, 'rust/target/x86_64-pc-windows-gnu/release/clearspeech-native.exe');
+    fs.rmSync(exeOut, { force: true });
+    fs.copyFileSync(builtExe, exeOut);
+    try {
+      execFileSync('x86_64-w64-mingw32-strip', ['--strip-unneeded', exeOut], { stdio: 'inherit' });
+    } catch {
+      // strip is optional
+    }
+
+    const objdumpOut = execFileSync('x86_64-w64-mingw32-objdump', ['-p', exeOut], {
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    const dllImports = objdumpOut
+      .split(/\r?\n/)
+      .filter((line) => /DLL Name:/i.test(line))
+      .map((line) => line.trim());
+    for (const line of dllImports) {
+      if (/libgcc|libwinpthread|libstdc\+\+/i.test(line)) {
+        throw new Error(`Windows .exe has forbidden MinGW runtime DLL dependency: ${line}`);
+      }
+    }
+    console.log(`[WINDOWS EXE OK] ${exeOut} (${(fs.statSync(exeOut).size / 1048576).toFixed(2)} MB)`);
+    builtArtifacts.push(exeName);
+  } finally {
+    fs.rmSync(winBundleDir, { recursive: true, force: true });
+  }
 }
 
 // 2. Rust Linux x86_64 AppDir -> AppImage using pinned type2-runtime

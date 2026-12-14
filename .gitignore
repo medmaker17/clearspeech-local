@@ -30,3 +30,4 @@ __pycache__/
 *.log
 rust/target/
 rust/Cargo.lock
+rust/crates/clearspeech-native/win-bundle/

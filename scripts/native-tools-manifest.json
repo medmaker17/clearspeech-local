@@ -22,5 +22,23 @@
     "url": "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64",
     "sha256": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
     "filename": "type2-runtime-20251108-x86_64"
+  },
+  "rust_1_100_1_rustc_linux": {
+    "version": "1.100.1",
+    "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+    "sha256": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+    "filename": "rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+  },
+  "rust_1_100_1_std_linux": {
+    "version": "1.100.1",
+    "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+    "sha256": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+    "filename": "rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+  },
+  "rust_1_100_1_std_windows_gnu": {
+    "version": "1.100.1",
+    "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-pc-windows-gnu.tar.xz",
+    "sha256": "3a0f58898d137dd68c8cfc3533989914420d7f4135cde62fbefec2d9a83058d6",
+    "filename": "rust-std-1.100.1-x86_64-pc-windows-gnu.tar.xz"
   }
 }

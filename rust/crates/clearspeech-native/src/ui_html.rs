@@ -432,10 +432,15 @@ const CONTROL_PAGE_TEMPLATE: &str = r#"<!DOCTYPE html>
           <option value="gtcrn">GTCRN (16 kHz مع إعادة تشكيل • MIT)</option>
         </select>
       </div>
+      <div id="capdevWrap" style="display:none">
+        <label class="field-label" for="capdev">جهاز الالتقاط (Loopback على Windows)</label>
+        <select id="capdev"><option value="">الافتراضي للنظام (Loopback)</option></select>
+      </div>
       <div>
         <label class="field-label" for="outdev">جهاز الإخراج (إن وُجد)</label>
         <select id="outdev"><option value="">الافتراضي للنظام</option></select>
       </div>
+      <p id="winLoopWarn" class="err" style="display:none">تنبيه: اختيار نفس الجهاز للالتقاط والإخراج قد يسبب ارتداد صوت (Feedback). يُفضَّل استخدام VB-Cable أو جهاز إخراج مختلف.</p>
       <div class="stats">
         <div class="stat-box"><div class="stat-k"><bdi dir="ltr">RTF</bdi></div><div id="rtf" class="stat-v mono">—</div></div>
         <div class="stat-box"><div class="stat-k">القفزة</div><div id="infer" class="stat-v mono">—</div></div>
@@ -447,7 +452,7 @@ const CONTROL_PAGE_TEMPLATE: &str = r#"<!DOCTYPE html>
         <span id="chipSwitch" class="chip">النموذج: مستقر</span>
       </div>
       <div id="sceneHist" class="hist" style="display:none"></div>
-      <p class="note">ملاحظة: على <bdi dir="ltr">Linux</bdi> يظهر جهاز افتراضي باسم <bdi dir="ltr">ClearSpeech_Input</bdi> في إعدادات الصوت؛ وجّه صوت أي تطبيق إليه لسماعه معالجاً عبر السماعات.</p>
+      <p id="platformNote" class="note">ملاحظة: على <bdi dir="ltr">Linux</bdi> يظهر جهاز افتراضي باسم <bdi dir="ltr">ClearSpeech_Input</bdi> في إعدادات الصوت؛ وجّه صوت أي تطبيق إليه لسماعه معالجاً عبر السماعات.</p>
       <button id="licensesBtn" class="btn-sec" style="width:100%">عرض التراخيص وإشعارات الطرف الثالث</button>
       <pre id="licensesBox"></pre>
     </div>
@@ -506,7 +511,16 @@ async function refresh() {
   pill.className = sceneTagClass(r.activeState, r.running);
 
   const sc = r.sceneTelemetry || {};
-  const sp = r.running ? pct(sc.speechActivity !== undefined ? sc.speechActivity : (r.bypass ? 0.5 : 0.65)) : 0;
+  const isWin = r.platform === 'windows';
+  document.getElementById('capdevWrap').style.display = isWin ? 'block' : 'none';
+  if (isWin) {
+    document.getElementById('platformNote').innerHTML =
+      'ملاحظة <bdi dir="ltr">Windows</bdi>: لتجنب الصدى أو الارتداد استخدم جهازاً افتراضياً مثل <bdi dir="ltr">VB-Cable</bdi> للالتقاط وإخراجاً مختلفاً (مثل سماعتك).';
+    const capV = document.getElementById('capdev').value;
+    const outV = document.getElementById('outdev').value;
+    document.getElementById('winLoopWarn').style.display = (capV && outV && capV === outV) ? 'block' : 'none';
+  }
+  const sp = r.running ? pct(sc.speechActivity !== undefined ? sc.speechActivity : 0) : 0;
   const mu = (r.running && !r.bypass) ? pct(sc.musicActivity !== undefined ? sc.musicActivity : sc.wetGain) : 0;
   const sx = (r.running && !r.bypass) ? pct(sc.sfxRestore) : 0;
   document.getElementById('speechFill').style.width = sp + '%';
@@ -557,9 +571,12 @@ async function loadDevs() {
   if (!res.ok) return;
   const devs = await res.json();
   const sel = document.getElementById('outdev');
+  const capSel = document.getElementById('capdev');
   for (const d of devs) {
     const o = document.createElement('option');
     o.value = d.id; o.textContent = d.name; sel.appendChild(o);
+    const c = document.createElement('option');
+    c.value = d.id; c.textContent = d.name; capSel.appendChild(c);
   }
 }
 async function cleanSelectedFile(file) {
@@ -587,11 +604,16 @@ async function cleanSelectedFile(file) {
       return;
     }
     const reportHdr = res.headers.get('X-ClearSpeech-Report');
+    const dispHdr = res.headers.get('Content-Disposition') || '';
     const outBlob = await res.blob();
     const url = URL.createObjectURL(outBlob);
     dlEl.href = url;
+    const m = file.name.match(/\.([A-Za-z0-9]+)$/);
+    const dm = dispHdr.match(/filename="[^"]*\.([A-Za-z0-9]+)"/);
+    const outExt = (dm ? dm[1] : (m ? m[1] : 'wav')).toLowerCase();
     const base = file.name.replace(/\.[^.]+$/, '') || 'audio';
-    dlEl.download = base + '_clearspeech.wav';
+    dlEl.download = base + '_clearspeech.' + outExt;
+    dlEl.innerHTML = 'تنزيل الملف المنظّف (<bdi dir="ltr">.' + outExt + '</bdi>)';
     let summary = 'اكتمل التنظيف بمرورين (التأخير: 0.0 ms).';
     if (reportHdr) {
       try {
@@ -629,7 +651,10 @@ document.getElementById('toggleBtn').onclick = async () => {
   await apiFetch(r.running ? '/api/stop' : '/api/start', {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ outputDev: document.getElementById('outdev').value })
+    body: JSON.stringify({
+      captureDev: document.getElementById('capdev').value,
+      outputDev: document.getElementById('outdev').value
+    })
   });
   refresh();
 };

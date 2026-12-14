@@ -1,6 +1,14 @@
 import type { SceneTelemetry } from '../dsp/audio-scene';
 import type { ExecutionBackend, ModelId, WorkerTelemetry } from '../worker/engines/types';
 
+export type SmartPresetId = 'auto' | 'strong' | 'gentle';
+
+export interface SitePref {
+  wetMix: number;
+  smartScenes: boolean;
+  preset?: SmartPresetId;
+}
+
 export interface ExtensionState {
   active: boolean;
   capturedTabId: number | null;
@@ -32,6 +40,7 @@ export interface ExtensionState {
   language: 'ar' | 'en';
   platform: 'desktop' | 'mobile';
   rememberedSites: string[];
+  sitePrefs?: Record<string, SitePref>;
 }
 
 export function createInitialState(
@@ -66,6 +75,7 @@ export function createInitialState(
     language: 'ar',
     platform,
     rememberedSites: [],
+    sitePrefs: {},
   };
 }
 

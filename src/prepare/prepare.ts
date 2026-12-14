@@ -1,9 +1,19 @@
 import { AudioSceneEngine } from '../dsp/audio-scene';
 import { AutoLeveler } from '../dsp/auto-leveler';
 import { DelayCompensatedMixer } from '../dsp/delay-mix';
+import { smoothBidirectionalBlend } from '../dsp/preclean-blend';
+import { computeWorkletHopSize, MODEL_CATALOG } from '../worker/model-catalog';
+import type { ModelId } from '../worker/engines/types';
 
 const TARGET_SR = 48000;
-const HOP_SIZE = 480;
+const PASS2_HOP = 480;
+const SUPPORTED_PREPARE_MODELS: ModelId[] = [
+  'dpdfnet_hr',
+  'dpdfnet8_hr',
+  'fastenhancer',
+  'fastenhancer_m',
+  'gtcrn',
+];
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -12,6 +22,7 @@ const fileInput = $<HTMLInputElement>('file-input');
 const pickFileBtn = $<HTMLButtonElement>('pick-file-btn');
 const urlInput = $<HTMLInputElement>('url-input');
 const loadUrlBtn = $<HTMLButtonElement>('load-url-btn');
+const modelSelect = $<HTMLSelectElement>('model-select');
 const langBtn = $<HTMLButtonElement>('lang-btn');
 const progressCard = $<HTMLElement>('progress-card');
 const progressStage = $<HTMLElement>('progress-stage');
@@ -28,22 +39,32 @@ const abBtn = $<HTMLButtonElement>('ab-btn');
 const seekSlider = $<HTMLInputElement>('seek-slider');
 const timeLabel = $<HTMLElement>('time-label');
 const rateSelect = $<HTMLSelectElement>('rate-select');
+const prepWetSlider = $<HTMLInputElement>('prep-wet-slider');
+const prepWetVal = $<HTMLElement>('prep-wet-val');
 const downloadWavBtn = $<HTMLButtonElement>('download-wav-btn');
 const errorBox = $<HTMLElement>('error-box');
+
+const urlParams = new URLSearchParams(window.location.search);
+const parsedSourceTabId = Number(urlParams.get('sourceTabId'));
+const sourceTabId = Number.isInteger(parsedSourceTabId) && parsedSourceTabId > 0 ? parsedSourceTabId : undefined;
 
 let lang: 'ar' | 'en' = 'ar';
 let audioCtx: AudioContext | null = null;
 let dryBuffer: AudioBuffer | null = null;
 let cleanBuffer: AudioBuffer | null = null;
-let activeSource: AudioBufferSourceNode | null = null;
+let activeDrySource: AudioBufferSourceNode | null = null;
+let activeWetSource: AudioBufferSourceNode | null = null;
+let dryGainNode: GainNode | null = null;
+let wetGainNode: GainNode | null = null;
 let isPlaying = false;
 let useOriginal = false;
+let wetMix = 1.0;
 let playStartCtxTime = 0;
 let playOffsetSec = 0;
 let rafId = 0;
 let currentObjectUrl: string | null = null;
 
-function setLang(next: 'ar' | 'en'): void {
+function setLang(next: 'ar' | 'en', persist = false): void {
   lang = next;
   document.documentElement.lang = next;
   document.documentElement.dir = next === 'ar' ? 'rtl' : 'ltr';
@@ -64,10 +85,15 @@ function setLang(next: 'ar' | 'en'): void {
   pickFileBtn.textContent = ar ? 'اختيار ملف محلي' : 'Choose Local File';
   $<HTMLElement>('or-label').textContent = ar ? 'أو' : 'or';
   loadUrlBtn.textContent = ar ? 'تحميل' : 'Load';
+  $<HTMLElement>('model-select-label').textContent = ar ? 'المحرك العصبي:' : 'Neural Engine:';
+  $<HTMLElement>('prep-wet-label').textContent = ar ? 'العزل:' : 'Mix:';
   $<HTMLElement>('lbl-music-removed').textContent = ar ? 'عزل الموسيقى' : 'Music Removed';
   $<HTMLElement>('lbl-sfx-protected').textContent = ar ? 'مؤثرات محمية' : 'SFX Protected';
   $<HTMLElement>('lbl-lag').textContent = ar ? 'التأخير الفعلي' : 'Effective Lag';
   updatePlayControlsText();
+  if (persist && chrome?.storage?.local) {
+    void chrome.storage.local.set({ language: next }).catch(() => {});
+  }
 }
 
 function updatePlayControlsText(): void {
@@ -80,6 +106,20 @@ function updatePlayControlsText(): void {
     : ar
       ? 'الوضع: معزول (<bdi dir="ltr">0 ms</bdi>)'
       : 'Mode: Cleaned (<bdi dir="ltr">0 ms</bdi>)';
+}
+
+function applyLiveGainMix(immediate = false): void {
+  if (!audioCtx || !dryGainNode || !wetGainNode) return;
+  const targetWet = useOriginal ? 0 : wetMix;
+  const targetDry = 1 - targetWet;
+  const now = audioCtx.currentTime;
+  if (immediate) {
+    dryGainNode.gain.setValueAtTime(targetDry, now);
+    wetGainNode.gain.setValueAtTime(targetWet, now);
+  } else {
+    dryGainNode.gain.setTargetAtTime(targetDry, now, 0.012);
+    wetGainNode.gain.setTargetAtTime(targetWet, now, 0.012);
+  }
 }
 
 function showError(msg: string): void {
@@ -124,19 +164,33 @@ async function resampleTo48k(decoded: AudioBuffer): Promise<AudioBuffer> {
   return await offline.startRendering();
 }
 
+function resolveSelectedModel(): ModelId {
+  const val = modelSelect.value as ModelId;
+  return SUPPORTED_PREPARE_MODELS.includes(val) ? val : 'dpdfnet_hr';
+}
+
 async function runNeuralPass1(
   dryL: Float32Array,
-  dryR: Float32Array
+  dryR: Float32Array,
+  modelId: ModelId
 ): Promise<{ wetL: Float32Array; wetR: Float32Array; delaySamples: number }> {
-  const modelUrl = chrome.runtime.getURL('models/permissive/dpdfnet2_48khz_hr.onnx');
-  const metaUrl = chrome.runtime.getURL('models/permissive/dpdfnet2_48khz_hr.meta.json');
+  const spec = MODEL_CATALOG[modelId];
+  const hopSize = computeWorkletHopSize(modelId, TARGET_SR, 'wasm');
+  const modelUrl = chrome.runtime.getURL(spec.bundledUrl!);
   const ortBaseUrl = chrome.runtime.getURL('ort/');
   const workerUrl = chrome.runtime.getURL('worker/inference-worker.js');
 
-  const [modelResp, metaResp] = await Promise.all([fetch(modelUrl), fetch(metaUrl)]);
-  if (!modelResp.ok) throw new Error('Failed to load DPDFNet-2 HR model');
+  const modelResp = await fetch(modelUrl);
+  if (!modelResp.ok) throw new Error(`Failed to load ${spec.fileName} model`);
   const modelBytes = await modelResp.arrayBuffer();
-  const meta = metaResp.ok ? await metaResp.json() : {};
+
+  let meta: unknown = {};
+  if (spec.bundledMetaUrl) {
+    const metaResp = await fetch(chrome.runtime.getURL(spec.bundledMetaUrl));
+    if (metaResp.ok) {
+      meta = await metaResp.json();
+    }
+  }
 
   const worker = new Worker(workerUrl, { type: 'module' });
   const channel = new MessageChannel();
@@ -145,7 +199,7 @@ async function runNeuralPass1(
     const delaySamples = await new Promise<number>((resolve, reject) => {
       worker.onmessage = (ev: MessageEvent) => {
         if (ev.data?.type === 'READY') {
-          const d = ev.data.telemetry?.effectiveAlgorithmicDelaySamples ?? 480;
+          const d = ev.data.telemetry?.effectiveAlgorithmicDelaySamples ?? spec.algorithmicDelaySamples;
           resolve(Number(d) || 0);
         } else if (ev.data?.type === 'ERROR') {
           reject(new Error(String(ev.data.error || 'Worker init failed')));
@@ -155,11 +209,11 @@ async function runNeuralPass1(
       worker.postMessage(
         {
           type: 'INIT',
-          modelId: 'dpdfnet_hr',
+          modelId,
           backend: 'wasm',
           disableAutoFallback: true,
           contextSampleRate: TARGET_SR,
-          workletHopSize: HOP_SIZE,
+          workletHopSize: hopSize,
           ortBaseUrl,
           modelBytes,
           meta,
@@ -170,9 +224,9 @@ async function runNeuralPass1(
     });
 
     const totalSamples = dryL.length;
-    const totalHops = Math.ceil((totalSamples + delaySamples) / HOP_SIZE);
-    const rawWetL = new Float32Array(totalHops * HOP_SIZE);
-    const rawWetR = new Float32Array(totalHops * HOP_SIZE);
+    const totalHops = Math.ceil((totalSamples + delaySamples) / hopSize);
+    const rawWetL = new Float32Array(totalHops * hopSize);
+    const rawWetR = new Float32Array(totalHops * hopSize);
 
     const tStart = performance.now();
     await new Promise<void>((resolve, reject) => {
@@ -182,11 +236,11 @@ async function runNeuralPass1(
       const sendOne = () => {
         if (nextSend >= totalHops) return;
         const idx = nextSend++;
-        const offset = idx * HOP_SIZE;
-        const hopL = new Float32Array(HOP_SIZE);
-        const hopR = new Float32Array(HOP_SIZE);
+        const offset = idx * hopSize;
+        const hopL = new Float32Array(hopSize);
+        const hopR = new Float32Array(hopSize);
         if (offset < totalSamples) {
-          const copyLen = Math.min(HOP_SIZE, totalSamples - offset);
+          const copyLen = Math.min(hopSize, totalSamples - offset);
           hopL.set(dryL.subarray(offset, offset + copyLen));
           hopR.set(dryR.subarray(offset, offset + copyLen));
         }
@@ -200,7 +254,7 @@ async function runNeuralPass1(
         const msg = ev.data;
         if (!msg || msg.type !== 'HOP_OUT') return;
         const seq = Number(msg.seq);
-        const outOffset = seq * HOP_SIZE;
+        const outOffset = seq * hopSize;
         rawWetL.set(msg.left as Float32Array, outOffset);
         rawWetR.set(msg.right as Float32Array, outOffset);
         received += 1;
@@ -274,16 +328,16 @@ function runPass2DualEngine(
 
   const outL = new Float32Array(n);
   const outR = new Float32Array(n);
-  const blockDryL = new Float32Array(HOP_SIZE);
-  const blockDryR = new Float32Array(HOP_SIZE);
-  const blockWetL = new Float32Array(HOP_SIZE);
-  const blockWetR = new Float32Array(HOP_SIZE);
-  const blockOutL = new Float32Array(HOP_SIZE);
-  const blockOutR = new Float32Array(HOP_SIZE);
+  const blockDryL = new Float32Array(PASS2_HOP);
+  const blockDryR = new Float32Array(PASS2_HOP);
+  const blockWetL = new Float32Array(PASS2_HOP);
+  const blockWetR = new Float32Array(PASS2_HOP);
+  const blockOutL = new Float32Array(PASS2_HOP);
+  const blockOutR = new Float32Array(PASS2_HOP);
 
-  for (let off = 0; off < n; off += HOP_SIZE) {
-    const len = Math.min(HOP_SIZE, n - off);
-    if (len === HOP_SIZE) {
+  for (let off = 0; off < n; off += PASS2_HOP) {
+    const len = Math.min(PASS2_HOP, n - off);
+    if (len === PASS2_HOP) {
       mixer.processBlock(
         dryL.subarray(off, off + len),
         dryR.subarray(off, off + len),
@@ -292,13 +346,6 @@ function runPass2DualEngine(
         blockOutL,
         blockOutR
       );
-      for (let i = 0; i < len; i++) {
-        const idx = off + i;
-        // Blend bidirectional SFX protection lookahead
-        const bRestore = revRestore[idx];
-        outL[idx] = bRestore > 0.2 ? blockOutL[i] * (1 - bRestore) + dryL[idx] * bRestore : blockOutL[i];
-        outR[idx] = bRestore > 0.2 ? blockOutR[i] * (1 - bRestore) + dryR[idx] * bRestore : blockOutR[i];
-      }
     } else {
       blockDryL.fill(0);
       blockDryR.fill(0);
@@ -309,8 +356,12 @@ function runPass2DualEngine(
       blockWetL.set(wetL.subarray(off, off + len));
       blockWetR.set(wetR.subarray(off, off + len));
       mixer.processBlock(blockDryL, blockDryR, blockWetL, blockWetR, blockOutL, blockOutR);
-      outL.set(blockOutL.subarray(0, len), off);
-      outR.set(blockOutR.subarray(0, len), off);
+    }
+    for (let i = 0; i < len; i++) {
+      const idx = off + i;
+      const bRestore = revRestore[idx];
+      outL[idx] = smoothBidirectionalBlend(blockOutL[i], dryL[idx], bRestore);
+      outR[idx] = smoothBidirectionalBlend(blockOutR[i], dryR[idx], bRestore);
     }
   }
 
@@ -330,16 +381,33 @@ function runPass2DualEngine(
   };
 }
 
+function stopSource(src: AudioBufferSourceNode | null): void {
+  if (!src) return;
+  try {
+    src.onended = null;
+    src.stop();
+    src.disconnect();
+  } catch {
+    // ignore
+  }
+}
+
 function stopPlayback(): void {
-  if (activeSource) {
+  stopSource(activeDrySource);
+  stopSource(activeWetSource);
+  activeDrySource = null;
+  activeWetSource = null;
+  if (dryGainNode) {
     try {
-      activeSource.onended = null;
-      activeSource.stop();
-      activeSource.disconnect();
-    } catch {
-      // ignore
-    }
-    activeSource = null;
+      dryGainNode.disconnect();
+    } catch {}
+    dryGainNode = null;
+  }
+  if (wetGainNode) {
+    try {
+      wetGainNode.disconnect();
+    } catch {}
+    wetGainNode = null;
   }
   videoEl.pause();
   isPlaying = false;
@@ -351,16 +419,29 @@ function startPlaybackAt(offsetSec: number): void {
   if (!audioCtx || !dryBuffer || !cleanBuffer) return;
   stopPlayback();
 
-  const buf = useOriginal ? dryBuffer : cleanBuffer;
-  const clampedOffset = Math.max(0, Math.min(buf.duration - 0.01, offsetSec));
+  const clampedOffset = Math.max(0, Math.min(dryBuffer.duration - 0.01, offsetSec));
   const rate = Number(rateSelect.value) || 1.0;
 
-  const src = audioCtx.createBufferSource();
-  src.buffer = buf;
-  src.playbackRate.value = rate;
-  src.connect(audioCtx.destination);
-  src.onended = () => {
-    if (activeSource === src) {
+  const drySrc = audioCtx.createBufferSource();
+  drySrc.buffer = dryBuffer;
+  drySrc.playbackRate.value = rate;
+
+  const wetSrc = audioCtx.createBufferSource();
+  wetSrc.buffer = cleanBuffer;
+  wetSrc.playbackRate.value = rate;
+
+  dryGainNode = audioCtx.createGain();
+  wetGainNode = audioCtx.createGain();
+
+  drySrc.connect(dryGainNode);
+  dryGainNode.connect(audioCtx.destination);
+  wetSrc.connect(wetGainNode);
+  wetGainNode.connect(audioCtx.destination);
+
+  applyLiveGainMix(true);
+
+  wetSrc.onended = () => {
+    if (activeWetSource === wetSrc) {
       isPlaying = false;
       playOffsetSec = 0;
       videoEl.pause();
@@ -372,16 +453,19 @@ function startPlaybackAt(offsetSec: number): void {
   videoEl.currentTime = clampedOffset;
   void videoEl.play().catch(() => {});
 
+  const startTime = audioCtx.currentTime + 0.01;
   playOffsetSec = clampedOffset;
-  playStartCtxTime = audioCtx.currentTime;
-  src.start(0, clampedOffset);
-  activeSource = src;
+  playStartCtxTime = startTime;
+  drySrc.start(startTime, clampedOffset);
+  wetSrc.start(startTime, clampedOffset);
+  activeDrySource = drySrc;
+  activeWetSource = wetSrc;
   isPlaying = true;
   updatePlayControlsText();
 
   const tick = () => {
     if (!isPlaying || !audioCtx || !dryBuffer) return;
-    const elapsed = (audioCtx.currentTime - playStartCtxTime) * (Number(rateSelect.value) || 1);
+    const elapsed = Math.max(0, audioCtx.currentTime - playStartCtxTime) * (Number(rateSelect.value) || 1);
     const cur = Math.min(dryBuffer.duration, playOffsetSec + elapsed);
     seekSlider.value = String((cur / dryBuffer.duration) * 100);
     timeLabel.innerHTML = `<bdi dir="ltr">${formatTime(cur)} / ${formatTime(dryBuffer.duration)}</bdi>`;
@@ -411,7 +495,8 @@ async function processMediaSource(srcUrl: string, arrayBuf: ArrayBuffer): Promis
   const dryR = new Float32Array(buf48.numberOfChannels > 1 ? buf48.getChannelData(1) : buf48.getChannelData(0));
   dryBuffer = buf48;
 
-  const { wetL, wetR } = await runNeuralPass1(dryL, dryR);
+  const modelId = resolveSelectedModel();
+  const { wetL, wetR } = await runNeuralPass1(dryL, dryR, modelId);
 
   setProgress(90, lang === 'ar' ? 'التمرير 2: موازنة المحركين بدون تأخير...' : 'Pass 2: Bidirectional dual-engine verification...');
   const pass2 = runPass2DualEngine(dryL, dryR, wetL, wetR);
@@ -533,16 +618,40 @@ function showWebpageStreamHelp(): void {
       ? 'روابط صفحات البث (مثل YouTube وTwitch) تستخدم بثاً مجزّأً (blob:) يمنع المتصفح تحميله من الرابط. استخدم المعالجة المباشرة على التبويب المفتوح أو اسحب ملف فيديو محلياً هنا:'
       : 'Streaming page URLs (YouTube, Twitch, etc.) use MSE blob: streams that cannot be fetched by URL. Start live dual-engine processing on the active tab or drop a local video file here:';
   const btn = document.createElement('button');
+  btn.id = 'start-live-from-prepare-btn';
   btn.type = 'button';
   btn.textContent =
-    lang === 'ar' ? 'تشغيل المعالجة الحية على التبويب المفتوح' : 'Start Live Processing on Active Tab';
+    lang === 'ar' ? 'تشغيل المعالجة الحية على التبويب المفتوح' : 'Start Live Processing on Video Tab';
   btn.style.cssText =
     'margin-top:8px;background:#e2a03f;color:#1a1308;border:none;border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer;';
+  const statusEl = document.createElement('div');
+  statusEl.style.cssText = 'margin-top:6px;font-size:12px;';
   btn.onclick = () => {
-    void chrome.runtime.sendMessage({ type: 'START_CAPTURE' }).catch(() => {});
+    void chrome.runtime
+      .sendMessage({ type: 'START_CAPTURE_TAB', tabId: sourceTabId })
+      .then((resp: { ok?: boolean; error?: string } | undefined) => {
+        if (resp?.ok) {
+          statusEl.textContent =
+            lang === 'ar'
+              ? 'تم تشغيل المعالجة الحية على تبويب الفيديو بنجاح.'
+              : 'Live processing started on the video tab.';
+        } else {
+          statusEl.textContent =
+            lang === 'ar'
+              ? `تعذر بدء الالتقاط: ${resp?.error || 'افتح تبويب الفيديو ثم اضغط أيقونة الإضافة'}`
+              : `Could not start capture: ${resp?.error || 'open the video tab and click the extension icon'}`;
+        }
+      })
+      .catch(() => {
+        statusEl.textContent =
+          lang === 'ar'
+            ? 'افتح تبويب الفيديو واضغط Alt+Shift+C أو أيقونة الإضافة.'
+            : 'Open the video tab and press Alt+Shift+C or click the extension icon.';
+      });
   };
   errorBox.appendChild(txt);
   errorBox.appendChild(btn);
+  errorBox.appendChild(statusEl);
   errorBox.hidden = false;
 }
 
@@ -573,26 +682,35 @@ loadUrlBtn.addEventListener('click', () => {
   void loadFromUrl(u);
 });
 
-playBtn.addEventListener('click', () => {
+function togglePlayPause(): void {
   if (!audioCtx || !dryBuffer) return;
   if (isPlaying) {
-    const elapsed = (audioCtx.currentTime - playStartCtxTime) * (Number(rateSelect.value) || 1);
+    const elapsed = Math.max(0, audioCtx.currentTime - playStartCtxTime) * (Number(rateSelect.value) || 1);
     playOffsetSec = Math.min(dryBuffer.duration, playOffsetSec + elapsed);
     stopPlayback();
   } else {
     startPlaybackAt(playOffsetSec);
   }
-});
+}
 
-abBtn.addEventListener('click', () => {
+function toggleAbMode(): void {
   useOriginal = !useOriginal;
-  if (isPlaying && audioCtx && dryBuffer) {
-    const elapsed = (audioCtx.currentTime - playStartCtxTime) * (Number(rateSelect.value) || 1);
-    const cur = Math.min(dryBuffer.duration, playOffsetSec + elapsed);
-    startPlaybackAt(cur);
-  } else {
+  applyLiveGainMix();
+  updatePlayControlsText();
+}
+
+playBtn.addEventListener('click', togglePlayPause);
+abBtn.addEventListener('click', toggleAbMode);
+
+prepWetSlider.addEventListener('input', () => {
+  const pct = Math.max(0, Math.min(100, Number(prepWetSlider.value) || 0));
+  wetMix = pct / 100;
+  prepWetVal.innerHTML = `<bdi dir="ltr">${Math.round(pct)}%</bdi>`;
+  if (useOriginal && pct > 0) {
+    useOriginal = false;
     updatePlayControlsText();
   }
+  applyLiveGainMix();
 });
 
 seekSlider.addEventListener('input', () => {
@@ -609,7 +727,7 @@ seekSlider.addEventListener('input', () => {
 
 rateSelect.addEventListener('change', () => {
   if (isPlaying && audioCtx && dryBuffer) {
-    const elapsed = (audioCtx.currentTime - playStartCtxTime) * (Number(rateSelect.value) || 1);
+    const elapsed = Math.max(0, audioCtx.currentTime - playStartCtxTime) * (Number(rateSelect.value) || 1);
     startPlaybackAt(Math.min(dryBuffer.duration, playOffsetSec + elapsed));
   }
 });
@@ -625,11 +743,52 @@ downloadWavBtn.addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 });
 
-langBtn.addEventListener('click', () => setLang(lang === 'ar' ? 'en' : 'ar'));
-setLang('ar');
+window.addEventListener('keydown', (ev) => {
+  const tag = (ev.target as HTMLElement | null)?.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if (!dryBuffer || !cleanBuffer) return;
+  if (ev.code === 'Space') {
+    ev.preventDefault();
+    togglePlayPause();
+  } else if (ev.code === 'KeyB') {
+    ev.preventDefault();
+    toggleAbMode();
+  } else if (ev.code === 'ArrowLeft' || ev.code === 'ArrowRight') {
+    ev.preventDefault();
+    const delta = ev.code === 'ArrowRight' ? 5 : -5;
+    const cur =
+      isPlaying && audioCtx
+        ? playOffsetSec + Math.max(0, audioCtx.currentTime - playStartCtxTime) * (Number(rateSelect.value) || 1)
+        : playOffsetSec;
+    const targetSec = Math.max(0, Math.min(dryBuffer.duration - 0.05, cur + delta));
+    playOffsetSec = targetSec;
+    seekSlider.value = String((targetSec / dryBuffer.duration) * 100);
+    if (isPlaying) {
+      startPlaybackAt(targetSec);
+    } else {
+      videoEl.currentTime = targetSec;
+      timeLabel.innerHTML = `<bdi dir="ltr">${formatTime(targetSec)} / ${formatTime(dryBuffer.duration)}</bdi>`;
+    }
+  }
+});
 
-const initialUrl = new URLSearchParams(window.location.search).get('url');
-if (initialUrl) {
-  urlInput.value = initialUrl;
-  void loadFromUrl(initialUrl);
-}
+langBtn.addEventListener('click', () => setLang(lang === 'ar' ? 'en' : 'ar', true));
+
+void (async () => {
+  try {
+    const stored = await chrome?.storage?.local?.get(['language']);
+    if (stored?.language === 'en' || stored?.language === 'ar') {
+      setLang(stored.language);
+    } else {
+      setLang('ar');
+    }
+  } catch {
+    setLang('ar');
+  }
+
+  const initialUrl = urlParams.get('url');
+  if (initialUrl) {
+    urlInput.value = initialUrl;
+    void loadFromUrl(initialUrl);
+  }
+})();

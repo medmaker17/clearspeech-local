@@ -5,68 +5,72 @@
   "engines": {
     "dpdfnet_hr": {
       "graphId": 1,
-      "statsSeq": 4,
-      "totalHops": 184,
-      "rtf": 0.4475,
+      "statsSeq": 3,
+      "totalHops": 138,
+      "rtf": 0.5112,
       "measuredLatencyMs": 82,
-      "inputRms": 0.2254,
-      "outputRms": 0.2213,
-      "diffRms": 0.1205,
+      "inputRms": 0.1688,
+      "outputRms": 0.1615,
+      "diffRms": 0.1209,
       "underruns": 0,
-      "heapMb": 3.9
+      "heapMb": 3.3
     },
     "fastenhancer": {
       "graphId": 2,
       "statsSeq": 2,
       "totalHops": 72,
-      "rtf": 0.2839,
+      "rtf": 0.3043,
       "measuredLatencyMs": 42.7,
-      "inputRms": 0.1522,
-      "outputRms": 0.0845,
-      "diffRms": 0.1015,
+      "inputRms": 0.1495,
+      "outputRms": 0.097,
+      "diffRms": 0.0925,
       "underruns": 0,
-      "heapMb": 4.6
+      "heapMb": 2.8
     },
     "stemgen_rt": {
       "graphId": 3,
       "statsSeq": 2,
       "totalHops": 201,
-      "rtf": 0.3673,
-      "measuredLatencyMs": 43.5,
-      "inputRms": 0.1668,
-      "outputRms": 0.123,
-      "diffRms": 0.0946,
+      "rtf": 0.4291,
+      "measuredLatencyMs": 46.4,
+      "inputRms": 0.1456,
+      "outputRms": 0.076,
+      "diffRms": 0.1001,
       "underruns": 0,
-      "heapMb": 4.1
+      "heapMb": 3.3
     }
   },
   "checks": {
+    "desktopPopupWidthOk": 540,
     "bilingualRtlLtr": true,
     "videoStayedUnmutedAndPlaying": true,
+    "inPageVideoButtonSynced": true,
     "ncConsentGateBlocked": true,
     "ncConsentAccepted": true,
     "instantBypassAudioVerified": {
-      "outputRms": 0.1191,
+      "outputRms": 0.1319,
       "diffRms": 0,
-      "preservedLatencyMs": 43.5
+      "preservedLatencyMs": 46.4
     },
     "dryWetMix50": true,
+    "smartPresetsVerified": true,
     "webgpuCardUnlocked": true,
     "webgpuAutoFallbackVerified": {
       "stemgenActiveBackend": "wasm",
       "dpdfnetActiveBackend": "wasm",
-      "fallbackReason": "WebGPU too slow for real-time (RTF 1.69) vs WASM SIMD (RTF 0.28); automatically using WASM SIMD"
+      "fallbackReason": "WebGPU too slow for real-time (RTF 1.76) vs WASM SIMD (RTF 0.26); automatically using WASM SIMD"
     },
     "tabPinningAcrossSwitch": true,
     "sameOriginSpaAndFullNav": true,
     "crossOriginAutoStop": true,
     "manualStopButton": true,
+    "prepareStreamingHelpVerified": true,
     "zeroServiceWorkerErrors": true,
     "permissiveBundleLoadsCleanly": true,
     "failedSwitchRollbackPreservesAudio": {
       "keptModel": "dpdfnet_hr",
       "error": "STEMGEN_WEIGHTS_NOT_FOUND",
-      "outputRms": 0.0366
+      "outputRms": 0.0255
     }
   },
   "extensionId": "icahbmgefneihmagiochchmnneigeeob"

@@ -102,6 +102,10 @@ export interface LocaleMessages {
   profileSfxRich: string;
   profileMusicHeavy: string;
   profileBalanced: string;
+  presetsHeading: string;
+  presetAuto: string;
+  presetStrong: string;
+  presetGentle: string;
   engines: Record<ModelId, EngineText>;
 }
 
@@ -181,7 +185,7 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
       'تم رصد صمت مستمر في الإدخال رغم تشغيل الفيديو: غالباً مصدر الفيديو من نطاق خارجي بدون ترويسة CORS.',
     errCspBlocked: 'منعت سياسة أمان الصفحة (CSP) تشغيل مسار الصوت المعزول على هذا الموقع.',
     stopCrossOrigin: 'توقف الالتقاط تلقائياً بعد الانتقال إلى موقع مختلف.',
-    sceneHeading: 'الحالة الذكية الحية (16 حالة)',
+    sceneHeading: 'الحالة الذكية الحية (18 حالة)',
     smartScenesLabel: 'الحالات الذكية التلقائية',
     smartScenesHint: 'يعبر الكلام والغناء النظيف تلقائياً وتعود الحماية فوراً عند رجوع الموسيقى.',
     sceneHistoryHeading: 'آخر التحولات:',
@@ -208,6 +212,10 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     profileSfxRich: 'غني بالمؤثرات',
     profileMusicHeavy: 'موسيقى كثيفة',
     profileBalanced: 'متوازن',
+    presetsHeading: 'أوضاع سريعة',
+    presetAuto: 'تلقائي',
+    presetStrong: 'عزل قوي',
+    presetGentle: 'حماية قصوى',
     engines: {
       stemgen_rt: {
         name: 'StemgenRT — فصل الصوت عن الموسيقى',
@@ -321,7 +329,7 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
       'Continuous silence detected while video is playing: media source is likely cross-origin without CORS headers.',
     errCspBlocked: 'Page Content Security Policy (CSP) blocked isolated audio processing on this site.',
     stopCrossOrigin: 'Capture stopped automatically after navigating to a different site.',
-    sceneHeading: 'Live Smart Scene (16 States)',
+    sceneHeading: 'Live Smart Scene (18 States)',
     smartScenesLabel: 'Auto Smart Scene Modes',
     smartScenesHint: 'Clean speech & acapella singing pass untouched and music suppression snaps back instantly.',
     sceneHistoryHeading: 'Recent transitions:',
@@ -348,6 +356,10 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     profileSfxRich: 'SFX-Rich',
     profileMusicHeavy: 'Music-Heavy',
     profileBalanced: 'Balanced',
+    presetsHeading: 'Quick Presets',
+    presetAuto: 'Auto',
+    presetStrong: 'Strong Isolation',
+    presetGentle: 'Max Protection',
     engines: {
       stemgen_rt: {
         name: 'StemgenRT — Music / Vocal Separator',

@@ -150,6 +150,8 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedRequest, ParseError
     };
     let req_path = target.split_once('?').map_or(target.as_str(), |(p, _)| p);
     let max_body = if method == "POST" && req_path == "/api/clean-file" {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(120)));
         MAX_CLEAN_FILE_BODY_BYTES
     } else {
         MAX_BODY_BYTES
@@ -466,6 +468,14 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
             };
 
             if path == "/api/start" {
+                let capture_dev = match obj.get("captureDev") {
+                    None | Some(Value::Null) => String::new(),
+                    Some(Value::String(s)) => s.clone(),
+                    _ => {
+                        send_text(stream, 400, "Bad Request", "captureDev must be a string");
+                        return;
+                    }
+                };
                 let output_dev = match obj.get("outputDev") {
                     None | Some(Value::Null) => String::new(),
                     Some(Value::String(s)) => s.clone(),
@@ -488,9 +498,13 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                     }
                 };
 
-                if !output_dev.is_empty() {
+                if !capture_dev.is_empty() || !output_dev.is_empty() {
                     let devs = b.list_output_devices().unwrap_or_default();
-                    if !devs.iter().any(|d| d.id == output_dev) {
+                    if !capture_dev.is_empty() && !devs.iter().any(|d| d.id == capture_dev) {
+                        send_text(stream, 400, "Bad Request", "Unknown captureDev");
+                        return;
+                    }
+                    if !output_dev.is_empty() && !devs.iter().any(|d| d.id == output_dev) {
                         send_text(stream, 400, "Bad Request", "Unknown outputDev");
                         return;
                     }
@@ -532,12 +546,17 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
 
                 match NativeEngine::new(ort, models_dir, model, guard) {
                     Ok(eng) => {
+                        let cap_arg = if capture_dev.is_empty() {
+                            None
+                        } else {
+                            Some(capture_dev.as_str())
+                        };
                         let dev_arg = if output_dev.is_empty() {
                             None
                         } else {
                             Some(output_dev.as_str())
                         };
-                        match b.start(dev_arg, Arc::clone(&ctx.state), eng) {
+                        match b.start(cap_arg, dev_arg, Arc::clone(&ctx.state), eng) {
                             Ok(()) => {
                                 if let Ok(mut st) = ctx.state.lock() {
                                     st.running = true;
@@ -1058,6 +1077,7 @@ mod tests {
 
         fn start(
             &mut self,
+            _capture_dev: Option<&str>,
             _output_dev: Option<&str>,
             _state: Arc<Mutex<AppState>>,
             _engine: NativeEngine,
@@ -1263,6 +1283,16 @@ mod tests {
             );
             let (code, _, _) = send_raw(&addr, &req)?;
             assert_eq!(code, 400, "expected 400 for {bad_json}");
+        }
+
+        // Reject unknown or non-string captureDev on /api/start
+        for bad_start in [r#"{"captureDev":"nonexistent_dev"}"#, r#"{"captureDev":123}"#] {
+            let req = format!(
+                "POST /api/start HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nX-ClearSpeech-Token: {tok}\r\nContent-Length: {}\r\n\r\n{bad_start}",
+                bad_start.len()
+            );
+            let (code, _, _) = send_raw(&addr, &req)?;
+            assert_eq!(code, 400, "expected 400 for {bad_start}");
         }
 
         // Reject > 4 KiB body (413)

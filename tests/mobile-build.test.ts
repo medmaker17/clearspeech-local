@@ -42,6 +42,9 @@ describe('Mobile builds & release packages', () => {
 
     for (const dir of ['dist-mobile-chromium', 'dist-mobile-firefox']) {
       expect(fs.existsSync(path.join(ROOT, dir, 'models/non-commercial'))).toBe(false);
+      expect(fs.existsSync(path.join(ROOT, dir, 'prepare.html'))).toBe(true);
+      expect(fs.existsSync(path.join(ROOT, dir, 'prepare.css'))).toBe(true);
+      expect(fs.existsSync(path.join(ROOT, dir, 'prepare.js'))).toBe(true);
       expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/fastenhancer_s.onnx'))).toBe(true);
       expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/fastenhancer_t.onnx'))).toBe(true);
       expect(fs.existsSync(path.join(ROOT, dir, 'models/permissive/fastenhancer_m.onnx'))).toBe(true);

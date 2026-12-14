@@ -80,7 +80,16 @@ pub fn load_license_notices(exe_dir: Option<&Path>) -> String {
         }
     }
 
-    "ClearSpeech Local (MIT) - see LICENSE and THIRD_PARTY_NOTICES.md in repository.\n".to_string()
+    #[cfg(all(target_os = "windows", feature = "embed-windows-bundle"))]
+    {
+        return crate::windows_bundle::embedded_license_notices();
+    }
+
+    #[allow(unreachable_code)]
+    {
+        "ClearSpeech Local (MIT) - see LICENSE and THIRD_PARTY_NOTICES.md in repository.\n"
+            .to_string()
+    }
 }
 
 #[cfg(test)]

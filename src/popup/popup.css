@@ -773,6 +773,14 @@ input[type="range"]::-moz-range-thumb {
   cursor: not-allowed;
 }
 
+.preset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .backend-fallback-alert {
   padding-block: 8px;
   padding-inline: 12px;

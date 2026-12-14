@@ -48,6 +48,16 @@
             <button id="load-url-btn" class="btn btn-secondary" type="button">تحميل</button>
           </div>
         </div>
+        <div class="engine-row">
+          <label for="model-select" id="model-select-label" class="muted">المحرك العصبي:</label>
+          <select id="model-select" class="select" dir="ltr">
+            <option value="dpdfnet_hr">DPDFNet-2 HR (48 kHz • Default)</option>
+            <option value="dpdfnet8_hr">DPDFNet-8 HR (48 kHz • Heavy)</option>
+            <option value="fastenhancer">FastEnhancer-S (48 kHz • Fast)</option>
+            <option value="fastenhancer_m">FastEnhancer-M (48 kHz • Medium)</option>
+            <option value="gtcrn">GTCRN (16 kHz • Ultra-Lite)</option>
+          </select>
+        </div>
       </div>
     </section>
 
@@ -91,6 +101,11 @@
           <option value="1.5">1.5x</option>
           <option value="2">2.0x</option>
         </select>
+        <div class="prep-mix-wrap">
+          <label for="prep-wet-slider" id="prep-wet-label" class="muted">العزل:</label>
+          <input id="prep-wet-slider" class="range range-sm" type="range" min="0" max="100" step="1" value="100" />
+          <span id="prep-wet-val" class="mono"><bdi dir="ltr">100%</bdi></span>
+        </div>
         <button id="download-wav-btn" class="btn btn-ghost" type="button">تنزيل <bdi dir="ltr">WAV</bdi></button>
       </div>
     </section>

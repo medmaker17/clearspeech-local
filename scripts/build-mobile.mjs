@@ -83,6 +83,7 @@ for (const target of targets) {
   const entryPoints = {
     background: path.join(ROOT, 'src/mobile/background-mobile.ts'),
     popup: path.join(ROOT, 'src/popup/popup.ts'),
+    prepare: path.join(ROOT, 'src/prepare/prepare.ts'),
     'content/mobile-capture': path.join(ROOT, 'src/mobile/content-capture.ts'),
     'worklet/audio-bridge-processor': path.join(ROOT, 'src/worklet/audio-bridge-processor.ts'),
     'worker/inference-worker': path.join(ROOT, 'src/worker/inference-worker.ts'),
@@ -118,6 +119,8 @@ for (const target of targets) {
   }
   fs.copyFileSync(path.join(ROOT, 'src/popup/popup.html'), path.join(outDir, 'popup.html'));
   fs.copyFileSync(path.join(ROOT, 'src/popup/popup.css'), path.join(outDir, 'popup.css'));
+  fs.copyFileSync(path.join(ROOT, 'src/prepare/prepare.html'), path.join(outDir, 'prepare.html'));
+  fs.copyFileSync(path.join(ROOT, 'src/prepare/prepare.css'), path.join(outDir, 'prepare.css'));
   copyDir(path.join(ROOT, 'public/icons'), path.join(outDir, 'icons'));
 
   // Local ORT WASM/MJS

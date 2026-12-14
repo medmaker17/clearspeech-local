@@ -134,6 +134,7 @@ impl AppState {
             })
         });
         json!({
+            "platform": if cfg!(target_os = "windows") { "windows" } else { "linux" },
             "running": self.running,
             "model": self.model.as_str(),
             "bypass": self.bypass,

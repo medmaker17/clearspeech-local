@@ -81,7 +81,7 @@ async function openRealPopupWindow(context, sw, extId) {
     await chrome.windows.create({
       url: popupUrl,
       type: 'popup',
-      width: 430,
+      width: 560,
       height: 760,
     });
   }, `chrome-extension://${extId}/popup.html`);
@@ -147,6 +147,11 @@ async function run() {
     // Open real popup UI window and drive 100% real UI clicks
     const popup = await openRealPopupWindow(context, sw, extId);
 
+    // 0. Guard against 0px popup collapse: desktop popup width must be >= 520px
+    const popupWidth = await popup.evaluate(() => document.body.getBoundingClientRect().width);
+    assert.ok(popupWidth >= 520, `Expected desktop popup width >= 520, got ${popupWidth}`);
+    report.checks.desktopPopupWidthOk = popupWidth;
+
     // 1. Language toggle via real #lang-btn click
     assert.equal(await popup.getAttribute('html', 'dir'), 'rtl');
     await popup.click('#lang-btn');
@@ -194,6 +199,17 @@ async function run() {
     assert.equal(vidState.paused, false);
     assert.equal(vidState.muted, false);
     report.checks.videoStayedUnmutedAndPlaying = true;
+
+    // 2b. Verify in-page video-button pill appears on hover and syncs active state
+    await tabA.hover('#vid');
+    await tabA.waitForSelector('[data-clearspeech-host]');
+    const pillActive = await tabA.evaluate(() => {
+      const host = document.querySelector('[data-clearspeech-host]');
+      const btn = host?.shadowRoot?.querySelector('button');
+      return Boolean(btn && btn.classList.contains('on'));
+    });
+    assert.equal(pillActive, true, 'Expected in-page video button to reflect active capture');
+    report.checks.inPageVideoButtonSynced = true;
 
     // 3. Switch live to experimental FastEnhancer via real UI click (expand advanced & experimental drawers first)
     const graphBeforeFast = stDpdf.activeGraphId;
@@ -303,7 +319,7 @@ async function run() {
       'resume after un-bypass'
     );
 
-    // Dry/Wet slider via DOM input
+    // Dry/Wet slider via DOM input + Smart Presets
     await popup.evaluate(() => {
       const el = document.getElementById('wet-slider');
       el.value = '50';
@@ -311,6 +327,14 @@ async function run() {
     });
     await waitForStats(popup, (s) => s.wetMix === 0.5, 'wetMix 50%');
     report.checks.dryWetMix50 = true;
+
+    await popup.click('#preset-gentle');
+    await waitForStats(popup, (s) => Math.abs(s.wetMix - 0.72) < 0.01 && s.smartScenes === true, 'preset-gentle');
+    await popup.click('#preset-strong');
+    await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === false, 'preset-strong');
+    await popup.click('#preset-auto');
+    await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === true, 'preset-auto');
+    report.checks.smartPresetsVerified = true;
 
     // 5b. WebGPU (Experimental): benchmarks WebGPU vs WASM SIMD and auto-selects whichever is faster
     assert.equal(await popup.isDisabled('#backend-webgpu'), false);
@@ -414,6 +438,13 @@ async function run() {
     );
     assert.equal(stStopped.active, false);
     report.checks.manualStopButton = true;
+
+    // 9b. Verify prepare.html shows streaming-page guidance + live-capture button on YouTube URL
+    const prepPage = await context.newPage();
+    await prepPage.goto(`chrome-extension://${extId}/prepare.html?url=${encodeURIComponent('https://www.youtube.com/watch?v=dQw4w9WgXcQ')}`);
+    await prepPage.waitForSelector('#start-live-from-prepare-btn');
+    await prepPage.close();
+    report.checks.prepareStreamingHelpVerified = true;
 
     assert.equal(swErrors.length, 0, `Service worker errors: ${swErrors.join('; ')}`);
     report.checks.zeroServiceWorkerErrors = true;

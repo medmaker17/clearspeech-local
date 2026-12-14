@@ -257,6 +257,18 @@ body {
   cursor: pointer;
 }
 
+.engine-row,
+.prep-mix-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.range-sm {
+  flex: 0 1 90px;
+  min-width: 72px;
+}
+
 .error-box {
   margin: 0;
   padding: 12px 16px;

@@ -1,10 +1,14 @@
 (() => {
   const HOST_ATTR = 'data-clearspeech-host';
   let activeForThisTab = false;
+  let bypassActive = false;
+  let lang: 'ar' | 'en' = 'ar';
 
   function createPill(): {
     host: HTMLDivElement;
+    wrap: HTMLDivElement;
     btn: HTMLButtonElement;
+    bypassBtn: HTMLButtonElement;
     prepBtn: HTMLButtonElement;
     hint: HTMLDivElement;
   } {
@@ -16,9 +20,10 @@
     const style = document.createElement('style');
     style.textContent = `
       .wrap{display:inline-flex;align-items:center;gap:6px;pointer-events:auto;font-family:"Noto Sans Arabic",system-ui,sans-serif;direction:rtl}
-      button{border:1px solid rgba(242,237,228,0.16);background:rgba(20,19,17,0.92);color:#f2ede4;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 4px 14px rgba(0,0,0,0.45)}
+      button{border:1px solid rgba(242,237,228,0.16);background:rgba(20,19,17,0.92);color:#f2ede4;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 4px 14px rgba(0,0,0,0.45);white-space:nowrap}
       button:hover{border-color:#e2a03f}
       button.on{background:#e2a03f;color:#1a1308;border-color:#e2a03f}
+      button.bypass-on{background:rgba(226,160,63,0.22);color:#e2a03f;border-color:#e2a03f}
       .prep{padding:6px 8px;color:#e2a03f}
       .hint{margin-top:4px;background:rgba(20,19,17,0.95);color:#f2ede4;border:1px solid rgba(226,160,63,0.45);border-radius:6px;padding:4px 8px;font-size:11px;display:none;max-width:260px}
       .hint.show{display:block}
@@ -28,7 +33,12 @@
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = 'كلام واضح';
+    btn.textContent = 'عزل الموسيقى';
+
+    const bypassBtn = document.createElement('button');
+    bypassBtn.type = 'button';
+    bypassBtn.textContent = 'تجاوز';
+    bypassBtn.style.display = 'none';
 
     const prepBtn = document.createElement('button');
     prepBtn.type = 'button';
@@ -41,20 +51,59 @@
     hint.className = 'hint';
 
     wrap.appendChild(btn);
+    wrap.appendChild(bypassBtn);
     wrap.appendChild(prepBtn);
     shadow.appendChild(style);
     shadow.appendChild(wrap);
     shadow.appendChild(hint);
-    return { host, btn, prepBtn, hint };
+    return { host, wrap, btn, bypassBtn, prepBtn, hint };
   }
 
   let currentVideo: HTMLVideoElement | null = null;
   let hideTimer: number | null = null;
   const ui = createPill();
 
+  function mountContainer(): HTMLElement | null {
+    const fsEl = document.fullscreenElement;
+    if (fsEl instanceof HTMLElement) return fsEl;
+    return document.body;
+  }
+
+  function ensureMounted(): void {
+    const container = mountContainer();
+    if (!container) return;
+    if (ui.host.parentElement !== container) {
+      container.appendChild(ui.host);
+    }
+  }
+
   function updateUi(): void {
+    const ar = lang === 'ar';
+    ui.wrap.style.direction = ar ? 'rtl' : 'ltr';
+    ui.hint.style.direction = ar ? 'rtl' : 'ltr';
+
     ui.btn.classList.toggle('on', activeForThisTab);
-    ui.btn.textContent = activeForThisTab ? 'إيقاف كلام واضح' : 'عزل الموسيقى';
+    ui.btn.textContent = activeForThisTab
+      ? ar
+        ? 'إيقاف كلام واضح'
+        : 'Stop ClearSpeech'
+      : ar
+        ? 'عزل الموسيقى'
+        : 'Remove Music';
+
+    ui.bypassBtn.style.display = activeForThisTab ? 'inline-flex' : 'none';
+    ui.bypassBtn.classList.toggle('bypass-on', bypassActive);
+    ui.bypassBtn.textContent = bypassActive
+      ? ar
+        ? 'أصلي'
+        : 'Original'
+      : ar
+        ? 'تجاوز'
+        : 'Bypass';
+    ui.bypassBtn.title = ar ? 'تبديل الأصلي / المعزول (A/B)' : 'Toggle Original / Cleaned (A/B)';
+
+    ui.prepBtn.title = ar ? 'تحضير بدون تأخير (0 ms)' : 'Zero-Lag Pre-Render (0 ms)';
+
     const src = currentVideo?.currentSrc || '';
     const isDirect =
       src.startsWith('http') && !src.startsWith('blob:') && !/\.(m3u8|mpd)(\?|$)/i.test(src);
@@ -67,16 +116,18 @@
       ui.host.style.opacity = '0';
       return;
     }
-    ui.host.style.top = `${Math.max(8, Math.round(r.top + 10))}px`;
-    ui.host.style.left = `${Math.max(8, Math.round(r.right - 160))}px`;
+    const pillWidth = ui.host.getBoundingClientRect().width || 180;
+    const rawLeft = r.right - pillWidth - 10;
+    const clampedLeft = Math.max(8, Math.min(Math.max(8, window.innerWidth - pillWidth - 8), Math.round(rawLeft)));
+    const clampedTop = Math.max(8, Math.min(Math.max(8, window.innerHeight - 44), Math.round(r.top + 10)));
+    ui.host.style.top = `${clampedTop}px`;
+    ui.host.style.left = `${clampedLeft}px`;
     ui.host.style.opacity = '1';
   }
 
   function showForVideo(video: HTMLVideoElement): void {
-    if (!document.body) return;
-    if (!ui.host.isConnected) {
-      document.body.appendChild(ui.host);
-    }
+    ensureMounted();
+    if (!ui.host.isConnected) return;
     currentVideo = video;
     updateUi();
     positionOver(video);
@@ -95,12 +146,29 @@
       .then((resp: { ok?: boolean; active?: boolean; error?: string } | undefined) => {
         if (resp?.ok) {
           activeForThisTab = Boolean(resp.active);
+          if (!activeForThisTab) bypassActive = false;
           updateUi();
+          if (currentVideo) positionOver(currentVideo);
         } else {
           ui.hint.textContent =
-            'لتفعيل الالتقاط الأول على هذا التبويب اضغط Alt+Shift+C أو أيقونة الإضافة.';
+            lang === 'ar'
+              ? 'لتفعيل الالتقاط الأول على هذا التبويب اضغط Alt+Shift+C أو أيقونة الإضافة.'
+              : 'Press Alt+Shift+C or click the extension icon to start capture on this tab.';
           ui.hint.classList.add('show');
           window.setTimeout(() => ui.hint.classList.remove('show'), 4000);
+        }
+      })
+      .catch(() => {});
+  });
+
+  ui.bypassBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void chrome.runtime
+      .sendMessage({ type: 'PAGE_TOGGLE_BYPASS' })
+      .then((resp: { ok?: boolean; bypass?: boolean } | undefined) => {
+        if (resp?.ok) {
+          bypassActive = Boolean(resp.bypass);
+          updateUi();
         }
       })
       .catch(() => {});
@@ -114,14 +182,55 @@
   });
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === 'STATE_UPDATE' && msg.state) {
-      activeForThisTab = Boolean(msg.state.active);
+    if (msg?.type === 'PAGE_STATE_UPDATE') {
+      activeForThisTab = Boolean(msg.activeForTab);
+      bypassActive = Boolean(msg.bypass);
+      if (msg.language === 'ar' || msg.language === 'en') {
+        lang = msg.language;
+      }
       updateUi();
-      if (currentVideo && activeForThisTab) {
-        positionOver(currentVideo);
+      if (currentVideo) {
+        if (activeForThisTab) {
+          ensureMounted();
+          positionOver(currentVideo);
+        } else if (ui.host.style.opacity === '1') {
+          positionOver(currentVideo);
+        }
       }
     }
   });
+
+  function repositionIfVisible(): void {
+    if (currentVideo && (activeForThisTab || ui.host.style.opacity === '1')) {
+      positionOver(currentVideo);
+    }
+  }
+
+  window.addEventListener('scroll', repositionIfVisible, { capture: true, passive: true });
+  window.addEventListener('resize', repositionIfVisible, { passive: true });
+  document.addEventListener('fullscreenchange', () => {
+    ensureMounted();
+    repositionIfVisible();
+  });
+
+  function syncInitialState(): void {
+    void chrome.runtime
+      .sendMessage({ type: 'PAGE_GET_STATE' })
+      .then((resp: { ok?: boolean; activeForTab?: boolean; bypass?: boolean; language?: 'ar' | 'en' } | undefined) => {
+        if (!resp?.ok) return;
+        activeForThisTab = Boolean(resp.activeForTab);
+        bypassActive = Boolean(resp.bypass);
+        if (resp.language === 'ar' || resp.language === 'en') {
+          lang = resp.language;
+        }
+        updateUi();
+        if (currentVideo && activeForThisTab) {
+          ensureMounted();
+          positionOver(currentVideo);
+        }
+      })
+      .catch(() => {});
+  }
 
   function bindVideo(v: HTMLVideoElement): void {
     if (v.dataset.csBound) return;
@@ -140,6 +249,7 @@
   } else {
     scan();
   }
+  syncInitialState();
   const obs = new MutationObserver(scan);
   obs.observe(document.documentElement, { childList: true, subtree: true });
 })();

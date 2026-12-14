@@ -39,9 +39,17 @@ x = np.array([np.sin(2*np.pi*17*i/960)*0.6 + np.cos(2*np.pi*123*i/960)*0.35 for 
 r = np.fft.rfft(x, n=960)
 print(json.dumps({"re": r.real.tolist(), "im": r.imag.tolist()}))
 `;
-    const ref = JSON.parse(
-      execFileSync('uv', ['run', '--with', 'numpy', 'python3', '-c', pyScript], { encoding: 'utf8' })
-    ) as { re: number[]; im: number[] };
+    let refRaw: string;
+    try {
+      refRaw = execFileSync('uv', ['run', '--offline', '--with', 'numpy', 'python3', '-c', pyScript], {
+        encoding: 'utf8',
+      });
+    } catch {
+      refRaw = execFileSync('uv', ['run', '--with', 'numpy', 'python3', '-c', pyScript], {
+        encoding: 'utf8',
+      });
+    }
+    const ref = JSON.parse(refRaw) as { re: number[]; im: number[] };
 
     let maxFftErr = 0;
     for (let k = 0; k < FREQ_BINS_960; k++) {

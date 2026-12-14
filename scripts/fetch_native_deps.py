@@ -10,7 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -127,7 +132,56 @@ def generate_go_offsets(indices: dict[str, int]) -> None:
     print(f"Generated {out_path} ({len(needed)} verified OrtApi vtable indices)")
 
 
+def install_rust_windows_toolchain(manifest: dict) -> None:
+    prefix = CACHE / "rust-win-1.100.1"
+    marker = prefix / ".ready-1.100.1"
+    win_std_lib = prefix / "lib" / "rustlib" / "x86_64-pc-windows-gnu" / "lib"
+    if marker.is_file() and (prefix / "bin" / "rustc").is_file() and win_std_lib.is_dir():
+        print(f"[RUST WIN CACHE OK] {prefix}")
+        return
+
+    keys = [
+        "rust_1_100_1_rustc_linux",
+        "rust_1_100_1_std_linux",
+        "rust_1_100_1_std_windows_gnu",
+    ]
+    tarballs: list[Path] = []
+    for k in keys:
+        entry = manifest[k]
+        tb = CACHE / entry["filename"]
+        download_verified(entry["url"], tb, entry["sha256"])
+        tarballs.append(tb)
+
+    if prefix.exists():
+        shutil.rmtree(prefix)
+    prefix.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="clearspeech-rust-win-") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        for tb in tarballs:
+            print(f"Extracting {tb.name}...")
+            with tarfile.open(tb, "r:xz") as tf:
+                tf.extractall(tmp_path)
+            extracted_root = tmp_path / tb.name.removesuffix(".tar.xz")
+            install_sh = extracted_root / "install.sh"
+            subprocess.run(
+                [
+                    "sh",
+                    str(install_sh),
+                    f"--prefix={prefix}",
+                    "--disable-ldconfig",
+                ],
+                check=True,
+            )
+
+    if not (prefix / "bin" / "rustc").is_file() or not win_std_lib.is_dir():
+        raise RuntimeError(f"Rust Windows cross-toolchain incomplete in {prefix}")
+    marker.write_text("1.100.1\n", encoding="utf-8")
+    print(f"[RUST WIN OK] {prefix}")
+
+
 def main() -> None:
+    with_rust_windows = "--with-rust-windows" in sys.argv[1:]
     CACHE.mkdir(parents=True, exist_ok=True)
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
@@ -177,6 +231,9 @@ def main() -> None:
     runtime_file = CACHE / rt["filename"]
     download_verified(rt["url"], runtime_file, rt["sha256"])
     print(f"Ready: {appimagetool} & {runtime_file}")
+
+    if with_rust_windows:
+        install_rust_windows_toolchain(manifest)
 
 
 if __name__ == "__main__":

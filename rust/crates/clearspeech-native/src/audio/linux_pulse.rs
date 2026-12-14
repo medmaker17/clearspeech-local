@@ -3,7 +3,7 @@
 //! Never links `libpulse` at compile time so `--licenses`, `--self-test`, and
 //! `--wav-in` work on headless machines without PulseAudio installed.
 
-use crate::audio::{AudioBackend, AudioDevice};
+use crate::audio::{AudioBackend, AudioDevice, StereoRing};
 use crate::runtime::NativeEngine;
 use crate::state::AppState;
 use libc::{c_char, c_int, c_void, dlclose, dlopen, dlsym, size_t, RTLD_LOCAL, RTLD_NOW};
@@ -643,56 +643,6 @@ impl Drop for PulseSession {
     }
 }
 
-/// Pre-allocated stereo ring buffer for zero-allocation audio hop framing.
-struct StereoRing {
-    buf_l: Box<[f32]>,
-    buf_r: Box<[f32]>,
-    read_pos: usize,
-    write_pos: usize,
-    len: usize,
-}
-
-impl StereoRing {
-    fn new(capacity: usize) -> Self {
-        Self {
-            buf_l: vec![0.0_f32; capacity].into_boxed_slice(),
-            buf_r: vec![0.0_f32; capacity].into_boxed_slice(),
-            read_pos: 0,
-            write_pos: 0,
-            len: 0,
-        }
-    }
-
-    fn push_interleaved(&mut self, samples: &[f32]) {
-        let cap = self.buf_l.len();
-        let (pairs, _) = samples.as_chunks::<2>();
-        for pair in pairs {
-            if self.len == cap {
-                self.read_pos = (self.read_pos + 1) % cap;
-                self.len -= 1;
-            }
-            self.buf_l[self.write_pos] = pair[0];
-            self.buf_r[self.write_pos] = pair[1];
-            self.write_pos = (self.write_pos + 1) % cap;
-            self.len += 1;
-        }
-    }
-
-    fn pop_hop(&mut self, out_l: &mut [f32], out_r: &mut [f32], hop: usize) -> bool {
-        if self.len < hop {
-            return false;
-        }
-        let cap = self.buf_l.len();
-        for i in 0..hop {
-            out_l[i] = self.buf_l[self.read_pos];
-            out_r[i] = self.buf_r[self.read_pos];
-            self.read_pos = (self.read_pos + 1) % cap;
-        }
-        self.len -= hop;
-        true
-    }
-}
-
 /// Linux PulseAudio / PipeWire audio backend.
 pub struct LinuxPulseBackend {
     stop_flag: Arc<AtomicBool>,
@@ -731,6 +681,7 @@ impl AudioBackend for LinuxPulseBackend {
 
     fn start(
         &mut self,
+        _capture_dev: Option<&str>,
         output_dev: Option<&str>,
         state: Arc<Mutex<AppState>>,
         mut engine: NativeEngine,
@@ -981,7 +932,7 @@ impl AudioBackend for LinuxPulseBackend {
                             (handles.sess.api.stream_drop)(handles.rec);
                         }
                         if !got_data
-                            && ring.len < engine.hop_size()
+                            && ring.len() < engine.hop_size()
                             && !stop_flag.load(Ordering::Relaxed)
                         {
                             (handles.sess.api.threaded_mainloop_wait)(handles.sess.ml);

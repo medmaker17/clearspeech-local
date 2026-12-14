@@ -1,9 +1,12 @@
 import {
+  computeToolbarBadge,
   createInitialState,
   evaluateCapturedTabUpdate,
+  extractHostname,
   extractOrigin,
   isRestrictedTabUrl,
   type ExtensionState,
+  type SmartPresetId,
 } from '../background/lifecycle';
 import { ALL_MODEL_IDS, isOptionalModelId, MODEL_CATALOG } from '../worker/model-catalog';
 import { loadModelWeights } from '../worker/model-store';
@@ -27,6 +30,7 @@ async function loadPersistedPrefs(): Promise<void> {
     'smartScenes',
     'stemgenLicenseAccepted',
     'language',
+    'rememberedSites',
   ]);
   if (typeof stored.modelId === 'string' && VALID_MODELS.has(stored.modelId as ModelId)) {
     state.modelId = stored.modelId as ModelId;
@@ -46,6 +50,11 @@ async function loadPersistedPrefs(): Promise<void> {
   if (stored.language === 'ar' || stored.language === 'en') {
     state.language = stored.language;
   }
+  if (Array.isArray(stored.rememberedSites)) {
+    state.rememberedSites = stored.rememberedSites
+      .filter((s): s is string => typeof s === 'string' && s.length > 0)
+      .slice(-200);
+  }
   if (state.modelId === 'stemgen_rt' && !state.stemgenLicenseAccepted) {
     state.modelId = __DEFAULT_MODEL__;
   }
@@ -53,7 +62,35 @@ async function loadPersistedPrefs(): Promise<void> {
 
 const prefsReady = loadPersistedPrefs();
 
+let lastBadgeKey = '';
+
+async function updateToolbarBadge(): Promise<void> {
+  if (!extApi.action?.setBadgeText) return;
+  let activeHost: string | null = null;
+  if (!state.active) {
+    try {
+      const tab = await getTargetNormalTab();
+      activeHost = extractHostname(tab?.url);
+    } catch {
+      activeHost = null;
+    }
+  }
+  const badge = computeToolbarBadge(state, activeHost);
+  const key = `${badge.text}|${badge.color}`;
+  if (key === lastBadgeKey) return;
+  lastBadgeKey = key;
+  try {
+    await extApi.action.setBadgeText({ text: badge.text });
+    if (badge.text && extApi.action.setBadgeBackgroundColor) {
+      await extApi.action.setBadgeBackgroundColor({ color: badge.color });
+    }
+  } catch {
+    // Ignore badge errors in unsupported contexts
+  }
+}
+
 function broadcastState(): void {
+  void updateToolbarBadge();
   extApi.runtime.sendMessage({ type: 'STATE_UPDATE', state }).catch(() => {});
 }
 
@@ -152,6 +189,11 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
     state.audioMetrics = null;
     state.telemetry = null;
     state.musicGate = null;
+    const hostname = extractHostname(tab.url);
+    if (hostname && !state.rememberedSites.includes(hostname)) {
+      state.rememberedSites = [...state.rememberedSites.slice(-199), hostname];
+      await extApi.storage.local.set({ rememberedSites: state.rememberedSites });
+    }
     broadcastState();
     return { ok: true };
   } catch (err) {
@@ -172,6 +214,36 @@ extApi.tabs.onRemoved.addListener((tabId) => {
   if (state.active && state.capturedTabId === tabId) {
     void stopCapture('tab_closed');
   }
+});
+
+extApi.tabs.onActivated?.addListener(() => {
+  void updateToolbarBadge();
+});
+
+extApi.commands?.onCommand?.addListener((command) => {
+  void (async () => {
+    await prefsReady;
+    if (command === 'toggle-capture') {
+      if (state.active) {
+        await stopCapture('command_toggle');
+      } else {
+        const activeTab = await getTargetNormalTab();
+        if (activeTab) {
+          await startCaptureOnTab(activeTab);
+        }
+      }
+      return;
+    }
+    if (command === 'toggle-bypass') {
+      state.bypass = !state.bypass;
+      if (state.active && state.capturedTabId !== null) {
+        await extApi.tabs
+          .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_BYPASS', bypass: state.bypass })
+          .catch(() => {});
+      }
+      broadcastState();
+    }
+  })();
 });
 
 extApi.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
@@ -396,6 +468,38 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'START_CAPTURE_TAB') {
+      let targetTab: chrome.tabs.Tab | undefined;
+      if (typeof msg.tabId === 'number' && Number.isInteger(msg.tabId) && msg.tabId > 0) {
+        try {
+          const t = await extApi.tabs.get(msg.tabId);
+          if (t && !isRestrictedTabUrl(t.url)) {
+            targetTab = t;
+          }
+        } catch {
+          targetTab = undefined;
+        }
+      }
+      if (!targetTab) {
+        const tabs = await extApi.tabs.query({ windowType: 'normal' });
+        const httpTabs = tabs.filter(
+          (t) =>
+            typeof t.url === 'string' &&
+            (t.url.startsWith('http://') || t.url.startsWith('https://')) &&
+            !isRestrictedTabUrl(t.url)
+        );
+        targetTab = httpTabs.find((t) => t.audible) ?? httpTabs[0];
+      }
+      if (!targetTab?.id) {
+        sendResponse({ ok: false, error: 'NO_ACTIVE_TAB' });
+        return;
+      }
+      await extApi.tabs.update(targetTab.id, { active: true }).catch(() => {});
+      const res = await startCaptureOnTab(targetTab);
+      sendResponse({ ...res, state });
+      return;
+    }
+
     if (msg.type === 'MOVE_CAPTURE') {
       const activeTab = await getTargetNormalTab();
       if (!activeTab) {
@@ -450,6 +554,58 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await extApi.tabs
           .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_WET_MIX', wetMix: state.wetMix })
           .catch(() => {});
+      }
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'SET_PRESET') {
+      const preset = msg.preset as SmartPresetId;
+      if (preset !== 'auto' && preset !== 'strong' && preset !== 'gentle') {
+        sendResponse({ ok: false, error: 'INVALID_PRESET', state });
+        return;
+      }
+      if (preset === 'auto') {
+        state.wetMix = 1.0;
+        state.smartScenes = true;
+      } else if (preset === 'strong') {
+        state.wetMix = 1.0;
+        state.smartScenes = false;
+      } else {
+        state.wetMix = 0.72;
+        state.smartScenes = true;
+      }
+      await extApi.storage.local.set({ wetMix: state.wetMix, smartScenes: state.smartScenes });
+      if (state.active && state.capturedTabId !== null) {
+        await extApi.tabs
+          .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_WET_MIX', wetMix: state.wetMix })
+          .catch(() => {});
+        await extApi.tabs
+          .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_SMART_SCENES', enabled: state.smartScenes })
+          .catch(() => {});
+      }
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'FORGET_SITE') {
+      const rawHost =
+        typeof msg.hostname === 'string'
+          ? msg.hostname
+          : typeof msg.host === 'string'
+            ? msg.host
+            : '';
+      let host = rawHost.trim();
+      if (!host) {
+        const activeTab = await getTargetNormalTab();
+        host = extractHostname(activeTab?.url) ?? '';
+      }
+      if (host) {
+        state.rememberedSites = state.rememberedSites.filter((s) => s !== host);
+        await extApi.storage.local.set({ rememberedSites: state.rememberedSites });
+        lastBadgeKey = '';
       }
       broadcastState();
       sendResponse({ ok: true, state });

@@ -688,6 +688,7 @@ pub fn run_preclean_2pass_samples(
     let denom = orig_len.max(1) as f64;
     let in_rms = (in_sq / denom).sqrt();
     let out_rms = (out_sq / denom).sqrt();
+    let music_removed_db = (10.0 * ((in_sq + 1e-12) / (out_sq + 1e-12)).log10()).max(0.0);
     let avg_ms = if hops > 0 { total_ms / hops as f64 } else { 0.0 };
     let rtf = avg_ms / (hop as f64 / 48.0);
     let sc = eng.scene_telemetry();
@@ -700,6 +701,7 @@ pub fn run_preclean_2pass_samples(
         "algorithmicDelaySamples": delay,
         "inRms": in_rms,
         "outRms": out_rms,
+        "musicRemovedDb": music_removed_db,
         "rtf": rtf,
         "sfxProtectedCount": sc.map_or(0, |s| s.sfx_protected_count),
         "contentProfile": sc.map_or("balanced", |s| s.content_profile.as_str()),

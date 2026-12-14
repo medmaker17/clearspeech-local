@@ -6,6 +6,8 @@ import {
   extractOrigin,
   isRestrictedTabUrl,
   type ExtensionState,
+  type SitePref,
+  type SmartPresetId,
 } from './lifecycle';
 import { ALL_MODEL_IDS } from '../worker/model-catalog';
 import type { ExecutionBackend, ModelId } from '../worker/engines/types';
@@ -24,6 +26,7 @@ async function loadPersistedPrefs(): Promise<void> {
     'stemgenLicenseAccepted',
     'language',
     'rememberedSites',
+    'sitePrefs',
   ]);
   if (typeof stored.modelId === 'string' && VALID_MODELS.has(stored.modelId as ModelId)) {
     state.modelId = stored.modelId as ModelId;
@@ -47,6 +50,23 @@ async function loadPersistedPrefs(): Promise<void> {
     state.rememberedSites = stored.rememberedSites
       .filter((s): s is string => typeof s === 'string' && s.length > 0)
       .slice(-200);
+  }
+  if (stored.sitePrefs && typeof stored.sitePrefs === 'object' && !Array.isArray(stored.sitePrefs)) {
+    const cleanPrefs: Record<string, SitePref> = {};
+    for (const [host, raw] of Object.entries(stored.sitePrefs as Record<string, unknown>).slice(-200)) {
+      if (!host || !raw || typeof raw !== 'object') continue;
+      const r = raw as Partial<SitePref>;
+      if (typeof r.wetMix === 'number' && Number.isFinite(r.wetMix) && typeof r.smartScenes === 'boolean') {
+        cleanPrefs[host] = {
+          wetMix: Math.max(0, Math.min(1, r.wetMix)),
+          smartScenes: r.smartScenes,
+          ...(r.preset === 'auto' || r.preset === 'strong' || r.preset === 'gentle'
+            ? { preset: r.preset }
+            : {}),
+        };
+      }
+    }
+    state.sitePrefs = cleanPrefs;
   }
   // Never leave StemgenRT active if license not accepted
   if (state.modelId === 'stemgen_rt' && !state.stemgenLicenseAccepted) {
@@ -117,8 +137,50 @@ async function updateToolbarBadge(): Promise<void> {
   }
 }
 
-function broadcastState(): void {
+function notifyContentTabs(prevTabId?: number | null): void {
+  if (typeof prevTabId === 'number' && prevTabId !== state.capturedTabId) {
+    chrome.tabs
+      .sendMessage(prevTabId, {
+        type: 'PAGE_STATE_UPDATE',
+        activeForTab: false,
+        bypass: state.bypass,
+        language: state.language,
+        sceneState: null,
+      })
+      .catch(() => {});
+  }
+  if (state.active && state.capturedTabId !== null) {
+    chrome.tabs
+      .sendMessage(state.capturedTabId, {
+        type: 'PAGE_STATE_UPDATE',
+        activeForTab: true,
+        bypass: state.bypass,
+        language: state.language,
+        sceneState: state.sceneTelemetry?.state ?? null,
+      })
+      .catch(() => {});
+  } else if (!state.active) {
+    void getTargetNormalTab()
+      .then((tab) => {
+        if (tab?.id && tab.id !== prevTabId) {
+          chrome.tabs
+            .sendMessage(tab.id, {
+              type: 'PAGE_STATE_UPDATE',
+              activeForTab: false,
+              bypass: state.bypass,
+              language: state.language,
+              sceneState: null,
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+}
+
+function broadcastState(prevTabId?: number | null): void {
   void updateToolbarBadge();
+  notifyContentTabs(prevTabId);
   chrome.runtime.sendMessage({ type: 'STATE_UPDATE', state }).catch(() => {});
 }
 
@@ -134,6 +196,7 @@ async function getTargetNormalTab(): Promise<chrome.tabs.Tab | undefined> {
 }
 
 async function stopCapture(reason: string): Promise<void> {
+  const prevTabId = state.capturedTabId;
   try {
     await chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP' }).catch(() => {});
   } finally {
@@ -154,8 +217,26 @@ async function stopCapture(reason: string): Promise<void> {
     state.telemetry = null;
     state.sceneTelemetry = null;
     state.modelSwitching = false;
-    broadcastState();
+    broadcastState(prevTabId);
   }
+}
+
+async function persistSitePrefForHost(hostname: string | null, preset?: SmartPresetId): Promise<void> {
+  if (!hostname) return;
+  const nextPrefs: Record<string, SitePref> = { ...(state.sitePrefs ?? {}) };
+  nextPrefs[hostname] = {
+    wetMix: state.wetMix,
+    smartScenes: state.smartScenes,
+    ...(preset ? { preset } : {}),
+  };
+  const keys = Object.keys(nextPrefs);
+  if (keys.length > 200) {
+    for (const k of keys.slice(0, keys.length - 200)) {
+      delete nextPrefs[k];
+    }
+  }
+  state.sitePrefs = nextPrefs;
+  await chrome.storage.local.set({ sitePrefs: nextPrefs });
 }
 
 async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; error?: string }> {
@@ -176,8 +257,16 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
     return { ok: false, error: 'NC_LICENSE_REQUIRED' };
   }
 
+  const wasIdle = !state.active;
   if (state.active) {
     await stopCapture('restarting');
+  }
+
+  const hostname = extractHostname(tab.url);
+  if (wasIdle && hostname && state.sitePrefs?.[hostname]) {
+    const sp = state.sitePrefs[hostname];
+    state.wetMix = sp.wetMix;
+    state.smartScenes = sp.smartScenes;
   }
 
   state.status = 'starting';
@@ -321,6 +410,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'PAGE_GET_STATE') {
+      const tabId = sender.tab?.id ?? null;
+      sendResponse({
+        ok: true,
+        activeForTab: Boolean(state.active && tabId !== null && state.capturedTabId === tabId),
+        bypass: state.bypass,
+        language: state.language,
+        sceneState: state.sceneTelemetry?.state ?? null,
+      });
+      return;
+    }
+
     if (msg.type === 'PAGE_TOGGLE_CAPTURE') {
       const tab = sender.tab;
       if (!tab?.id) {
@@ -337,8 +438,54 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'PAGE_TOGGLE_BYPASS') {
+      const tabId = sender.tab?.id ?? null;
+      if (!state.active || tabId === null || state.capturedTabId !== tabId) {
+        sendResponse({ ok: false, error: 'NOT_CAPTURING_TAB' });
+        return;
+      }
+      state.bypass = !state.bypass;
+      await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_BYPASS', bypass: state.bypass }).catch(() => {});
+      broadcastState();
+      sendResponse({ ok: true, bypass: state.bypass, state });
+      return;
+    }
+
+    if (msg.type === 'START_CAPTURE_TAB') {
+      let targetTab: chrome.tabs.Tab | undefined;
+      if (typeof msg.tabId === 'number' && Number.isInteger(msg.tabId) && msg.tabId > 0) {
+        try {
+          const t = await chrome.tabs.get(msg.tabId);
+          if (t && !isRestrictedTabUrl(t.url)) {
+            targetTab = t;
+          }
+        } catch {
+          targetTab = undefined;
+        }
+      }
+      if (!targetTab) {
+        const tabs = await chrome.tabs.query({ windowType: 'normal' });
+        const httpTabs = tabs.filter(
+          (t) =>
+            typeof t.url === 'string' &&
+            (t.url.startsWith('http://') || t.url.startsWith('https://')) &&
+            !isRestrictedTabUrl(t.url)
+        );
+        targetTab = httpTabs.find((t) => t.audible) ?? httpTabs[0];
+      }
+      if (!targetTab?.id) {
+        sendResponse({ ok: false, error: 'NO_ACTIVE_TAB' });
+        return;
+      }
+      await chrome.tabs.update(targetTab.id, { active: true }).catch(() => {});
+      const res = await startCaptureOnTab(targetTab);
+      sendResponse({ ...res, state });
+      return;
+    }
+
     if (msg.type === 'OPEN_PREPARE_URL' && typeof msg.url === 'string') {
-      const url = chrome.runtime.getURL(`prepare.html?url=${encodeURIComponent(msg.url)}`);
+      const tabParam = sender.tab?.id ? `&sourceTabId=${sender.tab.id}` : '';
+      const url = chrome.runtime.getURL(`prepare.html?url=${encodeURIComponent(msg.url)}${tabParam}`);
       await chrome.tabs.create({ url });
       sendResponse({ ok: true });
       return;
@@ -378,6 +525,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await chrome.runtime
           .sendMessage({ type: 'OFFSCREEN_SET_SMART_SCENES', enabled: state.smartScenes })
           .catch(() => {});
+        await persistSitePrefForHost(extractHostname(state.capturedOrigin ?? undefined));
       }
       broadcastState();
       sendResponse({ ok: true, state });
@@ -394,6 +542,36 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await chrome.storage.local.set({ wetMix: state.wetMix });
       if (state.active) {
         await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_WET_MIX', wetMix: state.wetMix }).catch(() => {});
+        await persistSitePrefForHost(extractHostname(state.capturedOrigin ?? undefined));
+      }
+      broadcastState();
+      sendResponse({ ok: true, state });
+      return;
+    }
+
+    if (msg.type === 'SET_PRESET') {
+      const preset = msg.preset as SmartPresetId;
+      if (preset !== 'auto' && preset !== 'strong' && preset !== 'gentle') {
+        sendResponse({ ok: false, error: 'INVALID_PRESET', state });
+        return;
+      }
+      if (preset === 'auto') {
+        state.wetMix = 1.0;
+        state.smartScenes = true;
+      } else if (preset === 'strong') {
+        state.wetMix = 1.0;
+        state.smartScenes = false;
+      } else {
+        state.wetMix = 0.72;
+        state.smartScenes = true;
+      }
+      await chrome.storage.local.set({ wetMix: state.wetMix, smartScenes: state.smartScenes });
+      if (state.active) {
+        await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_WET_MIX', wetMix: state.wetMix }).catch(() => {});
+        await chrome.runtime
+          .sendMessage({ type: 'OFFSCREEN_SET_SMART_SCENES', enabled: state.smartScenes })
+          .catch(() => {});
+        await persistSitePrefForHost(extractHostname(state.capturedOrigin ?? undefined), preset);
       }
       broadcastState();
       sendResponse({ ok: true, state });
@@ -493,14 +671,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'FORGET_SITE') {
-      let host = typeof msg.hostname === 'string' ? msg.hostname.trim() : '';
+      const rawHost =
+        typeof msg.hostname === 'string'
+          ? msg.hostname
+          : typeof msg.host === 'string'
+            ? msg.host
+            : '';
+      let host = rawHost.trim();
       if (!host) {
         const activeTab = await getTargetNormalTab();
         host = extractHostname(activeTab?.url) ?? '';
       }
       if (host) {
         state.rememberedSites = state.rememberedSites.filter((s) => s !== host);
-        await chrome.storage.local.set({ rememberedSites: state.rememberedSites });
+        const nextPrefs: Record<string, SitePref> = { ...(state.sitePrefs ?? {}) };
+        delete nextPrefs[host];
+        state.sitePrefs = nextPrefs;
+        await chrome.storage.local.set({
+          rememberedSites: state.rememberedSites,
+          sitePrefs: state.sitePrefs,
+        });
         lastBadgeKey = '';
       }
       broadcastState();

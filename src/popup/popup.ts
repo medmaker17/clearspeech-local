@@ -255,7 +255,7 @@ function render(): void {
 
   const scExt = s.sceneTelemetry as SceneTelemetryExt | null | undefined;
   const speechPct = s.active
-    ? clampPct(scExt?.speechActivity ?? (s.bypass ? 0.5 : 0.65))
+    ? clampPct(scExt?.speechActivity ?? 0)
     : 0;
   const musicPct = s.active && !s.bypass
     ? clampPct(scExt?.musicActivity ?? scExt?.wetGain ?? 0)
@@ -287,6 +287,20 @@ function render(): void {
 
   // Advanced Settings Summary
   setBidiText(el('advanced-summary-text'), t.advancedSettings);
+
+  setBidiText(el('presets-heading'), t.presetsHeading);
+  const pAuto = el<HTMLButtonElement>('preset-auto');
+  const pStrong = el<HTMLButtonElement>('preset-strong');
+  const pGentle = el<HTMLButtonElement>('preset-gentle');
+  setBidiText(pAuto, t.presetAuto);
+  setBidiText(pStrong, t.presetStrong);
+  setBidiText(pGentle, t.presetGentle);
+  const isAutoPreset = Math.abs(s.wetMix - 1.0) <= 0.02 && s.smartScenes !== false;
+  const isStrongPreset = Math.abs(s.wetMix - 1.0) <= 0.02 && s.smartScenes === false;
+  const isGentlePreset = Math.abs(s.wetMix - 0.72) <= 0.03 && s.smartScenes !== false;
+  pAuto.classList.toggle('active', isAutoPreset);
+  pStrong.classList.toggle('active', isStrongPreset);
+  pGentle.classList.toggle('active', isGentlePreset);
 
   setBidiText(el('mix-label'), t.mixLabel);
   setBidiText(el('mix-orig'), t.originalPct);
@@ -676,7 +690,11 @@ async function init(): Promise<void> {
   });
 
   el('prepare-btn').addEventListener('click', () => {
-    const url = chrome.runtime.getURL('prepare.html');
+    const base = chrome.runtime.getURL('prepare.html');
+    const url =
+      typeof currentTab?.id === 'number' && currentTab.id > 0
+        ? `${base}?sourceTabId=${currentTab.id}`
+        : base;
     if (chrome.tabs?.create) {
       void chrome.tabs.create({ url });
     } else {
@@ -687,10 +705,22 @@ async function init(): Promise<void> {
   el('forget-site-btn').addEventListener('click', async () => {
     const host = extractHost(currentTab?.url);
     if (!host) return;
-    const r = await sendBg({ type: 'FORGET_SITE', host });
+    const r = await sendBg({ type: 'FORGET_SITE', hostname: host });
     if (r.state) currentState = r.state;
     render();
   });
+
+  for (const [btnId, preset] of [
+    ['preset-auto', 'auto'],
+    ['preset-strong', 'strong'],
+    ['preset-gentle', 'gentle'],
+  ] as const) {
+    el(btnId).addEventListener('click', async () => {
+      const r = await sendBg({ type: 'SET_PRESET', preset });
+      if (r.state) currentState = r.state;
+      render();
+    });
+  }
 
   el('scene-toggle-btn').addEventListener('click', async () => {
     if (!currentState) return;

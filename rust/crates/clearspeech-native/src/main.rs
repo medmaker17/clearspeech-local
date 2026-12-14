@@ -7,6 +7,8 @@ mod runtime;
 mod state;
 mod ui_html;
 mod wav;
+#[cfg(all(target_os = "windows", feature = "embed-windows-bundle"))]
+mod windows_bundle;
 
 use crate::audio::create_audio_backend;
 use crate::http_server::{generate_session_token, start_http_server};
@@ -102,7 +104,7 @@ fn parse_args() -> Result<CliArgs, String> {
                        --list-devices\n  \
                        --self-test [--model <id>]\n  \
                        --model <dpdfnet_hr|dpdfnet8_hr|fastenhancer_s|fastenhancer_t|fastenhancer_m|gtcrn>\n  \
-                       --wav-in <path> --wav-out <path> [--no-guard] [--wet-mix <0..1>]",
+                       --wav-in <path> --wav-out <path> [--preclean] [--scene-stats] [--no-guard] [--wet-mix <0..1>]",
                     env!("CARGO_PKG_VERSION")
                 );
                 std::process::exit(0);
@@ -140,10 +142,18 @@ fn run() -> Result<(), String> {
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from));
 
-    // 1. --licenses runs BEFORE ORT / PulseAudio init.
+    // 1. --licenses runs BEFORE ORT / audio init.
     if cli.licenses {
-        print!("{}", load_license_notices(exe_dir.as_deref()));
-        return Ok(());
+        #[cfg(all(target_os = "windows", feature = "embed-windows-bundle"))]
+        {
+            print!("{}", windows_bundle::embedded_license_notices());
+            return Ok(());
+        }
+        #[cfg(not(all(target_os = "windows", feature = "embed-windows-bundle")))]
+        {
+            print!("{}", load_license_notices(exe_dir.as_deref()));
+            return Ok(());
+        }
     }
 
     // 2. --list-devices
@@ -163,8 +173,30 @@ fn run() -> Result<(), String> {
     };
 
     // 3. Initialize ONNX Runtime and resolve permissive models.
-    let ort = OrtRuntime::load_default(exe_dir.as_deref()).map_err(|e| e.to_string())?;
-    let models_dir = resolve_models_dir(exe_dir.as_deref())?;
+    #[cfg(all(target_os = "windows", feature = "embed-windows-bundle"))]
+    let (ort, models_dir, doc_dir) = {
+        let bundle = windows_bundle::ensure_extracted()?;
+        let ort_path = std::env::var_os("ORT_LIB_PATH")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+            .unwrap_or(bundle.ort_lib_path);
+        let ort = OrtRuntime::new(&ort_path).map_err(|e| e.to_string())?;
+        let models_dir = if std::env::var_os("CLEARSPEECH_MODELS_DIR").is_some_and(|s| !s.is_empty())
+        {
+            resolve_models_dir(exe_dir.as_deref())?
+        } else {
+            bundle.models_dir
+        };
+        (ort, models_dir, Some(bundle.doc_dir))
+    };
+
+    #[cfg(not(all(target_os = "windows", feature = "embed-windows-bundle")))]
+    let (ort, models_dir, doc_dir) = {
+        let ort = OrtRuntime::load_default(exe_dir.as_deref()).map_err(|e| e.to_string())?;
+        let models_dir = resolve_models_dir(exe_dir.as_deref())?;
+        (ort, models_dir, exe_dir)
+    };
 
     // 4. --wav-in / --wav-out
     if cli.wav_in.is_some() || cli.wav_out.is_some() {
@@ -227,7 +259,7 @@ fn run() -> Result<(), String> {
         backend,
         Some(ort),
         Some(models_dir),
-        exe_dir,
+        doc_dir,
     )?;
 
     // Never log the session token to stdout/stderr.
@@ -235,20 +267,47 @@ fn run() -> Result<(), String> {
     let url = format!("http://{}/?token={token}", srv.addr);
     open_browser(&url);
 
-    let shutdown = Arc::new(AtomicBool::new(false));
-    for sig in [libc::SIGINT, libc::SIGTERM] {
-        let flag = Arc::clone(&shutdown);
-        // SAFETY: Closure only performs an async-signal-safe `AtomicBool::store`.
-        unsafe {
-            signal_hook_registry::register(sig, move || {
-                flag.store(true, Ordering::SeqCst);
-            })
-            .map_err(|e| format!("failed to register signal handler: {e}"))?;
+    #[cfg(unix)]
+    let shutdown = {
+        let flag = Arc::new(AtomicBool::new(false));
+        for sig in [libc::SIGINT, libc::SIGTERM] {
+            let f = Arc::clone(&flag);
+            // SAFETY: Closure only performs an async-signal-safe `AtomicBool::store`.
+            unsafe {
+                signal_hook_registry::register(sig, move || {
+                    f.store(true, Ordering::SeqCst);
+                })
+                .map_err(|e| format!("failed to register signal handler: {e}"))?;
+            }
         }
-    }
+        flag
+    };
 
+    #[cfg(unix)]
     while !shutdown.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(100));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        static WIN_SHUTDOWN: AtomicBool = AtomicBool::new(false);
+        extern "system" fn win_ctrl_handler(_ctrl_type: u32) -> i32 {
+            WIN_SHUTDOWN.store(true, Ordering::SeqCst);
+            1
+        }
+        extern "system" {
+            fn SetConsoleCtrlHandler(
+                handler: Option<extern "system" fn(u32) -> i32>,
+                add: i32,
+            ) -> i32;
+        }
+        // SAFETY: `win_ctrl_handler` only performs an atomic store and returns 1.
+        unsafe {
+            SetConsoleCtrlHandler(Some(win_ctrl_handler), 1);
+        }
+        while !WIN_SHUTDOWN.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(100));
+        }
     }
 
     println!("\nShutting down ClearSpeech Local Native...");

@@ -499,10 +499,18 @@ impl DesktopApp {
                     Some(self.output_dev.as_str())
                 };
                 if let Ok(mut b) = self.shared.backend.lock() {
-                    if let Err(e) = b.start(cap_opt, out_opt, Arc::clone(&self.shared.state), eng) {
-                        if let Ok(mut st) = self.shared.state.lock() {
-                            st.running = false;
-                            st.error = e;
+                    match b.start(cap_opt, out_opt, Arc::clone(&self.shared.state), eng) {
+                        Ok(()) => {
+                            if let Ok(mut st) = self.shared.state.lock() {
+                                st.running = true;
+                                st.error.clear();
+                            }
+                        }
+                        Err(e) => {
+                            if let Ok(mut st) = self.shared.state.lock() {
+                                st.running = false;
+                                st.error = e;
+                            }
                         }
                     }
                 }

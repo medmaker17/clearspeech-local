@@ -1,9 +1,14 @@
 //! ClearSpeech Local Native CLI & hardened desktop daemon.
 
+mod app_router;
 mod audio;
+#[cfg(feature = "gui")]
+mod gui;
 mod http_server;
 mod licenses;
+mod recorder;
 mod runtime;
+mod settings;
 mod state;
 mod ui_html;
 mod wav;
@@ -12,13 +17,15 @@ mod windows_bundle;
 
 use crate::audio::create_audio_backend;
 use crate::http_server::{generate_session_token, start_http_server};
+#[allow(unused_imports)]
 use crate::licenses::load_license_notices;
 use crate::runtime::{
     default_guard_for_model, parse_model_id, resolve_models_dir, run_builtin_self_test,
-    run_preclean_2pass_wav, run_wav_file,
+    run_preclean_2pass_wav, run_wav_file_with_config, EngineAudioConfig,
 };
 use crate::state::AppState;
-use clearspeech_dsp::ModelId;
+use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
+use clearspeech_dsp::{ModelId, MusicStrength};
 use clearspeech_ort::OrtRuntime;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
@@ -36,6 +43,10 @@ struct CliArgs {
     model: ModelId,
     no_guard: bool,
     wet_mix: f32,
+    music_strength: Option<MusicStrength>,
+    sfx_mode: Option<SfxProtectionMode>,
+    voice_clarity: bool,
+    web_ui: bool,
     wav_in: Option<PathBuf>,
     wav_out: Option<PathBuf>,
     positional: Vec<String>,
@@ -51,6 +62,10 @@ fn parse_args() -> Result<CliArgs, String> {
         model: ModelId::DpdfNetHr,
         no_guard: false,
         wet_mix: 1.0,
+        music_strength: None,
+        sfx_mode: None,
+        voice_clarity: false,
+        web_ui: false,
         wav_in: None,
         wav_out: None,
         positional: Vec::new(),
@@ -96,15 +111,42 @@ fn parse_args() -> Result<CliArgs, String> {
                 }
                 out.wet_mix = parsed;
             }
+            "--music-strength" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--music-strength requires off|gentle|balanced|ultra".to_string())?;
+                out.music_strength = Some(match val.as_str() {
+                    "off" => MusicStrength::Off,
+                    "gentle" => MusicStrength::Gentle,
+                    "balanced" => MusicStrength::Balanced,
+                    "ultra" => MusicStrength::Ultra,
+                    _ => return Err(format!("invalid --music-strength '{val}'")),
+                });
+            }
+            "--sfx-mode" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--sfx-mode requires off|standard|extended".to_string())?;
+                out.sfx_mode = Some(match val.as_str() {
+                    "off" => SfxProtectionMode::Off,
+                    "standard" => SfxProtectionMode::Standard,
+                    "extended" => SfxProtectionMode::Extended,
+                    _ => return Err(format!("invalid --sfx-mode '{val}'")),
+                });
+            }
+            "--voice-clarity" => out.voice_clarity = true,
+            "--web-ui" => out.web_ui = true,
             "--help" | "-h" => {
                 println!(
                     "ClearSpeech Local Native v{}\n\
                      Flags:\n  \
                        --licenses\n  \
                        --list-devices\n  \
+                       --web-ui (start localhost web UI instead of native desktop window)\n  \
                        --self-test [--model <id>]\n  \
                        --model <dpdfnet_hr|dpdfnet8_hr|fastenhancer_s|fastenhancer_t|fastenhancer_m|gtcrn>\n  \
-                       --wav-in <path> --wav-out <path> [--preclean] [--scene-stats] [--no-guard] [--wet-mix <0..1>]",
+                       --wav-in <path> --wav-out <path> [--preclean] [--scene-stats] [--no-guard] [--wet-mix <0..1>]\n  \
+                       [--music-strength <off|gentle|balanced|ultra>] [--sfx-mode <off|standard|extended>] [--voice-clarity]",
                     env!("CARGO_PKG_VERSION")
                 );
                 std::process::exit(0);
@@ -198,6 +240,20 @@ fn run() -> Result<(), String> {
         (ort, models_dir, exe_dir)
     };
 
+    let audio_cfg = EngineAudioConfig {
+        music_strength: cli.music_strength.unwrap_or(if guard_enabled {
+            MusicStrength::Balanced
+        } else {
+            MusicStrength::Off
+        }),
+        sfx_mode: cli.sfx_mode.unwrap_or(if guard_enabled {
+            SfxProtectionMode::Extended
+        } else {
+            SfxProtectionMode::Off
+        }),
+        voice_clarity: cli.voice_clarity,
+    };
+
     // 4. --wav-in / --wav-out
     if cli.wav_in.is_some() || cli.wav_out.is_some() {
         let (Some(win), Some(wout)) = (cli.wav_in, cli.wav_out) else {
@@ -210,17 +266,19 @@ fn run() -> Result<(), String> {
                 cli.model,
                 guard_enabled,
                 cli.wet_mix,
+                audio_cfg,
                 &win,
                 &wout,
             )?;
             return Ok(());
         }
-        return run_wav_file(
+        return run_wav_file_with_config(
             &ort,
             &models_dir,
             cli.model,
             guard_enabled,
             cli.wet_mix,
+            audio_cfg,
             &win,
             &wout,
             cli.scene_stats,
@@ -230,12 +288,13 @@ fn run() -> Result<(), String> {
     // 5. --self-test
     if cli.self_test {
         if cli.positional.len() >= 2 {
-            return run_wav_file(
+            return run_wav_file_with_config(
                 &ort,
                 &models_dir,
                 cli.model,
                 guard_enabled,
                 cli.wet_mix,
+                audio_cfg,
                 &PathBuf::from(&cli.positional[0]),
                 &PathBuf::from(&cli.positional[1]),
                 cli.scene_stats,
@@ -244,15 +303,24 @@ fn run() -> Result<(), String> {
         return run_builtin_self_test(&ort, &models_dir, cli.model, guard_enabled);
     }
 
-    // 6. Interactive HTTP daemon + browser UI
-    let token = generate_session_token()?;
+    // 6. Interactive Native Desktop GUI (default) or --web-ui HTTP daemon
     let mut initial_state = AppState::new(cli.model);
     initial_state.smart_scenes = guard_enabled;
     initial_state.clean_speech_guard = guard_enabled;
     initial_state.wet_mix = cli.wet_mix;
+    initial_state.music_strength = audio_cfg.music_strength;
+    initial_state.sfx_mode = audio_cfg.sfx_mode;
+    initial_state.voice_clarity = audio_cfg.voice_clarity;
     let state = Arc::new(Mutex::new(initial_state));
 
     let backend = create_audio_backend();
+
+    #[cfg(feature = "gui")]
+    if !cli.web_ui {
+        return gui::run_desktop_app(state, backend, Some(ort), models_dir, doc_dir);
+    }
+
+    let token = generate_session_token()?;
     let mut srv = start_http_server(
         token.clone(),
         state,

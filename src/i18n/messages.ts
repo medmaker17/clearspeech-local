@@ -104,8 +104,20 @@ export interface LocaleMessages {
   profileBalanced: string;
   presetsHeading: string;
   presetAuto: string;
+  presetCinema: string;
   presetStrong: string;
   presetGentle: string;
+  musicStrengthHeading: string;
+  strengthGentle: string;
+  strengthBalanced: string;
+  strengthUltra: string;
+  sfxModeHeading: string;
+  sfxOff: string;
+  sfxStandard: string;
+  sfxExtended: string;
+  voiceClarityLabel: string;
+  voiceClarityHint: string;
+  longSfxBadge: string;
   engines: Record<ModelId, EngineText>;
 }
 
@@ -214,8 +226,20 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     profileBalanced: 'متوازن',
     presetsHeading: 'أوضاع سريعة',
     presetAuto: 'تلقائي',
+    presetCinema: 'سينما ومؤثرات',
     presetStrong: 'عزل قوي',
     presetGentle: 'حماية قصوى',
+    musicStrengthHeading: 'قوة عزل الموسيقى',
+    strengthGentle: 'لطيف',
+    strengthBalanced: 'متوازن',
+    strengthUltra: 'أقصى عزل',
+    sfxModeHeading: 'حماية المؤثرات الطويلة',
+    sfxOff: 'إيقاف',
+    sfxStandard: 'قياسي',
+    sfxExtended: 'ممتد ∞',
+    voiceClarityLabel: 'وضوح الصوت (+2 dB @ 2.8 kHz)',
+    voiceClarityHint: 'يبرز وضوح الحوار ويحذف الهمهمة تحت 75 Hz بدون تشويش.',
+    longSfxBadge: 'مؤثر ممتد محمي',
     engines: {
       stemgen_rt: {
         name: 'StemgenRT — فصل الصوت عن الموسيقى',
@@ -358,8 +382,20 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     profileBalanced: 'Balanced',
     presetsHeading: 'Quick Presets',
     presetAuto: 'Auto',
+    presetCinema: 'Cinema & SFX',
     presetStrong: 'Strong Isolation',
     presetGentle: 'Max Protection',
+    musicStrengthHeading: 'Music Removal Strength',
+    strengthGentle: 'Gentle',
+    strengthBalanced: 'Balanced',
+    strengthUltra: 'Ultra',
+    sfxModeHeading: 'Long-SFX Protection',
+    sfxOff: 'Off',
+    sfxStandard: 'Standard',
+    sfxExtended: 'Extended ∞',
+    voiceClarityLabel: 'Voice Clarity (+2 dB @ 2.8 kHz)',
+    voiceClarityHint: 'Boosts dialogue presence and removes sub-75 Hz music rumble.',
+    longSfxBadge: 'Long SFX Protected',
     engines: {
       stemgen_rt: {
         name: 'StemgenRT — Music / Vocal Separator',

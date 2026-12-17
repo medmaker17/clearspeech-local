@@ -1,3 +1,5 @@
+import type { MusicStrength } from '../dsp/audio-options';
+import type { SfxProtectionMode } from '../dsp/sfx-arbiter';
 import { computeWorkletHopSize, isOptionalModelId, MODEL_CATALOG } from '../worker/model-catalog';
 import { loadModelWeights } from '../worker/model-store';
 import type { ExecutionBackend, ModelId, WorkerTelemetry } from '../worker/engines/types';
@@ -21,6 +23,9 @@ let keepAliveTimer: number | null = null;
 let currentBypass = false;
 let currentWetMix = 1.0;
 let currentSmartScenes = true;
+let currentMusicStrength: MusicStrength = 'balanced';
+let currentSfxMode: SfxProtectionMode = 'extended';
+let currentVoiceClarity = false;
 
 async function fetchModelAsset(modelId: ModelId): Promise<{ modelBytes: ArrayBuffer; meta?: unknown }> {
   const spec = MODEL_CATALOG[modelId];
@@ -123,7 +128,7 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
 
   const graphId = nextGraphId++;
   const ctxSampleRate = spec.sampleRate === 16000 ? 48000 : spec.sampleRate;
-  const audioCtx = new AudioContext({ sampleRate: ctxSampleRate, latencyHint: 'interactive' });
+  const audioCtx = new AudioContext({ sampleRate: ctxSampleRate, latencyHint: 'balanced' });
   const workletHopSize = computeWorkletHopSize(modelId, audioCtx.sampleRate, backend);
 
   let sourceNode: MediaStreamAudioSourceNode | null = null;
@@ -170,6 +175,7 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
           meta,
           contextSampleRate: audioCtx.sampleRate,
           workletHopSize,
+          musicStrength: currentMusicStrength,
           ortBaseUrl: chrome.runtime.getURL('ort/'),
           audioPort: channel.port1,
         },
@@ -193,6 +199,9 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
         bypass: currentBypass,
         wetMix: currentWetMix,
         smartScenes: currentSmartScenes,
+        musicStrength: currentMusicStrength,
+        sfxMode: currentSfxMode,
+        voiceClarity: currentVoiceClarity,
       },
     });
 
@@ -210,6 +219,7 @@ async function buildAudioGraph(modelId: ModelId, backend: ExecutionBackend): Pro
           audioCtxBaseLatencyMs: +((audioCtx.baseLatency || 0) * 1000).toFixed(1),
           audioCtxOutputLatencyMs: +((ctxAny.outputLatency || 0) * 1000).toFixed(1),
           musicGate: typeof msg.musicGate === 'number' ? msg.musicGate : null,
+          musicReductionDb: typeof msg.musicReductionDb === 'number' ? msg.musicReductionDb : null,
           sceneTelemetry: msg.sceneTelemetry ?? null,
           audioMetrics: msg.audioMetrics,
           heapMb: getHeapMb(),
@@ -282,6 +292,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await teardownAll();
         currentBypass = Boolean(msg.bypass);
         currentSmartScenes = typeof msg.smartScenes === 'boolean' ? msg.smartScenes : true;
+        currentMusicStrength =
+          msg.musicStrength === 'off' ||
+          msg.musicStrength === 'gentle' ||
+          msg.musicStrength === 'balanced' ||
+          msg.musicStrength === 'ultra'
+            ? msg.musicStrength
+            : 'balanced';
+        currentSfxMode =
+          msg.sfxMode === 'off' || msg.sfxMode === 'standard' || msg.sfxMode === 'extended'
+            ? msg.sfxMode
+            : 'extended';
+        currentVoiceClarity = Boolean(msg.voiceClarity);
         currentWetMix =
           typeof msg.wetMix === 'number' && Number.isFinite(msg.wetMix)
             ? Math.max(0, Math.min(1, msg.wetMix))
@@ -362,6 +384,35 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'OFFSCREEN_SET_SMART_SCENES') {
       currentSmartScenes = Boolean(msg.enabled);
       activeGraph?.workletNode.port.postMessage({ type: 'SET_SMART_SCENES', enabled: currentSmartScenes });
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'OFFSCREEN_SET_AUDIO_OPTIONS') {
+      if (
+        msg.musicStrength === 'off' ||
+        msg.musicStrength === 'gentle' ||
+        msg.musicStrength === 'balanced' ||
+        msg.musicStrength === 'ultra'
+      ) {
+        currentMusicStrength = msg.musicStrength;
+        activeGraph?.worker.postMessage({
+          type: 'SET_MUSIC_STRENGTH',
+          musicStrength: currentMusicStrength,
+        });
+      }
+      if (msg.sfxMode === 'off' || msg.sfxMode === 'standard' || msg.sfxMode === 'extended') {
+        currentSfxMode = msg.sfxMode;
+      }
+      if (typeof msg.voiceClarity === 'boolean') {
+        currentVoiceClarity = msg.voiceClarity;
+      }
+      activeGraph?.workletNode.port.postMessage({
+        type: 'SET_AUDIO_OPTIONS',
+        musicStrength: currentMusicStrength,
+        sfxMode: currentSfxMode,
+        voiceClarity: currentVoiceClarity,
+      });
       sendResponse({ ok: true });
       return;
     }

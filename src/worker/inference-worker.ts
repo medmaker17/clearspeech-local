@@ -3,6 +3,7 @@ import { DpdfNetEngine } from './engines/dpdfnet-engine';
 import { FastEnhancerEngine } from './engines/fastenhancer-engine';
 import { GtcrnEngine } from './engines/gtcrn-engine';
 import { StreamingStereoResampler } from '../dsp/resampler';
+import type { MusicStrength } from '../dsp/audio-options';
 import { computeWorkletHopSize, MODEL_CATALOG } from './model-catalog';
 import type { ExecutionBackend, ModelId, StreamingAudioEngine, WorkerTelemetry } from './engines/types';
 
@@ -24,11 +25,13 @@ let webgpuProbeRtf: number | null = null;
 let pendingHops = 0;
 let fallingBackToWasm = false;
 let pendingWasmFallbackReason: string | null = null;
+let overloadResetNeeded = false;
 let contextSampleRate = 48000;
 let workletHopSize = 480;
+let currentMusicStrength: MusicStrength = 'balanced';
 let processingQueue: Promise<void> = Promise.resolve();
 
-const MAX_PENDING_HOPS = 4;
+const MAX_PENDING_HOPS = 12;
 const WEBGPU_MAX_RTF = 0.85;
 const WEBGPU_LIVE_MAX_RTF = 0.90;
 
@@ -173,6 +176,7 @@ async function fallbackToWasmLive(reason: string): Promise<void> {
       meta: currentMeta,
       backend: 'wasm',
       ortBaseUrl: currentOrtBaseUrl,
+      musicStrength: currentMusicStrength,
     });
     (wasmEngine as { fallbackReason: string | null }).fallbackReason = reason;
     engine = wasmEngine;
@@ -193,24 +197,24 @@ function attachAudioPort(port: MessagePort): void {
     audioPort.onmessage = null;
     audioPort.close();
   }
+  overloadResetNeeded = false;
   audioPort = port;
   audioPort.onmessage = (ev: MessageEvent) => {
     const msg = ev.data;
     if (!msg || msg.type !== 'HOP') return;
 
     if (pendingHops >= MAX_PENDING_HOPS) {
-      const inL = msg.left as Float32Array;
-      const inR = msg.right as Float32Array;
       if (engine?.activeBackend === 'webgpu' && !disableAutoFallback && !fallingBackToWasm && !pendingWasmFallbackReason) {
         pendingWasmFallbackReason =
           'WebGPU queue backlog exceeded real-time budget; automatically switched to WASM SIMD';
       }
-      const passL = new Float32Array(inL);
-      const passR = new Float32Array(inR);
-      audioPort?.postMessage(
-        { type: 'HOP_OUT', left: passL, right: passR, seq: msg.seq },
-        [passL.buffer, passR.buffer]
-      );
+      overloadResetNeeded = true;
+      audioPort?.postMessage({
+        type: 'HOP_DROPPED',
+        seq: msg.seq,
+        startSample: msg.startSample,
+        generation: msg.generation,
+      });
       return;
     }
 
@@ -223,6 +227,11 @@ function attachAudioPort(port: MessagePort): void {
             const reason = pendingWasmFallbackReason;
             pendingWasmFallbackReason = null;
             await fallbackToWasmLive(reason);
+          }
+          if (overloadResetNeeded && pendingHops <= 2) {
+            engine.reset();
+            resampler?.reset();
+            overloadResetNeeded = false;
           }
           const inL = msg.left as Float32Array;
           const inR = msg.right as Float32Array;
@@ -251,7 +260,14 @@ function attachAudioPort(port: MessagePort): void {
           const outL = new Float32Array(res.left);
           const outR = new Float32Array(res.right);
           audioPort.postMessage(
-            { type: 'HOP_OUT', left: outL, right: outR, seq: msg.seq },
+            {
+              type: 'HOP_OUT',
+              left: outL,
+              right: outR,
+              seq: msg.seq,
+              startSample: msg.startSample,
+              generation: msg.generation,
+            },
             [outL.buffer, outR.buffer]
           );
 
@@ -303,6 +319,7 @@ self.onmessage = async (ev: MessageEvent) => {
       totalHops = 0;
       pendingHops = 0;
       pendingWasmFallbackReason = null;
+      overloadResetNeeded = false;
       dualMonoActive = false;
       wasmProbeRtf = null;
       webgpuProbeRtf = null;
@@ -311,6 +328,14 @@ self.onmessage = async (ev: MessageEvent) => {
       currentOrtBaseUrl = msg.ortBaseUrl as string;
       requestedBackend = msg.backend as ExecutionBackend;
       disableAutoFallback = Boolean(msg.disableAutoFallback);
+      if (
+        msg.musicStrength === 'off' ||
+        msg.musicStrength === 'gentle' ||
+        msg.musicStrength === 'balanced' ||
+        msg.musicStrength === 'ultra'
+      ) {
+        currentMusicStrength = msg.musicStrength;
+      }
       const rawBytes = msg.modelBytes as ArrayBuffer;
       retainedModelBytes = rawBytes.slice(0);
 
@@ -406,6 +431,7 @@ self.onmessage = async (ev: MessageEvent) => {
       }
 
       engine = next;
+      engine.setMusicStrength?.(currentMusicStrength);
 
       if (msg.audioPort) {
         attachAudioPort(msg.audioPort as MessagePort);
@@ -421,11 +447,22 @@ self.onmessage = async (ev: MessageEvent) => {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  } else if (msg.type === 'SET_MUSIC_STRENGTH') {
+    if (
+      msg.musicStrength === 'off' ||
+      msg.musicStrength === 'gentle' ||
+      msg.musicStrength === 'balanced' ||
+      msg.musicStrength === 'ultra'
+    ) {
+      currentMusicStrength = msg.musicStrength;
+      engine?.setMusicStrength?.(currentMusicStrength);
+    }
   } else if (msg.type === 'ATTACH_PORT' && msg.audioPort) {
     attachAudioPort(msg.audioPort as MessagePort);
   } else if (msg.type === 'RESET') {
     engine?.reset();
     resampler?.reset();
+    overloadResetNeeded = false;
     inferTimes = [];
   } else if (msg.type === 'DISPOSE') {
     if (audioPort) {

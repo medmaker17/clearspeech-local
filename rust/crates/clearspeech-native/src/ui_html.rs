@@ -200,6 +200,29 @@ const CONTROL_PAGE_TEMPLATE: &str = r#"<!DOCTYPE html>
     border: 1px solid var(--border);
     font-size: 12px;
   }
+  .long-sfx-badge {
+    background: rgba(232, 195, 126, 0.16);
+    color: #e8c37e;
+    border-color: rgba(232, 195, 126, 0.45);
+  }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .seg-btn {
+    flex: 1;
+    min-width: 72px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: var(--surface-raised);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .seg-btn.active {
+    background: rgba(226, 160, 63, 0.18);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
   .dropzone {
     border: 1px dashed rgba(226, 160, 63, 0.45);
     border-radius: 8px;
@@ -365,7 +388,10 @@ const CONTROL_PAGE_TEMPLATE: &str = r#"<!DOCTYPE html>
         </svg>
         <span>التحكم الثنائي الحي</span>
       </div>
-      <span id="contentProfileTag" class="meta-tag">متوازن</span>
+      <div style="display:flex;gap:6px;align-items:center">
+        <span id="longSfxBadge" class="meta-tag long-sfx-badge" style="display:none">مؤثر ممتد</span>
+        <span id="contentProfileTag" class="meta-tag">متوازن</span>
+      </div>
     </div>
     <div class="meters">
       <div class="meter-row">
@@ -414,6 +440,34 @@ const CONTROL_PAGE_TEMPLATE: &str = r#"<!DOCTYPE html>
       </svg>
     </summary>
     <div class="adv-body">
+      <div>
+        <label class="field-label">أوضاع سريعة</label>
+        <div class="seg">
+          <button id="presetAuto" type="button" class="seg-btn active">تلقائي</button>
+          <button id="presetCinema" type="button" class="seg-btn">سينما ومؤثرات</button>
+          <button id="presetStrong" type="button" class="seg-btn">عزل قوي</button>
+          <button id="presetGentle" type="button" class="seg-btn">حماية قصوى</button>
+        </div>
+      </div>
+      <div>
+        <label class="field-label">قوة عزل الموسيقى</label>
+        <div class="seg">
+          <button id="strGentle" type="button" class="seg-btn">لطيف</button>
+          <button id="strBalanced" type="button" class="seg-btn active">متوازن</button>
+          <button id="strUltra" type="button" class="seg-btn">أقصى عزل</button>
+        </div>
+      </div>
+      <div>
+        <label class="field-label">حماية المؤثرات الطويلة</label>
+        <div class="seg">
+          <button id="sfxOff" type="button" class="seg-btn">إيقاف</button>
+          <button id="sfxStandard" type="button" class="seg-btn">قياسي</button>
+          <button id="sfxExtended" type="button" class="seg-btn active">ممتد ∞</button>
+        </div>
+      </div>
+      <div>
+        <button id="voiceClarityBtn" type="button" class="btn-sec" style="width:100%">وضوح الصوت (+2 dB @ 2.8 kHz): متوقف</button>
+      </div>
       <div>
         <label class="field-label" for="mix">مزج الأصلي / المعالَج: <span id="mixPct" class="mono">100%</span></label>
         <input id="mix" type="range" min="0" max="100" value="100"/>
@@ -527,10 +581,29 @@ async function refresh() {
   document.getElementById('musicFill').style.width = mu + '%';
   document.getElementById('sfxFill').style.width = sx + '%';
   document.getElementById('speechVal').textContent = sp + '%';
-  document.getElementById('musicVal').textContent = mu + '%';
+  const redDb = (r.running && !r.bypass) ? (r.musicReductionDb || sc.musicReductionDb || 0) : 0;
+  document.getElementById('musicVal').textContent = (r.running && !r.bypass && redDb > 0.2) ? (mu + '% (-' + redDb.toFixed(1) + ' dB)') : (mu + '%');
   document.getElementById('sfxVal').textContent = sx + '%';
   document.getElementById('sfxProtectedCount').textContent = 'مؤثرات محمية: ' + (sc.sfxProtectedCount || 0);
   document.getElementById('contentProfileTag').textContent = profileLabel(sc.contentProfile);
+  document.getElementById('longSfxBadge').style.display = (r.running && !r.bypass && sc.sustainedSfx) ? 'inline-block' : 'none';
+
+  const ms = r.musicStrength || 'balanced';
+  const sm = r.sfxMode || 'extended';
+  const vc = Boolean(r.voiceClarity);
+  document.getElementById('strGentle').classList.toggle('active', ms === 'gentle');
+  document.getElementById('strBalanced').classList.toggle('active', ms === 'balanced');
+  document.getElementById('strUltra').classList.toggle('active', ms === 'ultra');
+  document.getElementById('sfxOff').classList.toggle('active', sm === 'off');
+  document.getElementById('sfxStandard').classList.toggle('active', sm === 'standard');
+  document.getElementById('sfxExtended').classList.toggle('active', sm === 'extended');
+  const vcBtn = document.getElementById('voiceClarityBtn');
+  vcBtn.className = vc ? 'btn-sec on' : 'btn-sec';
+  vcBtn.textContent = 'وضوح الصوت (+2 dB @ 2.8 kHz): ' + (vc ? 'مفعّل' : 'متوقف');
+  document.getElementById('presetAuto').classList.toggle('active', smartOn && ms === 'balanced' && !vc && Math.abs(r.wetMix - 1.0) <= 0.02);
+  document.getElementById('presetCinema').classList.toggle('active', smartOn && ms === 'balanced' && vc && Math.abs(r.wetMix - 1.0) <= 0.02);
+  document.getElementById('presetStrong').classList.toggle('active', !smartOn && ms === 'ultra');
+  document.getElementById('presetGentle').classList.toggle('active', smartOn && ms === 'gentle' && Math.abs(r.wetMix - 0.72) <= 0.03);
 
   const metaEl = document.getElementById('sceneMeta');
   if (r.running && r.sceneTelemetry) {
@@ -676,6 +749,29 @@ document.getElementById('model').onchange = async (e) => {
 document.getElementById('mix').oninput = async (e) => {
   document.getElementById('mixPct').textContent = e.target.value + '%';
   await apiFetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ wetMix: Number(e.target.value)/100 }) });
+};
+for (const [id, preset] of [['presetAuto','auto'],['presetCinema','cinema_sfx'],['presetStrong','strong'],['presetGentle','gentle']]) {
+  document.getElementById(id).onclick = async () => {
+    await apiFetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ preset }) });
+    refresh();
+  };
+}
+for (const [id, musicStrength] of [['strGentle','gentle'],['strBalanced','balanced'],['strUltra','ultra']]) {
+  document.getElementById(id).onclick = async () => {
+    await apiFetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ musicStrength }) });
+    refresh();
+  };
+}
+for (const [id, sfxMode] of [['sfxOff','off'],['sfxStandard','standard'],['sfxExtended','extended']]) {
+  document.getElementById(id).onclick = async () => {
+    await apiFetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sfxMode }) });
+    refresh();
+  };
+}
+document.getElementById('voiceClarityBtn').onclick = async () => {
+  const r = await (await apiFetch('/api/state')).json();
+  await apiFetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ voiceClarity: !r.voiceClarity }) });
+  refresh();
 };
 document.getElementById('licensesBtn').onclick = async () => {
   const box = document.getElementById('licensesBox');

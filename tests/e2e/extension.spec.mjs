@@ -330,10 +330,20 @@ async function run() {
 
     await popup.click('#preset-gentle');
     await waitForStats(popup, (s) => Math.abs(s.wetMix - 0.72) < 0.01 && s.smartScenes === true, 'preset-gentle');
+    await popup.click('#preset-cinema');
+    await waitForStats(popup, (s) => Math.abs(s.wetMix - 0.92) < 0.01 && s.smartScenes === true && s.voiceClarity === true, 'preset-cinema');
     await popup.click('#preset-strong');
     await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === false, 'preset-strong');
     await popup.click('#preset-auto');
-    await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === true, 'preset-auto');
+    await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === true && s.voiceClarity === false, 'preset-auto');
+    await popup.click('#strength-ultra');
+    await waitForStats(popup, (s) => s.musicStrength === 'ultra', 'strength-ultra');
+    await popup.click('#sfx-extended');
+    await waitForStats(popup, (s) => s.sfxMode === 'extended', 'sfx-extended');
+    await popup.click('#voice-clarity-btn');
+    await waitForStats(popup, (s) => s.voiceClarity === true, 'voice-clarity-on');
+    await popup.click('#preset-auto');
+    await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === true && s.musicStrength === 'balanced', 'preset-auto-reset');
     report.checks.smartPresetsVerified = true;
 
     // 5b. WebGPU (Experimental): benchmarks WebGPU vs WASM SIMD and auto-selects whichever is faster

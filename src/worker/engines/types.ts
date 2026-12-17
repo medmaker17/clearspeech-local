@@ -1,3 +1,4 @@
+import type { MusicStrength } from '../../dsp/audio-options';
 import type { ModelId, OptionalModelId } from '../model-catalog';
 
 export type { ModelId, OptionalModelId };
@@ -10,6 +11,7 @@ export interface EngineInitOptions {
   ortBaseUrl: string;
   contextSampleRate?: number;
   workletHopSize?: number;
+  musicStrength?: MusicStrength;
 }
 
 export interface HopResult {
@@ -30,6 +32,7 @@ export interface StreamingAudioEngine {
 
   init(opts: EngineInitOptions): Promise<void>;
   processHop(left: Float32Array, right: Float32Array): Promise<HopResult>;
+  setMusicStrength?(strength: MusicStrength): void;
   reset(): void;
   dispose(): Promise<void>;
 }

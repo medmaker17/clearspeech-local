@@ -86,6 +86,7 @@ const licenseFilesCommon = [
   { src: path.join(ROOT, 'licenses/MIT-GTCRN.txt'), name: 'MIT-GTCRN.txt' },
   { src: path.join(ROOT, 'licenses/MIT-onnxruntime.txt'), name: 'MIT-onnxruntime.txt' },
   { src: path.join(ROOT, 'licenses/MIT-AppImage-type2-runtime.txt'), name: 'MIT-AppImage-type2-runtime.txt' },
+  { src: path.join(ROOT, 'licenses/OFL-1.1-ReadexPro.txt'), name: 'OFL-1.1-ReadexPro.txt' },
   { src: ortThirdParty, name: 'ORT-ThirdPartyNotices.txt' },
 ];
 const licenseFilesLinux = [

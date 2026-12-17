@@ -1,3 +1,5 @@
+import type { MusicStrength } from '../dsp/audio-options';
+import type { SfxProtectionMode } from '../dsp/sfx-arbiter';
 import { computeWorkletHopSize, MODEL_CATALOG } from '../worker/model-catalog';
 import type { ExecutionBackend, ModelId, WorkerTelemetry } from '../worker/engines/types';
 
@@ -33,6 +35,9 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
   let currentBypass = false;
   let currentWetMix = 1.0;
   let currentSmartScenes = true;
+  let currentMusicStrength: MusicStrength = 'balanced';
+  let currentSfxMode: SfxProtectionMode = 'extended';
+  let currentVoiceClarity = false;
   let silenceStartMs: number | null = null;
   let lastWarning: string | null = null;
 
@@ -77,7 +82,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
     const existing = mediaHandles.get(el);
     if (existing) return existing;
 
-    const audioCtx = new AudioContext({ latencyHint: 'interactive' });
+    const audioCtx = new AudioContext({ latencyHint: 'balanced' });
     const sourceNode = audioCtx.createMediaElementSource(el);
     const passthroughGain = audioCtx.createGain();
     passthroughGain.gain.value = 1.0;
@@ -265,6 +270,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
             backend,
             contextSampleRate,
             workletHopSize,
+            musicStrength: currentMusicStrength,
           },
           extOrigin,
           [channel.port1]
@@ -314,6 +320,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
           backend,
           contextSampleRate,
           workletHopSize,
+          musicStrength: currentMusicStrength,
         });
       });
 
@@ -362,6 +369,9 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
         bypass: currentBypass,
         wetMix: currentWetMix,
         smartScenes: currentSmartScenes,
+        musicStrength: currentMusicStrength,
+        sfxMode: currentSfxMode,
+        voiceClarity: currentVoiceClarity,
       },
     });
 
@@ -387,6 +397,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
           measuredDelaySamples: msg.measuredDelaySamples,
           measuredLatencyMs: msg.measuredLatencyMs,
           musicGate: typeof msg.musicGate === 'number' ? msg.musicGate : null,
+          musicReductionDb: typeof msg.musicReductionDb === 'number' ? msg.musicReductionDb : null,
           sceneTelemetry: msg.sceneTelemetry ?? null,
           audioMetrics: metrics,
           heapMb: getHeapMb(),
@@ -468,6 +479,18 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
           stopCaptureGraph();
           currentBypass = Boolean(msg.bypass);
           currentSmartScenes = typeof msg.smartScenes === 'boolean' ? msg.smartScenes : true;
+          currentMusicStrength =
+            msg.musicStrength === 'off' ||
+            msg.musicStrength === 'gentle' ||
+            msg.musicStrength === 'balanced' ||
+            msg.musicStrength === 'ultra'
+              ? msg.musicStrength
+              : 'balanced';
+          currentSfxMode =
+            msg.sfxMode === 'off' || msg.sfxMode === 'standard' || msg.sfxMode === 'extended'
+              ? msg.sfxMode
+              : 'extended';
+          currentVoiceClarity = Boolean(msg.voiceClarity);
           currentWetMix =
             typeof msg.wetMix === 'number' && Number.isFinite(msg.wetMix)
               ? Math.max(0, Math.min(1, msg.wetMix))
@@ -534,6 +557,37 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
       if (msg.type === 'CS_MOBILE_SET_SMART_SCENES') {
         currentSmartScenes = Boolean(msg.enabled);
         activeGraph?.workletNode.port.postMessage({ type: 'SET_SMART_SCENES', enabled: currentSmartScenes });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg.type === 'CS_MOBILE_SET_AUDIO_OPTIONS') {
+        if (
+          msg.musicStrength === 'off' ||
+          msg.musicStrength === 'gentle' ||
+          msg.musicStrength === 'balanced' ||
+          msg.musicStrength === 'ultra'
+        ) {
+          currentMusicStrength = msg.musicStrength;
+          if (__MOBILE_TARGET__ === 'chromium') {
+            workerFrame?.contentWindow?.postMessage(
+              { type: 'SET_MUSIC_STRENGTH', token: workerFrameToken, musicStrength: currentMusicStrength },
+              extOrigin
+            );
+          }
+        }
+        if (msg.sfxMode === 'off' || msg.sfxMode === 'standard' || msg.sfxMode === 'extended') {
+          currentSfxMode = msg.sfxMode;
+        }
+        if (typeof msg.voiceClarity === 'boolean') {
+          currentVoiceClarity = msg.voiceClarity;
+        }
+        activeGraph?.workletNode.port.postMessage({
+          type: 'SET_AUDIO_OPTIONS',
+          musicStrength: currentMusicStrength,
+          sfxMode: currentSfxMode,
+          voiceClarity: currentVoiceClarity,
+        });
         sendResponse({ ok: true });
         return;
       }

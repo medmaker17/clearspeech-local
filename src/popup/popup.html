@@ -104,6 +104,7 @@
 
       <div class="strip-meta">
         <span id="sfx-protected-count" class="meta-item mono"></span>
+        <span id="long-sfx-badge" class="meta-tag long-sfx-badge hidden"></span>
         <span id="content-profile-tag" class="meta-tag"></span>
       </div>
     </section>
@@ -128,9 +129,32 @@
             <span id="presets-heading" class="section-title"></span>
             <div class="segmented" role="group">
               <button id="preset-auto" type="button" class="seg-btn active"></button>
+              <button id="preset-cinema" type="button" class="seg-btn"></button>
               <button id="preset-strong" type="button" class="seg-btn"></button>
               <button id="preset-gentle" type="button" class="seg-btn"></button>
             </div>
+          </div>
+          <div class="preset-row" style="margin-top: 8px;">
+            <span id="strength-heading" class="section-title"></span>
+            <div class="segmented" role="group">
+              <button id="strength-gentle" type="button" class="seg-btn"></button>
+              <button id="strength-balanced" type="button" class="seg-btn active"></button>
+              <button id="strength-ultra" type="button" class="seg-btn"></button>
+            </div>
+          </div>
+          <div class="preset-row" style="margin-top: 8px;">
+            <span id="sfx-mode-heading" class="section-title"></span>
+            <div class="segmented" role="group">
+              <button id="sfx-off" type="button" class="seg-btn"></button>
+              <button id="sfx-standard" type="button" class="seg-btn"></button>
+              <button id="sfx-extended" type="button" class="seg-btn active"></button>
+            </div>
+          </div>
+          <div style="margin-top: 8px;">
+            <button id="voice-clarity-btn" type="button" class="btn-smart-toggle" aria-pressed="false">
+              <span id="voice-clarity-label"></span>
+            </button>
+            <p id="voice-clarity-hint" class="hint"></p>
           </div>
         </div>
 

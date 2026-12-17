@@ -106,6 +106,9 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
     let mut arbiter = SfxArbiter::new(48_000);
     let mut leveler = AutoLeveler::new(48_000);
     let mut mixer = DelayCompensatedMixer::new(512, 16_384);
+    mixer.set_sample_rate(48_000);
+    mixer.set_music_strength(clearspeech_dsp::MusicStrength::Balanced);
+    mixer.set_voice_clarity(true);
     mixer.set_audio_scene(Some(AudioSceneEngine::new(48_000)));
     mixer.set_auto_leveler(Some(AutoLeveler::new(48_000)));
     let mut dual_mono = DualMonoTracker::new(48_000, 2.5);
@@ -120,6 +123,7 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
         spec_norm_init: vec![0.001; 96],
     };
     let mut dpdf = DpdfNetDsp::new(ModelId::DpdfNetHr, &meta).unwrap();
+    dpdf.set_music_strength(clearspeech_dsp::MusicStrength::Balanced);
     let mut fe = FastEnhancerDsp::new(ModelId::FastEnhancerS).unwrap();
     let mut gtcrn = GtcrnDsp::new();
     let mut stemgen = StemgenDsp::new();

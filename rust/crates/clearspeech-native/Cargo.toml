@@ -1,11 +1,13 @@
 [package]
 name = "clearspeech-native"
-version = "0.2.6"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Hardened Rust native desktop daemon & CLI for ClearSpeech Local"
 
 [features]
+default = ["gui"]
+gui = ["dep:iced", "dep:image", "dep:rfd"]
 embed-windows-bundle = []
 
 [dependencies]
@@ -15,9 +17,18 @@ getrandom = "0.3"
 hex = "0.4"
 libc = "0.2"
 serde_json = "1"
+sha2 = "0.10"
+iced = { version = "0.13", default-features = false, features = ["tiny-skia", "canvas", "smol", "image", "advanced"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook-registry = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"], optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+rfd = { version = "0.15", default-features = false, optional = true }
 
 [build-dependencies]
 cc = "1"

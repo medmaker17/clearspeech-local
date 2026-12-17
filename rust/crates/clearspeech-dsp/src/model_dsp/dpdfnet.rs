@@ -6,14 +6,17 @@ use crate::fft960::{Fft960, FFT_LEN_960, FREQ_BINS_960};
 use crate::onnx_meta::DpdfNetMeta;
 use crate::sanitize::{sanitize_f32, sanitize_slice};
 use crate::window::vorbis_window_960;
-use crate::{ModelId, NeuralSession};
+use crate::{ModelId, MusicStrength, NeuralSession};
 
 const AGC_TARGET_RMS: f64 = 0.09;
-const AGC_ACTIVATE_ENV: f64 = 0.05;
+const AGC_KNEE_HIGH: f64 = 0.06;
+const AGC_KNEE_LOW: f64 = 0.035;
 const AGC_MIN_ENV: f64 = 0.012;
 const AGC_MAX_GAIN: f64 = 6.0;
 const AGC_DELAY_HOPS: usize = 5;
 const HOP_SIZE: usize = 480;
+const SPEC_RING_LEN: usize = 4;
+const SPEC_STRIDE: usize = FREQ_BINS_960 * 2;
 
 #[derive(Debug, Clone)]
 struct DpdfChannelState {
@@ -22,9 +25,14 @@ struct DpdfChannelState {
     use_b: bool,
     in_buf: [f32; FFT_LEN_960],
     out_buf: [f32; FFT_LEN_960],
+    spec_ring: Box<[f32]>,
+    spec_ring_pos: usize,
+    frames_processed: u64,
+    pf_frame_ema: f64,
     agc_env: f64,
     gain_ring: [f32; AGC_DELAY_HOPS],
     gain_ring_pos: usize,
+    prev_in_gain: f64,
     prev_inv_gain: f64,
     quiet_hops: usize,
 }
@@ -37,9 +45,14 @@ impl DpdfChannelState {
             use_b: false,
             in_buf: [0.0; FFT_LEN_960],
             out_buf: [0.0; FFT_LEN_960],
+            spec_ring: vec![0.0_f32; SPEC_RING_LEN * SPEC_STRIDE].into_boxed_slice(),
+            spec_ring_pos: 0,
+            frames_processed: 0,
+            pf_frame_ema: 0.0,
             agc_env: AGC_TARGET_RMS,
             gain_ring: [1.0; AGC_DELAY_HOPS],
             gain_ring_pos: 0,
+            prev_in_gain: 1.0,
             prev_inv_gain: 1.0,
             quiet_hops: 0,
         }
@@ -51,9 +64,14 @@ impl DpdfChannelState {
         self.use_b = false;
         self.in_buf.fill(0.0);
         self.out_buf.fill(0.0);
+        self.spec_ring.fill(0.0);
+        self.spec_ring_pos = 0;
+        self.frames_processed = 0;
+        self.pf_frame_ema = 0.0;
         self.agc_env = AGC_TARGET_RMS;
         self.gain_ring.fill(1.0);
         self.gain_ring_pos = 0;
+        self.prev_in_gain = 1.0;
         self.prev_inv_gain = 1.0;
         self.quiet_hops = 0;
     }
@@ -65,9 +83,14 @@ impl DpdfChannelState {
         self.state_a.copy_from_slice(other.active_state());
         self.in_buf.copy_from_slice(&other.in_buf);
         self.out_buf.copy_from_slice(&other.out_buf);
+        self.spec_ring.copy_from_slice(&other.spec_ring);
+        self.spec_ring_pos = other.spec_ring_pos;
+        self.frames_processed = other.frames_processed;
+        self.pf_frame_ema = other.pf_frame_ema;
         self.agc_env = other.agc_env;
         self.gain_ring.copy_from_slice(&other.gain_ring);
         self.gain_ring_pos = other.gain_ring_pos;
+        self.prev_in_gain = other.prev_in_gain;
         self.prev_inv_gain = other.prev_inv_gain;
         self.quiet_hops = other.quiet_hops;
     }
@@ -112,9 +135,11 @@ pub struct DpdfNetDsp {
     win: [f32; FFT_LEN_960],
     windowed: [f32; FFT_LEN_960],
     spec_ri: [f32; FREQ_BINS_960 * 2],
+    spec_del: [f32; FREQ_BINS_960 * 2],
     spec_out: [f32; FREQ_BINS_960 * 2],
     time_frame: [f32; FFT_LEN_960],
     scaled_hop: [f32; HOP_SIZE],
+    music_strength: MusicStrength,
 }
 
 impl DpdfNetDsp {
@@ -148,10 +173,23 @@ impl DpdfNetDsp {
             win: vorbis_window_960(),
             windowed: [0.0; FFT_LEN_960],
             spec_ri: [0.0; FREQ_BINS_960 * 2],
+            spec_del: [0.0; FREQ_BINS_960 * 2],
             spec_out: [0.0; FREQ_BINS_960 * 2],
             time_frame: [0.0; FFT_LEN_960],
             scaled_hop: [0.0; HOP_SIZE],
+            music_strength: MusicStrength::Off,
         })
+    }
+
+    /// Sets the coherent in-STFT residual music post-filter strength.
+    pub fn set_music_strength(&mut self, strength: MusicStrength) {
+        self.music_strength = strength;
+    }
+
+    /// Returns the active [`MusicStrength`].
+    #[inline]
+    pub fn music_strength(&self) -> MusicStrength {
+        self.music_strength
     }
 
     /// Returns the model variant identifier.
@@ -202,9 +240,11 @@ impl DpdfNetDsp {
             &self.win,
             &mut self.windowed,
             &mut self.spec_ri,
+            &mut self.spec_del,
             &mut self.spec_out,
             &mut self.time_frame,
             &mut self.scaled_hop,
+            self.music_strength,
             &mut self.ch_l,
             &in_l[..HOP_SIZE],
             &mut out_l[..HOP_SIZE],
@@ -218,9 +258,11 @@ impl DpdfNetDsp {
                 &self.win,
                 &mut self.windowed,
                 &mut self.spec_ri,
+                &mut self.spec_del,
                 &mut self.spec_out,
                 &mut self.time_frame,
                 &mut self.scaled_hop,
+                self.music_strength,
                 &mut self.ch_r,
                 &in_r[..HOP_SIZE],
                 &mut out_r[..HOP_SIZE],
@@ -241,9 +283,11 @@ fn run_dpdf_channel<S: NeuralSession>(
     win: &[f32; FFT_LEN_960],
     windowed: &mut [f32; FFT_LEN_960],
     spec_ri: &mut [f32; FREQ_BINS_960 * 2],
+    spec_del: &mut [f32; FREQ_BINS_960 * 2],
     spec_out: &mut [f32; FREQ_BINS_960 * 2],
     time_frame: &mut [f32; FFT_LEN_960],
     scaled_hop: &mut [f32; HOP_SIZE],
+    music_strength: MusicStrength,
     ch: &mut DpdfChannelState,
     hop_in: &[f32],
     hop_out: &mut [f32],
@@ -270,14 +314,21 @@ fn run_dpdf_channel<S: NeuralSession>(
         ch.quiet_hops = 0;
     }
 
-    let g = if ch.agc_env < AGC_ACTIVATE_ENV {
-        (AGC_TARGET_RMS / ch.agc_env.max(AGC_MIN_ENV)).clamp(1.0, AGC_MAX_GAIN)
+    let g = if ch.agc_env < AGC_KNEE_HIGH {
+        let raw_g = (AGC_TARGET_RMS / ch.agc_env.max(AGC_MIN_ENV)).clamp(1.0, AGC_MAX_GAIN);
+        let t = ((AGC_KNEE_HIGH - ch.agc_env) / (AGC_KNEE_HIGH - AGC_KNEE_LOW)).clamp(0.0, 1.0);
+        let knee = t * t * (3.0 - 2.0 * t);
+        1.0 + (raw_g - 1.0) * knee
     } else {
         1.0
     };
+    let start_in = ch.prev_in_gain;
+    let in_step = (g - start_in) / HOP_SIZE as f64;
     for i in 0..HOP_SIZE {
-        scaled_hop[i] = (sanitize_f32(hop_in[i]) as f64 * g) as f32;
+        let sample_gain = start_in + in_step * (i + 1) as f64;
+        scaled_hop[i] = (sanitize_f32(hop_in[i]) as f64 * sample_gain) as f32;
     }
+    ch.prev_in_gain = g;
     let g_out = ch.gain_ring[ch.gain_ring_pos] as f64;
     ch.gain_ring[ch.gain_ring_pos] = g as f32;
     ch.gain_ring_pos = (ch.gain_ring_pos + 1) % AGC_DELAY_HOPS;
@@ -289,6 +340,11 @@ fn run_dpdf_channel<S: NeuralSession>(
         windowed[i] = ch.in_buf[i] * win[i];
     }
     fft.rfft(windowed, spec_ri);
+
+    let ring_off = ch.spec_ring_pos * SPEC_STRIDE;
+    spec_del.copy_from_slice(&ch.spec_ring[ring_off..ring_off + SPEC_STRIDE]);
+    ch.spec_ring[ring_off..ring_off + SPEC_STRIDE].copy_from_slice(spec_ri);
+    ch.spec_ring_pos = (ch.spec_ring_pos + 1) % SPEC_RING_LEN;
 
     {
         let (state_in, state_out) = ch.in_out_states();
@@ -305,6 +361,68 @@ fn run_dpdf_channel<S: NeuralSession>(
         hop_out[..HOP_SIZE].fill(0.0);
         return Ok(());
     }
+
+    let (pf_strength, pf_thresh, pf_floor, pf_hi_boost) = match music_strength {
+        MusicStrength::Off => (0.0_f64, 0.68_f64, 1.0_f64, 1.0_f64),
+        MusicStrength::Gentle => (0.45, 0.60, 0.10, 1.10),
+        MusicStrength::Balanced => (1.10, 0.68, 0.035, 1.30),
+        MusicStrength::Ultra => (1.70, 0.72, 0.015, 1.45),
+    };
+    if pf_strength > 0.0 && ch.frames_processed >= SPEC_RING_LEN as u64 {
+        let mut e_in_tot = 1e-12_f64;
+        let mut e_out_tot = 0.0_f64;
+        for k in 2..240 {
+            let i_re = spec_del[k * 2] as f64;
+            let i_im = spec_del[k * 2 + 1] as f64;
+            let o_re = spec_out[k * 2] as f64;
+            let o_im = spec_out[k * 2 + 1] as f64;
+            e_in_tot += i_re * i_re + i_im * i_im + 1e-12;
+            e_out_tot += o_re * o_re + o_im * o_im;
+        }
+        let frame_sup = 1.0 - (e_out_tot / e_in_tot).sqrt().min(1.0);
+        ch.pf_frame_ema = 0.70 * ch.pf_frame_ema + 0.30 * frame_sup;
+        let frame_gate = ((ch.pf_frame_ema - 0.12) / 0.25).clamp(0.0, 1.0);
+
+        if frame_gate > 0.0 {
+            let mut pf_mask = [1.0_f64; FREQ_BINS_960];
+            for (k, slot) in pf_mask.iter_mut().enumerate() {
+                let i_re = spec_del[k * 2] as f64;
+                let i_im = spec_del[k * 2 + 1] as f64;
+                let o_re = spec_out[k * 2] as f64;
+                let o_im = spec_out[k * 2 + 1] as f64;
+                let p_in = i_re * i_re + i_im * i_im + 1e-12;
+                let p_out = o_re * o_re + o_im * o_im;
+                let mag_in = p_in.sqrt();
+                let mag_out = (p_out + 1e-12).sqrt();
+                let g_bin = (mag_out / (mag_in + 1e-6)).min(1.0);
+                if g_bin < pf_thresh {
+                    let coh_pos =
+                        ((o_re * i_re + o_im * i_im) / (mag_out * mag_in + 1e-9)).clamp(0.0, 1.0);
+                    let norm_g = (g_bin / pf_thresh).clamp(1e-4, 1.0);
+                    let band_w = if (12..65).contains(&k) {
+                        pf_hi_boost
+                    } else {
+                        1.0
+                    };
+                    let eff_exp = pf_strength * (0.35 + 0.65 * coh_pos) * band_w;
+                    let m_pf = norm_g.powf(eff_exp).max(pf_floor);
+                    *slot = 1.0 - frame_gate * (1.0 - m_pf);
+                }
+            }
+            for k in 0..FREQ_BINS_960 {
+                let prev = if k > 0 { pf_mask[k - 1] } else { pf_mask[k] };
+                let next = if k + 1 < FREQ_BINS_960 {
+                    pf_mask[k + 1]
+                } else {
+                    pf_mask[k]
+                };
+                let smooth_m = 0.25 * prev + 0.50 * pf_mask[k] + 0.25 * next;
+                spec_out[k * 2] = (spec_out[k * 2] as f64 * smooth_m) as f32;
+                spec_out[k * 2 + 1] = (spec_out[k * 2 + 1] as f64 * smooth_m) as f32;
+            }
+        }
+    }
+    ch.frames_processed += 1;
 
     fft.irfft(spec_out, time_frame);
     for i in 0..FFT_LEN_960 {

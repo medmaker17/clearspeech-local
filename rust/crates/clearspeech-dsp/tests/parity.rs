@@ -637,3 +637,56 @@ fn sfx_arbiter_and_auto_leveler_behave_correctly() {
     assert_eq!(or.to_bits(), (-0.54321_f32).to_bits());
     assert!(!lim);
 }
+
+#[test]
+fn anti_crackling_smooth_transitions_hold_in_rust() {
+    use clearspeech_dsp::auto_leveler::AutoLeveler;
+    use clearspeech_dsp::delay_mix::StereoDelayLine;
+    use clearspeech_dsp::sfx_arbiter::SfxArbiter;
+
+    // 1. SfxArbiter per-sample restore slew <= 0.02
+    let mut arb = SfxArbiter::new(48_000);
+    let mut seed = 0x1234_5678_u32;
+    let mut prev = 0.0_f64;
+    let mut max_step = 0.0_f64;
+    for i in 0..48_000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let burst = if (i % 19_200) < 2400 {
+            (((seed >> 16) as f32) / 32768.0 - 1.0) * 0.25
+        } else {
+            0.0
+        };
+        arb.step_sample(burst, burst, 0.0, 0.0);
+        let cur = arb.sfx_restore();
+        max_step = max_step.max((cur - prev).abs());
+        prev = cur;
+    }
+    assert!(max_step <= 0.02, "sfx_restore step {max_step} > 0.02");
+
+    // 2. AutoLeveler smooth C1 blend across g_eff 1.0 -> 0.0
+    let mut lvl = AutoLeveler::new(48_000);
+    for i in 0..48_000 {
+        let s = 0.035 * ((2.0 * PI * 180.0 * i as f64) / 48_000.0).sin() as f32;
+        let _ = lvl.process_sample(s, s, 1.0);
+    }
+    assert!(lvl.current_gain() > 1.1);
+    let (ol, or, _) = lvl.process_sample(0.25_f32, -0.25_f32, 0.0);
+    assert_eq!(ol.to_bits(), 0.25_f32.to_bits());
+    assert_eq!(or.to_bits(), (-0.25_f32).to_bits());
+
+    // 3. StereoDelayLine click-free dynamic delay transition
+    let mut dl = StereoDelayLine::new(4096);
+    let mut out = Vec::with_capacity(2048);
+    for i in 0..2048 {
+        let s = 0.4 * ((2.0 * PI * 440.0 * i as f64) / 48_000.0).sin() as f32;
+        let d = if i < 1024 { 128 } else { 512 };
+        let (o, _) = dl.push_and_read(s, s, d);
+        out.push(o);
+    }
+    let mut max_d2 = 0.0_f32;
+    for i in 1010..1100 {
+        let d2 = (out[i + 1] - 2.0 * out[i] + out[i - 1]).abs();
+        max_d2 = max_d2.max(d2);
+    }
+    assert!(max_d2 < 0.025, "delay transition max_d2={max_d2}");
+}

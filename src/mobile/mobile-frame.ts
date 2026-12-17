@@ -1,3 +1,4 @@
+import type { MusicStrength } from '../dsp/audio-options';
 import { isOptionalModelId, MODEL_CATALOG } from '../worker/model-catalog';
 import { loadModelWeights } from '../worker/model-store';
 import type { ExecutionBackend, ModelId, WorkerTelemetry } from '../worker/engines/types';
@@ -70,7 +71,8 @@ async function spawnWorker(
   backend: ExecutionBackend,
   contextSampleRate: number,
   workletHopSize: number,
-  audioPort: MessagePort
+  audioPort: MessagePort,
+  musicStrength: MusicStrength = 'balanced'
 ): Promise<{ worker: Worker; telemetry?: WorkerTelemetry }> {
   const { modelBytes, meta } = await fetchModelAsset(modelId);
   const worker = new Worker(chrome.runtime.getURL('worker/inference-worker.js'), { type: 'module' });
@@ -104,6 +106,7 @@ async function spawnWorker(
         meta,
         contextSampleRate,
         workletHopSize,
+        musicStrength,
         ortBaseUrl: chrome.runtime.getURL('ort/'),
         audioPort,
       },
@@ -165,7 +168,8 @@ window.addEventListener('message', async (ev: MessageEvent) => {
         msg.backend as ExecutionBackend,
         Number(msg.contextSampleRate),
         Number(msg.workletHopSize),
-        port
+        port,
+        (msg.musicStrength as MusicStrength | undefined) ?? 'balanced'
       );
       const prev = activeWorker;
       activeWorker = next.worker;
@@ -178,6 +182,8 @@ window.addEventListener('message', async (ev: MessageEvent) => {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  } else if (msg.type === 'SET_MUSIC_STRENGTH') {
+    activeWorker?.postMessage({ type: 'SET_MUSIC_STRENGTH', musicStrength: msg.musicStrength });
   } else if (msg.type === 'RESET_WORKER') {
     activeWorker?.postMessage({ type: 'RESET' });
   } else if (msg.type === 'DISPOSE_WORKER') {

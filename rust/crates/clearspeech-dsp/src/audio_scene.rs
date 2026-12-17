@@ -11,7 +11,7 @@
 //! All buffers are fixed-size and pre-allocated for real-time audio threads.
 
 use crate::sanitize::sanitize_f32;
-use crate::sfx_arbiter::{ConsensusVerdict, SfxArbiter};
+use crate::sfx_arbiter::{ConsensusVerdict, SfxArbiter, SfxProtectionMode};
 
 const SHELL_GAPS: [usize; 5] = [57, 23, 10, 4, 1];
 const WIN_EX: usize = 150;
@@ -225,6 +225,12 @@ pub struct SceneTelemetry {
     pub speech_activity: f64,
     /// Cumulative count of `SfxVetoRestore` rising-edge events.
     pub sfx_protected_count: u64,
+    /// True when sustained/long-tail SFX protection is active.
+    pub sustained_sfx: bool,
+    /// Sustained SFX bed integrator in `[0, 1]`.
+    pub sfx_bed: f64,
+    /// Measured live music reduction in dB.
+    pub music_reduction_db: f64,
     /// Rolling 6 s content profile classification.
     pub content_profile: ContentProfile,
     /// Recent transitions ordered oldest-to-newest (up to [`SCENE_HISTORY_CAP`]).
@@ -410,6 +416,33 @@ impl AudioSceneEngine {
         }
     }
 
+    /// Sets the SFX protection mode (`Off`, `Standard`, or `Extended`).
+    pub fn set_sfx_mode(&mut self, mode: SfxProtectionMode) {
+        self.sfx_arbiter.set_mode(mode);
+    }
+
+    /// Returns the active [`SfxProtectionMode`].
+    #[inline]
+    pub fn sfx_mode(&self) -> SfxProtectionMode {
+        self.sfx_arbiter.mode()
+    }
+
+    /// Returns `true` when sustained/long-tail SFX protection is active.
+    #[inline]
+    pub fn is_sustained_sfx(&self) -> bool {
+        self.smart_scenes_enabled && self.sfx_arbiter.is_sustained_sfx()
+    }
+
+    /// Returns the sustained SFX bed confidence in `[0, 1]`.
+    #[inline]
+    pub fn sfx_bed(&self) -> f64 {
+        if self.smart_scenes_enabled {
+            self.sfx_arbiter.sfx_bed()
+        } else {
+            0.0
+        }
+    }
+
     /// Returns whether automatic smart scene adaptation is enabled.
     pub fn is_enabled(&self) -> bool {
         self.smart_scenes_enabled
@@ -543,6 +576,9 @@ impl AudioSceneEngine {
             sfx_restore: self.sfx_restore(),
             speech_activity: self.speech_activity,
             sfx_protected_count: self.sfx_arbiter.sfx_protected_count(),
+            sustained_sfx: self.is_sustained_sfx(),
+            sfx_bed: self.sfx_bed(),
+            music_reduction_db: 0.0,
             content_profile: self.content_profile(),
             history: ordered,
             history_len: self.history_len,

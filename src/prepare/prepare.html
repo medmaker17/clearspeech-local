@@ -58,6 +58,24 @@
             <option value="gtcrn">GTCRN (16 kHz • Ultra-Lite)</option>
           </select>
         </div>
+        <div class="engine-row" style="gap: 10px; flex-wrap: wrap;">
+          <label for="strength-select" id="strength-select-label" class="muted">قوة العزل:</label>
+          <select id="strength-select" class="select">
+            <option value="gentle">لطيف</option>
+            <option value="balanced" selected>متوازن</option>
+            <option value="ultra">أقصى عزل</option>
+          </select>
+          <label for="sfx-mode-select" id="sfx-mode-select-label" class="muted">حماية المؤثرات الطويلة:</label>
+          <select id="sfx-mode-select" class="select">
+            <option value="off">إيقاف</option>
+            <option value="standard">قياسي</option>
+            <option value="extended" selected>ممتد ∞</option>
+          </select>
+          <label class="muted" style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+            <input id="voice-clarity-chk" type="checkbox" />
+            <span id="voice-clarity-chk-label">وضوح الصوت</span>
+          </label>
+        </div>
       </div>
     </section>
 

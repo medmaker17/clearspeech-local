@@ -302,7 +302,7 @@ void* cs_wasapi_open(const char* capture_dev_id, const char* output_dev_id, char
         AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
     const DWORD out_flags =
         AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-    const REFERENCE_TIME buf_dur = 500000; /* 50 ms */
+    const REFERENCE_TIME buf_dur = 800000; /* 80 ms */
 
     hr = IAudioClient_Initialize(ctx->cap_client, AUDCLNT_SHAREMODE_SHARED, cap_flags, buf_dur, 0, &wf.Format, NULL);
     if (FAILED(hr)) {
@@ -410,21 +410,25 @@ int cs_wasapi_write(void* handle, const float* interleaved_in, size_t frames, ch
 
     cs_wasapi_ctx* ctx = (cs_wasapi_ctx*)handle;
     UINT32 padding = 0;
-    HRESULT hr = IAudioClient_GetCurrentPadding(ctx->out_client, &padding);
-    if (FAILED(hr)) {
-        cs_set_hr_err(errbuf, errlen, "GetCurrentPadding", hr);
-        return -1;
+    UINT32 avail = 0;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        HRESULT hr = IAudioClient_GetCurrentPadding(ctx->out_client, &padding);
+        if (FAILED(hr)) {
+            cs_set_hr_err(errbuf, errlen, "GetCurrentPadding", hr);
+            return -1;
+        }
+        avail = (padding < ctx->out_buf_frames) ? (ctx->out_buf_frames - padding) : 0;
+        if ((size_t)avail >= frames) {
+            break;
+        }
+        Sleep(1);
     }
-    if (padding >= ctx->out_buf_frames) {
-        return 0;
-    }
-    UINT32 avail = ctx->out_buf_frames - padding;
     if ((size_t)avail < frames) {
         return 0;
     }
 
     BYTE* dst = NULL;
-    hr = IAudioRenderClient_GetBuffer(ctx->out_svc, (UINT32)frames, &dst);
+    HRESULT hr = IAudioRenderClient_GetBuffer(ctx->out_svc, (UINT32)frames, &dst);
     if (FAILED(hr) || !dst) {
         cs_set_hr_err(errbuf, errlen, "IAudioRenderClient::GetBuffer", hr);
         return -1;

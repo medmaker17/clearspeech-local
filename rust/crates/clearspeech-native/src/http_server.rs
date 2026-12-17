@@ -2,9 +2,13 @@
 
 use crate::audio::{AudioBackend, AudioDevice};
 use crate::licenses::load_license_notices;
-use crate::runtime::{parse_model_id, resolve_models_dir, run_preclean_2pass_wav, NativeEngine};
+use crate::runtime::{
+    parse_model_id, resolve_models_dir, run_preclean_2pass_wav, EngineAudioConfig, NativeEngine,
+};
 use crate::state::AppState;
 use crate::ui_html::render_control_page;
+use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
+use clearspeech_dsp::MusicStrength;
 use clearspeech_ort::OrtRuntime;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -510,10 +514,17 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                     }
                 }
 
-                let (model, guard) = match ctx.state.lock() {
+                let (model, guard, music_strength, sfx_mode, voice_clarity) = match ctx.state.lock()
+                {
                     Ok(mut st) => {
                         st.error.clear();
-                        (st.model, st.clean_speech_guard)
+                        (
+                            st.model,
+                            st.smart_scenes && st.clean_speech_guard,
+                            st.music_strength,
+                            st.sfx_mode,
+                            st.voice_clarity,
+                        )
                     }
                     Err(_) => {
                         send_text(stream, 500, "Internal Server Error", "State lock poisoned");
@@ -545,7 +556,10 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                 };
 
                 match NativeEngine::new(ort, models_dir, model, guard) {
-                    Ok(eng) => {
+                    Ok(mut eng) => {
+                        eng.set_music_strength(music_strength);
+                        eng.set_sfx_mode(sfx_mode);
+                        eng.set_voice_clarity(voice_clarity);
                         let cap_arg = if capture_dev.is_empty() {
                             None
                         } else {
@@ -647,7 +661,103 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                     }
                 };
 
+                let new_music_strength = match obj.get("musicStrength") {
+                    None => None,
+                    Some(Value::String(s)) => match s.as_str() {
+                        "off" => Some(MusicStrength::Off),
+                        "gentle" => Some(MusicStrength::Gentle),
+                        "balanced" => Some(MusicStrength::Balanced),
+                        "ultra" => Some(MusicStrength::Ultra),
+                        _ => {
+                            send_text(stream, 400, "Bad Request", "Invalid musicStrength");
+                            return;
+                        }
+                    },
+                    _ => {
+                        send_text(stream, 400, "Bad Request", "musicStrength must be a string");
+                        return;
+                    }
+                };
+
+                let new_sfx_mode = match obj.get("sfxMode") {
+                    None => None,
+                    Some(Value::String(s)) => match s.as_str() {
+                        "off" => Some(SfxProtectionMode::Off),
+                        "standard" => Some(SfxProtectionMode::Standard),
+                        "extended" => Some(SfxProtectionMode::Extended),
+                        _ => {
+                            send_text(stream, 400, "Bad Request", "Invalid sfxMode");
+                            return;
+                        }
+                    },
+                    _ => {
+                        send_text(stream, 400, "Bad Request", "sfxMode must be a string");
+                        return;
+                    }
+                };
+
+                let new_voice_clarity = match obj.get("voiceClarity") {
+                    None => None,
+                    Some(Value::Bool(b)) => Some(*b),
+                    _ => {
+                        send_text(stream, 400, "Bad Request", "voiceClarity must be boolean");
+                        return;
+                    }
+                };
+
+                let new_preset = match obj.get("preset") {
+                    None => None,
+                    Some(Value::String(s)) => match s.as_str() {
+                        "auto" | "cinema_sfx" | "strong" | "gentle" => Some(s.as_str()),
+                        _ => {
+                            send_text(stream, 400, "Bad Request", "Invalid preset");
+                            return;
+                        }
+                    },
+                    _ => {
+                        send_text(stream, 400, "Bad Request", "preset must be a string");
+                        return;
+                    }
+                };
+
                 if let Ok(mut st) = ctx.state.lock() {
+                    if let Some(p) = new_preset {
+                        match p {
+                            "auto" => {
+                                st.smart_scenes = true;
+                                st.clean_speech_guard = true;
+                                st.wet_mix = 1.0;
+                                st.music_strength = MusicStrength::Balanced;
+                                st.sfx_mode = SfxProtectionMode::Extended;
+                                st.voice_clarity = false;
+                            }
+                            "cinema_sfx" => {
+                                st.smart_scenes = true;
+                                st.clean_speech_guard = true;
+                                st.wet_mix = 1.0;
+                                st.music_strength = MusicStrength::Balanced;
+                                st.sfx_mode = SfxProtectionMode::Extended;
+                                st.voice_clarity = true;
+                            }
+                            "strong" => {
+                                st.smart_scenes = false;
+                                st.clean_speech_guard = false;
+                                st.wet_mix = 1.0;
+                                st.music_strength = MusicStrength::Ultra;
+                                st.sfx_mode = SfxProtectionMode::Off;
+                                st.voice_clarity = true;
+                            }
+                            "gentle" => {
+                                st.smart_scenes = true;
+                                st.clean_speech_guard = true;
+                                st.wet_mix = 0.72;
+                                st.music_strength = MusicStrength::Gentle;
+                                st.sfx_mode = SfxProtectionMode::Standard;
+                                st.voice_clarity = false;
+                            }
+                            _ => {}
+                        }
+                    }
                     if let Some(m) = new_model {
                         st.model = m;
                     }
@@ -660,6 +770,15 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                     }
                     if let Some(w) = new_wet {
                         st.wet_mix = w;
+                    }
+                    if let Some(ms) = new_music_strength {
+                        st.music_strength = ms;
+                    }
+                    if let Some(sm) = new_sfx_mode {
+                        st.sfx_mode = sm;
+                    }
+                    if let Some(vc) = new_voice_clarity {
+                        st.voice_clarity = vc;
                     }
                 }
                 send_json(stream, 200, "OK", &json!({ "ok": true }));
@@ -730,8 +849,17 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                 }
             };
 
-            let (model_id, guard_enabled, wet_mix) = match ctx.state.lock() {
-                Ok(st) => (st.model, st.smart_scenes, st.wet_mix),
+            let (model_id, guard_enabled, wet_mix, audio_cfg) = match ctx.state.lock() {
+                Ok(st) => (
+                    st.model,
+                    st.smart_scenes,
+                    st.wet_mix,
+                    EngineAudioConfig {
+                        music_strength: st.music_strength,
+                        sfx_mode: st.sfx_mode,
+                        voice_clarity: st.voice_clarity,
+                    },
+                ),
                 Err(_) => {
                     send_text(stream, 500, "Internal Server Error", "State lock poisoned");
                     return;
@@ -856,6 +984,7 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                 model_id,
                 guard_enabled,
                 wet_mix,
+                audio_cfg,
                 actual_wav_in,
                 &wav_out_path,
             ) {

@@ -16,7 +16,11 @@ import {
   type AudioSceneStateId,
   type SceneTelemetry,
 } from '../dsp/audio-scene';
-import type { ExtensionState } from '../background/lifecycle';
+import {
+  resolveActivePreset,
+  type ExtensionState,
+  type SmartPresetId,
+} from '../background/lifecycle';
 import type { ExecutionBackend } from '../worker/engines/types';
 
 type SceneTelemetryExt = SceneTelemetry & {
@@ -268,8 +272,15 @@ function render(): void {
   el('meter-music-fill').style.width = `${musicPct}%`;
   el('meter-sfx-fill').style.width = `${sfxPct}%`;
   el('meter-speech-val').textContent = `${speechPct}%`;
-  el('meter-music-val').textContent = `${musicPct}%`;
+  const redDb = s.active && !s.bypass ? (s.musicReductionDb ?? scExt?.musicReductionDb ?? 0) : 0;
+  el('meter-music-val').textContent =
+    s.active && !s.bypass && redDb > 0.2 ? `${musicPct}% (-${redDb.toFixed(1)} dB)` : `${musicPct}%`;
   el('meter-sfx-val').textContent = `${sfxPct}%`;
+
+  const longSfxBadge = el('long-sfx-badge');
+  const isLongSfx = Boolean(s.active && !s.bypass && scExt?.sustainedSfx);
+  longSfxBadge.classList.toggle('hidden', !isLongSfx);
+  setBidiText(longSfxBadge, t.longSfxBadge);
 
   const sfxCount = scExt?.sfxProtectedCount ?? 0;
   setBidiText(el('sfx-protected-count'), `${t.sfxProtectedPrefix} ${sfxCount}`);
@@ -290,17 +301,49 @@ function render(): void {
 
   setBidiText(el('presets-heading'), t.presetsHeading);
   const pAuto = el<HTMLButtonElement>('preset-auto');
+  const pCinema = el<HTMLButtonElement>('preset-cinema');
   const pStrong = el<HTMLButtonElement>('preset-strong');
   const pGentle = el<HTMLButtonElement>('preset-gentle');
   setBidiText(pAuto, t.presetAuto);
+  setBidiText(pCinema, t.presetCinema);
   setBidiText(pStrong, t.presetStrong);
   setBidiText(pGentle, t.presetGentle);
-  const isAutoPreset = Math.abs(s.wetMix - 1.0) <= 0.02 && s.smartScenes !== false;
-  const isStrongPreset = Math.abs(s.wetMix - 1.0) <= 0.02 && s.smartScenes === false;
-  const isGentlePreset = Math.abs(s.wetMix - 0.72) <= 0.03 && s.smartScenes !== false;
-  pAuto.classList.toggle('active', isAutoPreset);
-  pStrong.classList.toggle('active', isStrongPreset);
-  pGentle.classList.toggle('active', isGentlePreset);
+  const activePreset = resolveActivePreset(s);
+  pAuto.classList.toggle('active', activePreset === 'auto');
+  pCinema.classList.toggle('active', activePreset === 'cinema_sfx');
+  pStrong.classList.toggle('active', activePreset === 'strong');
+  pGentle.classList.toggle('active', activePreset === 'gentle');
+
+  setBidiText(el('strength-heading'), t.musicStrengthHeading);
+  const strengthCur = s.musicStrength ?? 'balanced';
+  for (const [btnId, val, label] of [
+    ['strength-gentle', 'gentle', t.strengthGentle],
+    ['strength-balanced', 'balanced', t.strengthBalanced],
+    ['strength-ultra', 'ultra', t.strengthUltra],
+  ] as const) {
+    const btn = el<HTMLButtonElement>(btnId);
+    setBidiText(btn, label);
+    btn.classList.toggle('active', strengthCur === val);
+  }
+
+  setBidiText(el('sfx-mode-heading'), t.sfxModeHeading);
+  const sfxCur = s.sfxMode ?? 'extended';
+  for (const [btnId, val, label] of [
+    ['sfx-off', 'off', t.sfxOff],
+    ['sfx-standard', 'standard', t.sfxStandard],
+    ['sfx-extended', 'extended', t.sfxExtended],
+  ] as const) {
+    const btn = el<HTMLButtonElement>(btnId);
+    setBidiText(btn, label);
+    btn.classList.toggle('active', sfxCur === val);
+  }
+
+  const vcBtn = el<HTMLButtonElement>('voice-clarity-btn');
+  const vcOn = Boolean(s.voiceClarity);
+  vcBtn.classList.toggle('active', vcOn);
+  vcBtn.setAttribute('aria-pressed', String(vcOn));
+  setBidiText(el('voice-clarity-label'), t.voiceClarityLabel);
+  setBidiText(el('voice-clarity-hint'), t.voiceClarityHint);
 
   setBidiText(el('mix-label'), t.mixLabel);
   setBidiText(el('mix-orig'), t.originalPct);
@@ -712,15 +755,47 @@ async function init(): Promise<void> {
 
   for (const [btnId, preset] of [
     ['preset-auto', 'auto'],
+    ['preset-cinema', 'cinema_sfx'],
     ['preset-strong', 'strong'],
     ['preset-gentle', 'gentle'],
-  ] as const) {
+  ] as [string, SmartPresetId][]) {
     el(btnId).addEventListener('click', async () => {
       const r = await sendBg({ type: 'SET_PRESET', preset });
       if (r.state) currentState = r.state;
       render();
     });
   }
+
+  for (const [btnId, strength] of [
+    ['strength-gentle', 'gentle'],
+    ['strength-balanced', 'balanced'],
+    ['strength-ultra', 'ultra'],
+  ] as const) {
+    el(btnId).addEventListener('click', async () => {
+      const r = await sendBg({ type: 'SET_MUSIC_STRENGTH', musicStrength: strength });
+      if (r.state) currentState = r.state;
+      render();
+    });
+  }
+
+  for (const [btnId, mode] of [
+    ['sfx-off', 'off'],
+    ['sfx-standard', 'standard'],
+    ['sfx-extended', 'extended'],
+  ] as const) {
+    el(btnId).addEventListener('click', async () => {
+      const r = await sendBg({ type: 'SET_SFX_MODE', sfxMode: mode });
+      if (r.state) currentState = r.state;
+      render();
+    });
+  }
+
+  el('voice-clarity-btn').addEventListener('click', async () => {
+    if (!currentState) return;
+    const r = await sendBg({ type: 'SET_VOICE_CLARITY', enabled: !currentState.voiceClarity });
+    if (r.state) currentState = r.state;
+    render();
+  });
 
   el('scene-toggle-btn').addEventListener('click', async () => {
     if (!currentState) return;

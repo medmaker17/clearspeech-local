@@ -1,9 +1,15 @@
 //! Shared application control state & telemetry.
 
+use crate::recorder::LiveWavRecorder;
 use crate::runtime::default_guard_for_model;
 use clearspeech_dsp::audio_scene::{AudioSceneState, SceneTelemetry};
-use clearspeech_dsp::ModelId;
+use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
+use clearspeech_dsp::{ModelId, MusicStrength};
 use serde_json::{json, Value};
+use std::sync::Arc;
+
+/// Number of recent hops kept in the lock-free visualizer ring buffer.
+pub const WAVE_HIST_LEN: usize = 96;
 
 /// Shared runtime state exposed over `/api/state` and mutated by `/api/control`, `/api/start`, `/api/stop`.
 #[derive(Debug, Clone)]
@@ -20,6 +26,44 @@ pub struct AppState {
     pub smart_scenes: bool,
     /// Alias kept in sync with `smart_scenes` for backwards compatibility.
     pub clean_speech_guard: bool,
+    /// Coherent residual music suppression strength (`Gentle`, `Balanced`, `Ultra`, `Off`).
+    pub music_strength: MusicStrength,
+    /// Long-duration SFX protection mode (`Off`, `Standard`, `Extended`).
+    pub sfx_mode: SfxProtectionMode,
+    /// Optional +2 dB @ 2.8 kHz Voice Clarity presence boost.
+    pub voice_clarity: bool,
+    /// Live measured music reduction in dB.
+    pub music_reduction_db: f64,
+    /// Output gain trim in dB (`[-6.0, +6.0]`).
+    pub output_gain_db: f32,
+    /// Active Smart Preset identifier (`"auto"`, `"cinema_sfx"`, `"strong"`, `"gentle"`, `"custom"`).
+    pub active_preset: String,
+    /// Active live WAV recorder handle (when recording).
+    pub active_recorder: Option<Arc<LiveWavRecorder>>,
+    /// True while live WAV recording is active.
+    pub recording: bool,
+    /// Live recording duration in seconds.
+    pub recording_secs: f64,
+    /// Path of the last saved live WAV recording.
+    pub last_recording_path: Option<String>,
+    /// Pre-allocated visualizer history: dry RMS.
+    pub dry_rms_hist: [f32; WAVE_HIST_LEN],
+    /// Pre-allocated visualizer history: cleaned output RMS.
+    pub out_rms_hist: [f32; WAVE_HIST_LEN],
+    /// Pre-allocated visualizer history: music reduction in dB.
+    pub red_db_hist: [f32; WAVE_HIST_LEN],
+    /// Pre-allocated visualizer history: SFX restore `[0, 1]`.
+    pub sfx_hist: [f32; WAVE_HIST_LEN],
+    /// Next write index into visualizer ring.
+    pub hist_pos: usize,
+    /// Latest hop input RMS.
+    pub last_in_rms: f32,
+    /// Latest hop output RMS.
+    pub last_out_rms: f32,
+    /// Total processed hops in current session.
+    pub total_hops: u64,
+    /// Total buffer underruns observed.
+    pub underrun_count: u64,
     /// True while a live model switch is in progress.
     pub model_switching: bool,
     /// True if the hyperbolic peak limiter compressed audio in the last hop/window.
@@ -57,6 +101,29 @@ impl AppState {
             wet_mix: 1.0,
             smart_scenes: enabled,
             clean_speech_guard: enabled,
+            music_strength: if enabled {
+                MusicStrength::Balanced
+            } else {
+                MusicStrength::Off
+            },
+            sfx_mode: SfxProtectionMode::Extended,
+            voice_clarity: false,
+            music_reduction_db: 0.0,
+            output_gain_db: 0.0,
+            active_preset: "auto".to_string(),
+            active_recorder: None,
+            recording: false,
+            recording_secs: 0.0,
+            last_recording_path: None,
+            dry_rms_hist: [0.0; WAVE_HIST_LEN],
+            out_rms_hist: [0.0; WAVE_HIST_LEN],
+            red_db_hist: [0.0; WAVE_HIST_LEN],
+            sfx_hist: [0.0; WAVE_HIST_LEN],
+            hist_pos: 0,
+            last_in_rms: 0.0,
+            last_out_rms: 0.0,
+            total_hops: 0,
+            underrun_count: 0,
             model_switching: false,
             peak_limiter_active: false,
             dual_mono_active: false,
@@ -66,6 +133,66 @@ impl AppState {
             latency_ms: model.spec().algorithmic_delay_samples as f64 / 48.0,
             scene_telemetry: None,
             error: String::new(),
+        }
+    }
+
+    /// Pushes one audio hop into the fixed-size visualizer ring buffer (zero allocations).
+    pub fn push_visualizer_hop(&mut self, in_rms: f32, out_rms: f32, red_db: f32, sfx_restore: f32) {
+        let idx = self.hist_pos % WAVE_HIST_LEN;
+        self.dry_rms_hist[idx] = in_rms;
+        self.out_rms_hist[idx] = out_rms;
+        self.red_db_hist[idx] = red_db;
+        self.sfx_hist[idx] = sfx_restore;
+        self.hist_pos = (idx + 1) % WAVE_HIST_LEN;
+        self.last_in_rms = in_rms;
+        self.last_out_rms = out_rms;
+        self.total_hops = self.total_hops.saturating_add(1);
+    }
+
+    /// Applies one of the 4 Smart Presets (`"auto"`, `"cinema_sfx"`, `"strong"`, `"gentle"`).
+    pub fn apply_preset(&mut self, preset: &str) -> bool {
+        match preset {
+            "auto" => {
+                self.smart_scenes = true;
+                self.clean_speech_guard = true;
+                self.wet_mix = 1.0;
+                self.music_strength = MusicStrength::Balanced;
+                self.sfx_mode = SfxProtectionMode::Extended;
+                self.voice_clarity = false;
+                self.active_preset = "auto".to_string();
+                true
+            }
+            "cinema_sfx" => {
+                self.smart_scenes = true;
+                self.clean_speech_guard = true;
+                self.wet_mix = 0.92;
+                self.music_strength = MusicStrength::Balanced;
+                self.sfx_mode = SfxProtectionMode::Extended;
+                self.voice_clarity = true;
+                self.active_preset = "cinema_sfx".to_string();
+                true
+            }
+            "strong" => {
+                self.smart_scenes = false;
+                self.clean_speech_guard = false;
+                self.wet_mix = 1.0;
+                self.music_strength = MusicStrength::Ultra;
+                self.sfx_mode = SfxProtectionMode::Off;
+                self.voice_clarity = true;
+                self.active_preset = "strong".to_string();
+                true
+            }
+            "gentle" => {
+                self.smart_scenes = true;
+                self.clean_speech_guard = true;
+                self.wet_mix = 0.72;
+                self.music_strength = MusicStrength::Gentle;
+                self.sfx_mode = SfxProtectionMode::Standard;
+                self.voice_clarity = false;
+                self.active_preset = "gentle".to_string();
+                true
+            }
+            _ => false,
         }
     }
 
@@ -118,6 +245,9 @@ impl AppState {
                 "sfxRestore": sc.sfx_restore,
                 "speechActivity": sc.speech_activity,
                 "sfxProtectedCount": sc.sfx_protected_count,
+                "sustainedSfx": sc.sustained_sfx,
+                "sfxBed": sc.sfx_bed,
+                "musicReductionDb": sc.music_reduction_db,
                 "contentProfile": sc.content_profile.as_str(),
                 "history": hist,
             })
@@ -141,6 +271,10 @@ impl AppState {
             "wetMix": self.wet_mix,
             "smartScenes": self.smart_scenes,
             "cleanSpeechGuard": self.clean_speech_guard,
+            "musicStrength": self.music_strength.as_str(),
+            "sfxMode": self.sfx_mode.as_str(),
+            "voiceClarity": self.voice_clarity,
+            "musicReductionDb": self.music_reduction_db,
             "activeState": active.as_str(),
             "activeStateAr": active.label_ar(),
             "activeStateEn": active.label_en(),

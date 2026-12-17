@@ -1,25 +1,63 @@
-//! Dual-Engine Cross-Check (`MusicEngine` vs `SfxEngine`) for real-time SFX preservation.
+//! Dual-Engine Cross-Check (`MusicEngine` vs `SfxEngine`) v2.5 for real-time SFX preservation.
 //!
-//! Runs a 512-point Hann-windowed, zero-padded FFT every 10 ms hop on the residual
-//! `r = d - w` to distinguish continuous tonal/periodic music beds from broadband
-//! or impulsive sound effects (claps, impacts, explosions, applause, rain).
+//! Runs a 20 ms causal sliding 960-point Hann-windowed FFT (`50 Hz/bin`) on the residual
+//! `r = d - w` with 5-band Wiener spectral flatness, local-peak autocorrelation, 1.0 s
+//! harmonic music context, sustained SFX integrator, and long-tail decay tracker so both
+//! short transients and long-duration SFX (rain, wind, fire, crowd, thunder) are preserved.
 
 use core::f64::consts::PI;
 
-use crate::fft512::{Fft512, FFT_LEN_512, FREQ_BINS_512};
+use crate::fft960::{Fft960, FFT_LEN_960, FREQ_BINS_960};
 use crate::sanitize::sanitize_f32;
 
-const MAX_HOP: usize = FFT_LEN_512;
-const DEC_CAP: usize = 128;
+const MAX_HOP: usize = 480;
+const DEC_CAP: usize = 240;
+const DEC_HOP_CAP: usize = 128;
 const DUTY_WIN: usize = 80;
-const BINS_END: usize = 128;
+const MUS_WIN: usize = 100;
+const BINS_END: usize = 241;
+const AC_CAP: usize = 96;
+const SFM_BANDS: [(usize, usize); 5] = [(2, 11), (11, 26), (26, 60), (60, 120), (120, 241)];
+
+/// Protection mode for [`SfxArbiter`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SfxProtectionMode {
+    /// Disable SFX restoration (maximizes music suppression).
+    Off,
+    /// Standard transient + moderate broadband SFX protection.
+    Standard,
+    /// Extended protection for long-duration / sustained SFX (rain, wind, ocean, fire, thunder).
+    #[default]
+    Extended,
+}
+
+impl SfxProtectionMode {
+    /// Returns the stable snake_case identifier for JSON/API serialization.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Standard => "standard",
+            Self::Extended => "extended",
+        }
+    }
+
+    /// Parses a protection mode string (`"off"`, `"standard"`, `"extended"`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "off" => Some(Self::Off),
+            "standard" => Some(Self::Standard),
+            "extended" => Some(Self::Extended),
+            _ => None,
+        }
+    }
+}
 
 /// Consensus verdict produced by [`SfxArbiter`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConsensusVerdict {
     /// Music bed dominates or no SFX detected; neural suppression proceeds normally.
     MusicWins,
-    /// Clear broadband or impulsive SFX without dominant music bed; wet signal is restored toward dry.
+    /// Clear broadband, impulsive, or sustained SFX without dominant music bed; restored toward dry.
     SfxVetoRestore,
     /// Simultaneous music bed and strong transient SFX; partial adaptive restoration.
     SfxMusicNegotiating,
@@ -36,9 +74,9 @@ pub struct ArbiterSnapshot {
     pub music_bed: f64,
     /// Narrowband tonal peak ratio in `[0.0, 1.0]`.
     pub tonal: f64,
-    /// Normalized spectral entropy in `[0.0, 1.0]`.
+    /// 5-band energy-weighted Wiener spectral flatness in `[0.0, 1.0]`.
     pub entropy: f64,
-    /// Residual autocorrelation peak in `[0.0, 1.0]`.
+    /// Residual local-peak autocorrelation in `[0.0, 1.0]`.
     pub autocorr: f64,
     /// Residual crest factor.
     pub crest: f64,
@@ -46,6 +84,10 @@ pub struct ArbiterSnapshot {
     pub duty: f64,
     /// Cumulative count of `SfxVetoRestore` rising-edge events.
     pub sfx_protected_count: u64,
+    /// True when sustained/long-tail SFX protection is actively engaged.
+    pub sustained_sfx: bool,
+    /// Sustained SFX bed integrator in `[0.0, 1.0]`.
+    pub sfx_bed: f64,
 }
 
 #[inline]
@@ -77,17 +119,26 @@ fn median_slice(slice: &[f64]) -> f64 {
 pub struct SfxArbiter {
     hop_samples: usize,
     sub_hop_samples: usize,
-    hann: [f32; MAX_HOP],
-    r_buf: [f32; MAX_HOP],
-    fft_in: [f32; FFT_LEN_512],
-    spec_ri: [f32; FREQ_BINS_512 * 2],
-    power: [f64; BINS_END],
-    prev_mag: [f64; BINS_END],
-    has_prev_mag: bool,
-    fft: Fft512,
+    restore_attack_step: f64,
+    restore_release_step: f64,
+    mode: SfxProtectionMode,
 
-    r_dec_buf: [f32; DEC_CAP],
-    dec_len: usize,
+    hann960: Box<[f32]>,
+    r_hop: Box<[f32]>,
+    r_buf_960: Box<[f32]>,
+    fft_in: Box<[f32]>,
+    spec_ri: Box<[f32]>,
+    power: Box<[f64]>,
+    prev_mag: Box<[f64]>,
+    has_prev_mag: bool,
+    fft: Fft960,
+
+    dec_hop_buf: Box<[f32]>,
+    r_dec_buf: Box<[f32]>,
+    ac_vals: [f64; AC_CAP],
+    ac_lags: [usize; AC_CAP],
+    dec_hop_len: usize,
+    dec_fill: usize,
 
     sample_count: usize,
     sum_d_sq: f64,
@@ -105,20 +156,31 @@ pub struct SfxArbiter {
     duty_idx: usize,
     duty_fill: usize,
     duty_sum: usize,
-    burst_hops: usize,
+
+    mus_ring: [u8; MUS_WIN],
+    mus_idx: usize,
+    mus_fill: usize,
+    mus_sum: usize,
 
     er_bg_ema: f64,
     ac_ema: f64,
-    ent_ema: f64,
+    flat_ema: f64,
     tonal_ema: f64,
 
     music_bed: f64,
+    sfx_bed: f64,
+    sustained_streak: usize,
+    tail_hold_hops: usize,
+    prev_er: f64,
+    sustained_sfx: bool,
+
     sfx_restore: f64,
+    sfx_restore_target: f64,
     verdict: ConsensusVerdict,
     sfx_protected_count: u64,
 
     last_tonal: f64,
-    last_ent: f64,
+    last_flat: f64,
     last_ac: f64,
     last_crest: f64,
     last_duty: f64,
@@ -128,9 +190,12 @@ impl core::fmt::Debug for SfxArbiter {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("SfxArbiter")
             .field("hop_samples", &self.hop_samples)
+            .field("mode", &self.mode)
             .field("verdict", &self.verdict)
             .field("sfx_restore", &self.sfx_restore)
             .field("music_bed", &self.music_bed)
+            .field("sfx_bed", &self.sfx_bed)
+            .field("sustained_sfx", &self.sustained_sfx)
             .field("sfx_protected_count", &self.sfx_protected_count)
             .finish()
     }
@@ -141,16 +206,24 @@ impl Clone for SfxArbiter {
         Self {
             hop_samples: self.hop_samples,
             sub_hop_samples: self.sub_hop_samples,
-            hann: self.hann,
-            r_buf: self.r_buf,
-            fft_in: self.fft_in,
-            spec_ri: self.spec_ri,
-            power: self.power,
-            prev_mag: self.prev_mag,
+            restore_attack_step: self.restore_attack_step,
+            restore_release_step: self.restore_release_step,
+            mode: self.mode,
+            hann960: self.hann960.clone(),
+            r_hop: self.r_hop.clone(),
+            r_buf_960: self.r_buf_960.clone(),
+            fft_in: self.fft_in.clone(),
+            spec_ri: self.spec_ri.clone(),
+            power: self.power.clone(),
+            prev_mag: self.prev_mag.clone(),
             has_prev_mag: self.has_prev_mag,
-            fft: Fft512::new(),
-            r_dec_buf: self.r_dec_buf,
-            dec_len: self.dec_len,
+            fft: Fft960::new(),
+            dec_hop_buf: self.dec_hop_buf.clone(),
+            r_dec_buf: self.r_dec_buf.clone(),
+            ac_vals: self.ac_vals,
+            ac_lags: self.ac_lags,
+            dec_hop_len: self.dec_hop_len,
+            dec_fill: self.dec_fill,
             sample_count: self.sample_count,
             sum_d_sq: self.sum_d_sq,
             sum_r_sq: self.sum_r_sq,
@@ -165,17 +238,26 @@ impl Clone for SfxArbiter {
             duty_idx: self.duty_idx,
             duty_fill: self.duty_fill,
             duty_sum: self.duty_sum,
-            burst_hops: self.burst_hops,
+            mus_ring: self.mus_ring,
+            mus_idx: self.mus_idx,
+            mus_fill: self.mus_fill,
+            mus_sum: self.mus_sum,
             er_bg_ema: self.er_bg_ema,
             ac_ema: self.ac_ema,
-            ent_ema: self.ent_ema,
+            flat_ema: self.flat_ema,
             tonal_ema: self.tonal_ema,
             music_bed: self.music_bed,
+            sfx_bed: self.sfx_bed,
+            sustained_streak: self.sustained_streak,
+            tail_hold_hops: self.tail_hold_hops,
+            prev_er: self.prev_er,
+            sustained_sfx: self.sustained_sfx,
             sfx_restore: self.sfx_restore,
+            sfx_restore_target: self.sfx_restore_target,
             verdict: self.verdict,
             sfx_protected_count: self.sfx_protected_count,
             last_tonal: self.last_tonal,
-            last_ent: self.last_ent,
+            last_flat: self.last_flat,
             last_ac: self.last_ac,
             last_crest: self.last_crest,
             last_duty: self.last_duty,
@@ -189,23 +271,33 @@ impl SfxArbiter {
         let sr = sample_rate.max(8_000);
         let hop_samples = (((sr as f64) * 0.01).round() as usize).clamp(128, MAX_HOP);
         let sub_hop_samples = (hop_samples / 4).max(32);
-        let mut hann = [0.0_f32; MAX_HOP];
-        for (i, slot) in hann.iter_mut().take(hop_samples).enumerate() {
-            *slot = (0.5 - 0.5 * ((2.0 * PI * i as f64) / hop_samples as f64).cos()) as f32;
+        let restore_attack_step = 1.0 / ((sr as f64 * 0.002).round().max(32.0));
+        let restore_release_step = 1.0 / ((sr as f64 * 0.020).round().max(128.0));
+        let mut hann960 = vec![0.0_f32; FFT_LEN_960].into_boxed_slice();
+        for (i, slot) in hann960.iter_mut().enumerate() {
+            *slot = (0.5 - 0.5 * ((2.0 * PI * i as f64) / FFT_LEN_960 as f64).cos()) as f32;
         }
         Self {
             hop_samples,
             sub_hop_samples,
-            hann,
-            r_buf: [0.0; MAX_HOP],
-            fft_in: [0.0; FFT_LEN_512],
-            spec_ri: [0.0; FREQ_BINS_512 * 2],
-            power: [0.0; BINS_END],
-            prev_mag: [0.0; BINS_END],
+            restore_attack_step,
+            restore_release_step,
+            mode: SfxProtectionMode::Extended,
+            hann960,
+            r_hop: vec![0.0_f32; MAX_HOP].into_boxed_slice(),
+            r_buf_960: vec![0.0_f32; FFT_LEN_960].into_boxed_slice(),
+            fft_in: vec![0.0_f32; FFT_LEN_960].into_boxed_slice(),
+            spec_ri: vec![0.0_f32; FREQ_BINS_960 * 2].into_boxed_slice(),
+            power: vec![0.0_f64; BINS_END].into_boxed_slice(),
+            prev_mag: vec![0.0_f64; BINS_END].into_boxed_slice(),
             has_prev_mag: false,
-            fft: Fft512::new(),
-            r_dec_buf: [0.0; DEC_CAP],
-            dec_len: 0,
+            fft: Fft960::new(),
+            dec_hop_buf: vec![0.0_f32; DEC_HOP_CAP].into_boxed_slice(),
+            r_dec_buf: vec![0.0_f32; DEC_CAP].into_boxed_slice(),
+            ac_vals: [0.0; AC_CAP],
+            ac_lags: [0; AC_CAP],
+            dec_hop_len: 0,
+            dec_fill: 0,
             sample_count: 0,
             sum_d_sq: 0.0,
             sum_r_sq: 0.0,
@@ -220,33 +312,65 @@ impl SfxArbiter {
             duty_idx: 0,
             duty_fill: 0,
             duty_sum: 0,
-            burst_hops: 0,
+            mus_ring: [0; MUS_WIN],
+            mus_idx: 0,
+            mus_fill: 0,
+            mus_sum: 0,
             er_bg_ema: 0.004,
             ac_ema: 0.0,
-            ent_ema: 0.5,
+            flat_ema: 0.5,
             tonal_ema: 0.0,
             music_bed: 0.0,
+            sfx_bed: 0.0,
+            sustained_streak: 0,
+            tail_hold_hops: 0,
+            prev_er: 0.0,
+            sustained_sfx: false,
             sfx_restore: 0.0,
+            sfx_restore_target: 0.0,
             verdict: ConsensusVerdict::MusicWins,
             sfx_protected_count: 0,
             last_tonal: 0.0,
-            last_ent: 0.0,
+            last_flat: 0.0,
             last_ac: 0.0,
             last_crest: 0.0,
             last_duty: 0.0,
         }
     }
 
+    /// Sets the SFX protection mode (`Off`, `Standard`, or `Extended`).
+    pub fn set_mode(&mut self, mode: SfxProtectionMode) {
+        self.mode = mode;
+        if mode == SfxProtectionMode::Off {
+            self.sfx_restore = 0.0;
+            self.sfx_restore_target = 0.0;
+            self.sfx_bed = 0.0;
+            self.sustained_streak = 0;
+            self.tail_hold_hops = 0;
+            self.sustained_sfx = false;
+            self.verdict = ConsensusVerdict::MusicWins;
+        }
+    }
+
+    /// Returns the active [`SfxProtectionMode`].
+    #[inline]
+    pub fn mode(&self) -> SfxProtectionMode {
+        self.mode
+    }
+
     /// Resets all internal buffers, EMAs, and counters.
     pub fn reset(&mut self) {
-        self.r_buf.fill(0.0);
+        self.r_hop.fill(0.0);
+        self.r_buf_960.fill(0.0);
         self.fft_in.fill(0.0);
         self.spec_ri.fill(0.0);
         self.power.fill(0.0);
         self.prev_mag.fill(0.0);
         self.has_prev_mag = false;
+        self.dec_hop_buf.fill(0.0);
         self.r_dec_buf.fill(0.0);
-        self.dec_len = 0;
+        self.dec_hop_len = 0;
+        self.dec_fill = 0;
         self.sample_count = 0;
         self.sum_d_sq = 0.0;
         self.sum_r_sq = 0.0;
@@ -261,17 +385,26 @@ impl SfxArbiter {
         self.duty_idx = 0;
         self.duty_fill = 0;
         self.duty_sum = 0;
-        self.burst_hops = 0;
+        self.mus_ring.fill(0);
+        self.mus_idx = 0;
+        self.mus_fill = 0;
+        self.mus_sum = 0;
         self.er_bg_ema = 0.004;
         self.ac_ema = 0.0;
-        self.ent_ema = 0.5;
+        self.flat_ema = 0.5;
         self.tonal_ema = 0.0;
         self.music_bed = 0.0;
+        self.sfx_bed = 0.0;
+        self.sustained_streak = 0;
+        self.tail_hold_hops = 0;
+        self.prev_er = 0.0;
+        self.sustained_sfx = false;
         self.sfx_restore = 0.0;
+        self.sfx_restore_target = 0.0;
         self.verdict = ConsensusVerdict::MusicWins;
         self.sfx_protected_count = 0;
         self.last_tonal = 0.0;
-        self.last_ent = 0.0;
+        self.last_flat = 0.0;
         self.last_ac = 0.0;
         self.last_crest = 0.0;
         self.last_duty = 0.0;
@@ -301,6 +434,18 @@ impl SfxArbiter {
         self.sfx_protected_count
     }
 
+    /// Returns `true` when sustained or long-tail SFX protection is active.
+    #[inline]
+    pub fn is_sustained_sfx(&self) -> bool {
+        self.sustained_sfx
+    }
+
+    /// Returns the sustained SFX bed confidence in `[0.0, 1.0]`.
+    #[inline]
+    pub fn sfx_bed(&self) -> f64 {
+        self.sfx_bed
+    }
+
     /// Returns a diagnostic snapshot of the arbiter.
     pub fn snapshot(&self) -> ArbiterSnapshot {
         ArbiterSnapshot {
@@ -308,12 +453,33 @@ impl SfxArbiter {
             sfx_restore: self.sfx_restore,
             music_bed: self.music_bed,
             tonal: self.last_tonal,
-            entropy: self.last_ent,
+            entropy: self.last_flat,
             autocorr: self.last_ac,
             crest: self.last_crest,
             duty: self.last_duty,
             sfx_protected_count: self.sfx_protected_count,
+            sustained_sfx: self.sustained_sfx,
+            sfx_bed: self.sfx_bed,
         }
+    }
+
+    #[inline]
+    fn mus_ctx(&self) -> f64 {
+        (self.mus_sum as f64) / (self.mus_fill.max(20) as f64)
+    }
+
+    #[inline]
+    fn push_mus(&mut self, bit: u8) {
+        if self.mus_fill == MUS_WIN {
+            self.mus_sum = self
+                .mus_sum
+                .saturating_sub(self.mus_ring[self.mus_idx] as usize);
+        } else {
+            self.mus_fill += 1;
+        }
+        self.mus_ring[self.mus_idx] = bit;
+        self.mus_sum += bit as usize;
+        self.mus_idx = (self.mus_idx + 1) % MUS_WIN;
     }
 
     /// Advances the arbiter by one stereo sample `(d_l, d_r)` vs neural `(w_l, w_r)`.
@@ -342,11 +508,11 @@ impl SfxArbiter {
         }
 
         if self.sample_count < self.hop_samples {
-            self.r_buf[self.sample_count] = r_mono as f32;
+            self.r_hop[self.sample_count] = r_mono as f32;
         }
-        if self.sample_count.is_multiple_of(4) && self.dec_len < DEC_CAP {
-            self.r_dec_buf[self.dec_len] = r_mono as f32;
-            self.dec_len += 1;
+        if self.sample_count.is_multiple_of(4) && self.dec_hop_len < DEC_HOP_CAP {
+            self.dec_hop_buf[self.dec_hop_len] = r_mono as f32;
+            self.dec_hop_len += 1;
         }
 
         self.sub_count += 1;
@@ -362,14 +528,16 @@ impl SfxArbiter {
             self.sub_max_abs_r = 0.0;
             self.sub_count = 0;
 
-            if self.warmup_hops >= 3
+            let m_ctx = self.mus_ctx();
+            if self.mode != SfxProtectionMode::Off
+                && self.warmup_hops >= 3
                 && s_er >= 0.0055
                 && s_rf >= 0.24
                 && s_crest >= 2.35
                 && s_jump >= 2.1
             {
-                if self.music_bed < 0.55 {
-                    self.sfx_restore = self.sfx_restore.max(0.92);
+                if self.music_bed < 0.55 && m_ctx < 0.26 {
+                    self.sfx_restore_target = self.sfx_restore_target.max(0.92);
                     self.sfx_hold_sub = 2;
                     if self.verdict != ConsensusVerdict::SfxVetoRestore {
                         self.sfx_protected_count = self.sfx_protected_count.saturating_add(1);
@@ -377,7 +545,7 @@ impl SfxArbiter {
                     self.verdict = ConsensusVerdict::SfxVetoRestore;
                 } else if s_crest >= 2.75 && s_jump >= 2.4 {
                     let excess = ((s_er - self.er_bg_ema) / (s_er + 1e-6)).clamp(0.0, 0.90);
-                    self.sfx_restore = self.sfx_restore.max(excess);
+                    self.sfx_restore_target = self.sfx_restore_target.max(excess);
                     self.sfx_hold_sub = 2;
                     self.verdict = ConsensusVerdict::SfxMusicNegotiating;
                 }
@@ -385,44 +553,85 @@ impl SfxArbiter {
         }
 
         self.sample_count += 1;
-        if self.sample_count >= self.hop_samples {
+        let hop_done = if self.sample_count >= self.hop_samples {
             self.evaluate_hop();
             true
         } else {
             false
+        };
+
+        if self.mode == SfxProtectionMode::Off {
+            self.sfx_restore = 0.0;
+        } else if self.sfx_restore < self.sfx_restore_target {
+            self.sfx_restore = self
+                .sfx_restore_target
+                .min(self.sfx_restore + self.restore_attack_step);
+        } else if self.sfx_restore > self.sfx_restore_target {
+            self.sfx_restore = self
+                .sfx_restore_target
+                .max(self.sfx_restore - self.restore_release_step);
         }
+        hop_done
     }
 
-    fn residual_autocorr(&self, len: usize) -> f64 {
-        if len < 30 {
+    fn local_peak_autocorr(&mut self) -> f64 {
+        let len = self.dec_fill;
+        if len < 48 {
             return 0.0;
         }
-        let max_lag = 96.min(len.saturating_sub(16));
-        if max_lag <= 12 {
+        let max_lag = 168.min(len.saturating_sub(24));
+        if max_lag <= 14 {
             return 0.0;
         }
-        let mut best_ac = 0.0_f64;
-        let mut lag = 12_usize;
-        while lag < max_lag {
+        let start_off = DEC_CAP - len;
+        let mut count = 0usize;
+        let mut lag = 6usize;
+        while lag < max_lag && count < AC_CAP {
             let valid = len - lag;
             let mut num = 0.0_f64;
             let mut e1 = 0.0_f64;
             let mut e2 = 0.0_f64;
             for i in 0..valid {
-                let a = self.r_dec_buf[i + lag] as f64;
-                let b = self.r_dec_buf[i] as f64;
+                let a = self.r_dec_buf[start_off + i + lag] as f64;
+                let b = self.r_dec_buf[start_off + i] as f64;
                 num += a * b;
                 e1 += a * a;
                 e2 += b * b;
             }
             let den = (e1 * e2).sqrt() + 1e-12;
-            let ac = (num / den).clamp(0.0, 1.0);
-            if ac > best_ac {
-                best_ac = ac;
-            }
+            self.ac_vals[count] = num / den;
+            self.ac_lags[count] = lag;
+            count += 1;
             lag += 2;
         }
-        best_ac
+        if count < 3 {
+            return 0.0;
+        }
+
+        let mut start_idx = None;
+        for i in 1..(count - 1) {
+            let v = self.ac_vals[i];
+            if v <= 0.0 || (v <= self.ac_vals[i - 1] && v < self.ac_vals[i + 1]) {
+                start_idx = Some(i);
+                break;
+            }
+        }
+        let Some(s_idx) = start_idx else {
+            return 0.0;
+        };
+
+        let mut best = 0.0_f64;
+        for i in (s_idx + 1)..(count - 1) {
+            let v = self.ac_vals[i];
+            if self.ac_lags[i] >= 12
+                && v >= self.ac_vals[i - 1]
+                && v >= self.ac_vals[i + 1]
+                && v > best
+            {
+                best = v;
+            }
+        }
+        best.clamp(0.0, 1.0)
     }
 
     fn evaluate_hop(&mut self) {
@@ -431,13 +640,24 @@ impl SfxArbiter {
         let er = (self.sum_r_sq / (n as f64) + 1e-12).sqrt();
         let rf = er / (ex + 1e-5);
         let crest = self.max_abs_r / (er + 1e-6);
+        let hop_len = self.hop_samples.min(n);
+        let dec_new_len = self.dec_hop_len;
 
         self.sum_d_sq = 0.0;
         self.sum_r_sq = 0.0;
         self.max_abs_r = 0.0;
         self.sample_count = 0;
-        let dec_len = self.dec_len;
-        self.dec_len = 0;
+        self.dec_hop_len = 0;
+
+        if hop_len > 0 {
+            self.r_buf_960.copy_within(hop_len..FFT_LEN_960, 0);
+            self.r_buf_960[FFT_LEN_960 - hop_len..].copy_from_slice(&self.r_hop[..hop_len]);
+        }
+        if dec_new_len > 0 {
+            self.r_dec_buf.copy_within(dec_new_len..DEC_CAP, 0);
+            self.r_dec_buf[DEC_CAP - dec_new_len..].copy_from_slice(&self.dec_hop_buf[..dec_new_len]);
+            self.dec_fill = (self.dec_fill + dec_new_len).min(DEC_CAP);
+        }
 
         let is_sig = er >= 0.0055 && rf >= 0.24;
         let sig_bit = u8::from(is_sig);
@@ -453,12 +673,6 @@ impl SfxArbiter {
         self.duty_idx = (self.duty_idx + 1) % DUTY_WIN;
         let duty = (self.duty_sum as f64) / (self.duty_fill.max(1) as f64);
 
-        if is_sig {
-            self.burst_hops = self.burst_hops.saturating_add(1);
-        } else {
-            self.burst_hops = 0;
-        }
-
         let jump = er / (self.er_bg_ema + 0.005);
         if jump < 1.8 {
             self.er_bg_ema = 0.90 * self.er_bg_ema + 0.10 * er;
@@ -469,49 +683,63 @@ impl SfxArbiter {
         if ex <= 1e-4 || er < 0.003 {
             if ex <= 1e-4 {
                 self.warmup_hops = 0;
+                self.push_mus(0);
             }
             self.music_bed = (self.music_bed - 0.03).max(0.0);
+            self.sfx_bed = (self.sfx_bed - 0.06).max(0.0);
+            self.sustained_streak = 0;
+            self.tail_hold_hops = self.tail_hold_hops.saturating_sub(2);
             self.ac_ema *= 0.93;
             self.tonal_ema *= 0.93;
             self.has_prev_mag = false;
             self.verdict = ConsensusVerdict::MusicWins;
+            self.sustained_sfx = false;
             if self.sfx_hold_sub > 0 {
                 self.sfx_hold_sub -= 1;
             } else {
-                self.sfx_restore = (self.sfx_restore - 0.30).max(0.0);
+                self.sfx_restore_target = 0.0;
             }
             self.last_tonal = 0.0;
-            self.last_ent = 0.0;
+            self.last_flat = 0.0;
             self.last_ac = 0.0;
             self.last_crest = crest;
             self.last_duty = duty;
+            self.prev_er = er;
             return;
         }
 
-        for i in 0..self.hop_samples {
-            self.fft_in[i] = self.r_buf[i] * self.hann[i];
+        for i in 0..FFT_LEN_960 {
+            self.fft_in[i] = self.r_buf_960[i] * self.hann960[i];
         }
-        for slot in self.fft_in[self.hop_samples..FFT_LEN_512].iter_mut() {
-            *slot = 0.0;
-        }
-        self.fft.rfft(&self.fft_in, &mut self.spec_ri);
+        let fft_in_arr: &[f32; FFT_LEN_960] = self
+            .fft_in
+            .as_ref()
+            .try_into()
+            .unwrap_or(&[0.0; FFT_LEN_960]);
+        let spec_out_arr: &mut [f32; FREQ_BINS_960 * 2] = match self.spec_ri.as_mut().try_into() {
+            Ok(a) => a,
+            Err(_) => return,
+        };
+        self.fft.rfft(fft_in_arr, spec_out_arr);
 
         let mut tot_e = 0.0_f64;
-        self.power[0] = (self.spec_ri[0] as f64).powi(2) + (self.spec_ri[1] as f64).powi(2) + 1e-12;
-        for k in 1..BINS_END {
+        for k in 0..BINS_END {
             let re = self.spec_ri[k * 2] as f64;
             let im = self.spec_ri[k * 2 + 1] as f64;
             let pk = re * re + im * im + 1e-12;
             self.power[k] = pk;
-            tot_e += pk;
+            if k >= 2 {
+                tot_e += pk;
+            }
         }
+        tot_e += 1e-12;
 
         let mut flux_num = 0.0_f64;
         let mut mag_sum = 0.0_f64;
         let mut dot_p = 0.0_f64;
         let mut norm_cur = 0.0_f64;
         let mut norm_prev = 0.0_f64;
-        for k in 1..BINS_END {
+        for k in 2..BINS_END {
             let m = self.power[k].sqrt();
             mag_sum += m;
             norm_cur += m * m;
@@ -537,99 +765,197 @@ impl SfxArbiter {
         };
         self.has_prev_mag = true;
 
+        let mut w_sfm = 0.0_f64;
+        let mut w_sum = 0.0_f64;
+        for &(lo, hi) in &SFM_BANDS {
+            let mut be = 0.0_f64;
+            let mut log_sum = 0.0_f64;
+            for k in lo..hi {
+                let pk = self.power[k];
+                be += pk;
+                log_sum += (pk + 1e-18).ln();
+            }
+            if be > 1e-12 {
+                let cnt = (hi - lo) as f64;
+                let gm = (log_sum / cnt).exp();
+                let am = be / cnt + 1e-18;
+                w_sfm += be * (gm / am).min(1.0);
+                w_sum += be;
+            }
+        }
+        let inband_flat = (w_sfm / (w_sum + 1e-18)).clamp(0.0, 1.0);
+
         let mut tonal_e = 0.0_f64;
-        for k in 1..126 {
+        for k in 3..=238 {
             let pk = self.power[k];
             if pk >= self.power[k - 1] && pk >= self.power[k + 1] && pk > 0.008 * tot_e {
-                let left_start = k.saturating_sub(5);
-                let left_med = if k > 1 {
-                    median_slice(&self.power[left_start..k - 1])
-                } else {
-                    0.0
-                };
-                let right_end = 127.min(k + 6);
-                let right_med = if k + 2 < right_end {
-                    median_slice(&self.power[k + 2..right_end])
-                } else {
-                    0.0
-                };
-                if pk > 5.0 * left_med.max(right_med) {
+                let left_start = k.saturating_sub(6).max(1);
+                let left_med = median_slice(&self.power[left_start..k - 1]);
+                let right_end = 241.min(k + 7);
+                let right_med = median_slice(&self.power[k + 2..right_end]);
+                if pk > 5.5 * left_med.max(right_med) {
                     tonal_e += self.power[k - 1] + pk + self.power[k + 1];
                 }
             }
         }
-        let tonal = (tonal_e / (tot_e + 1e-12)).clamp(0.0, 1.0);
+        let tonal = (tonal_e / tot_e).clamp(0.0, 1.0);
 
-        let mut ent_sum = 0.0_f64;
-        for &pk in self.power.iter().take(BINS_END).skip(1) {
-            let q = pk / (tot_e + 1e-12);
-            ent_sum -= q * (q + 1e-12).ln();
-        }
-        let ent = (ent_sum / 127.0_f64.ln()).clamp(0.0, 1.0);
-        let ac_r = self.residual_autocorr(dec_len);
+        let ac_r = self.local_peak_autocorr();
 
         self.ac_ema = 0.80 * self.ac_ema + 0.20 * ac_r;
-        self.ent_ema = 0.80 * self.ent_ema + 0.20 * ent;
+        self.flat_ema = 0.80 * self.flat_ema + 0.20 * inband_flat;
         self.tonal_ema = 0.80 * self.tonal_ema + 0.20 * tonal;
 
         self.last_tonal = tonal;
-        self.last_ent = ent;
+        self.last_flat = inband_flat;
         self.last_ac = ac_r;
         self.last_crest = crest;
         self.last_duty = duty;
         self.warmup_hops = (self.warmup_hops + 1).min(10);
 
         let music_frame = is_sig
-            && rf >= 0.35
-            && ((ac_r >= 0.56 && ent <= 0.53 && crest < 3.1)
-                || (tonal >= 0.22 && ent <= 0.56)
-                || (self.ac_ema >= 0.62 && self.ent_ema <= 0.50 && duty > 0.55));
+            && rf >= 0.32
+            && (self.duty_fill < 25 || duty >= 0.22)
+            && ((tonal >= 0.24 && inband_flat < 0.39)
+                || (ac_r >= 0.56 && inband_flat < 0.39 && crest < 3.2)
+                || (ac_r >= 0.50 && tonal >= 0.16 && inband_flat < 0.42)
+                || (self.ac_ema >= 0.56
+                    && self.flat_ema < 0.39
+                    && duty > 0.45
+                    && crest < 2.5
+                    && jump < 1.8));
+
+        if is_sig {
+            self.push_mus(u8::from(music_frame));
+        }
+        let m_ctx = self.mus_ctx();
 
         if music_frame {
-            let step = if ac_r >= 0.65 || tonal >= 0.32 {
-                0.16
+            let step = if tonal >= 0.32 || ac_r >= 0.64 {
+                0.18
             } else {
-                0.08
+                0.10
             };
             self.music_bed = (self.music_bed + step).min(1.0);
+        } else if m_ctx >= 0.26 {
+            self.music_bed = (self.music_bed - 0.015).max(0.65);
         } else {
-            self.music_bed = (self.music_bed - 0.08).max(0.0);
+            self.music_bed = (self.music_bed - 0.07).max(0.0);
         }
 
+        if self.mode == SfxProtectionMode::Off {
+            self.sfx_bed = 0.0;
+            self.sustained_streak = 0;
+            self.tail_hold_hops = 0;
+            self.sustained_sfx = false;
+            self.sfx_hold_sub = 0;
+            self.sfx_restore_target = 0.0;
+            self.verdict = ConsensusVerdict::MusicWins;
+            self.prev_er = er;
+            return;
+        }
+
+        let music_context_locked = self.music_bed >= 0.55 || m_ctx >= 0.26;
+        let flat_thr = if self.mode == SfxProtectionMode::Extended {
+            0.40
+        } else {
+            0.44
+        };
+
         let broadband_sfx = is_sig
-            && ((ent >= 0.52 && ac_r <= 0.50 && tonal < 0.22)
-                || (ent >= 0.63 && tonal < 0.25));
-        let isolated_resonant_transient =
+            && self.warmup_hops >= 2
+            && ((inband_flat >= flat_thr && ac_r < 0.52 && tonal < 0.24)
+                || (inband_flat >= flat_thr + 0.09 && tonal < 0.30));
+        let isolated_resonant =
             self.duty_fill >= 25 && duty < 0.22 && crest >= 2.35 && jump >= 2.0;
+        let non_music_onset = crest >= 2.35 || (inband_flat >= flat_thr && ac_r < 0.52);
         let transient_sfx = is_sig
+            && self.warmup_hops >= 2
             && (jump >= 1.80 || crest >= 2.35 || flux >= 0.36)
-            && ((tonal < 0.28 || spec_corr < 0.68) || isolated_resonant_transient)
-            && (!music_frame || isolated_resonant_transient);
-        let unsteady_nonmusic = is_sig
+            && ((tonal < 0.28 || spec_corr < 0.68) || isolated_resonant)
+            && (non_music_onset || isolated_resonant)
+            && (!music_frame || isolated_resonant);
+
+        let sustained_frame = is_sig
             && !music_frame
-            && duty < 0.65
-            && self.tonal_ema < 0.18
-            && self.ac_ema < 0.54
-            && ent >= 0.45;
+            && !music_context_locked
+            && self.warmup_hops >= 3
+            && (broadband_sfx
+                || (inband_flat >= flat_thr - 0.03
+                    && self.flat_ema >= flat_thr
+                    && self.tonal_ema < 0.18
+                    && self.ac_ema < 0.50));
+
+        if sustained_frame {
+            self.sustained_streak = (self.sustained_streak + 1).min(50);
+            if self.sustained_streak >= 2 {
+                self.sfx_bed = (self.sfx_bed + 0.18).min(1.0);
+            }
+        } else if music_frame || music_context_locked {
+            self.sustained_streak = 0;
+            self.sfx_bed = (self.sfx_bed - 0.28).max(0.0);
+        } else {
+            self.sustained_streak = 0;
+            self.sfx_bed = (self.sfx_bed - 0.04).max(0.0);
+        }
+
+        let max_tail = if self.mode == SfxProtectionMode::Extended {
+            140
+        } else {
+            70
+        };
+        if transient_sfx && !music_context_locked {
+            self.tail_hold_hops = self.tail_hold_hops.max(max_tail);
+        } else if self.tail_hold_hops > 0 {
+            if music_frame || music_context_locked {
+                self.tail_hold_hops = 0;
+            } else if is_sig && (inband_flat >= 0.34 || er <= self.prev_er * 1.18) {
+                if self.mode == SfxProtectionMode::Extended && inband_flat >= 0.36 && ac_r < 0.52 {
+                    self.tail_hold_hops = (self.tail_hold_hops - 1).max(25);
+                } else {
+                    self.tail_hold_hops -= 1;
+                }
+            } else {
+                self.tail_hold_hops = self.tail_hold_hops.saturating_sub(3);
+            }
+        }
+
+        let sustained_thr = if self.mode == SfxProtectionMode::Extended {
+            0.30
+        } else {
+            0.45
+        };
+        let sustained_active =
+            self.sfx_bed >= sustained_thr && !music_context_locked && !music_frame && is_sig;
+        let tail_active = self.tail_hold_hops > 0
+            && !music_context_locked
+            && !music_frame
+            && er >= 0.0038
+            && rf >= 0.22;
 
         let prev_verdict = self.verdict;
-        let (next_verdict, target_restore) = if (broadband_sfx || transient_sfx || unsteady_nonmusic)
-            && ((self.music_bed < 0.55 && !music_frame)
-                || (self.music_bed < 0.75 && isolated_resonant_transient))
+        let mut next_verdict = ConsensusVerdict::MusicWins;
+        let mut target_restore = 0.0;
+        self.sustained_sfx = false;
+
+        if (sustained_active || tail_active || broadband_sfx || transient_sfx)
+            && ((!music_context_locked && !music_frame)
+                || (self.music_bed < 0.75 && isolated_resonant))
         {
-            (ConsensusVerdict::SfxVetoRestore, 0.94)
+            next_verdict = ConsensusVerdict::SfxVetoRestore;
+            target_restore = 0.94;
+            if sustained_active || tail_active {
+                self.sustained_sfx = true;
+            }
         } else if music_frame {
             self.sfx_hold_sub = 0;
-            (ConsensusVerdict::MusicWins, 0.0)
-        } else if self.music_bed >= 0.55
+        } else if music_context_locked
             && ((broadband_sfx && crest >= 2.65 && jump >= 2.0)
                 || (jump >= 2.25 && (crest >= 2.75 || flux >= 0.42)))
         {
-            let r = ((er - self.er_bg_ema) / (er + 1e-6)).clamp(0.0, 0.90);
-            (ConsensusVerdict::SfxMusicNegotiating, r)
-        } else {
-            (ConsensusVerdict::MusicWins, 0.0)
-        };
+            next_verdict = ConsensusVerdict::SfxMusicNegotiating;
+            target_restore = ((er - self.er_bg_ema) / (er + 1e-6)).clamp(0.0, 0.90);
+        }
 
         if next_verdict == ConsensusVerdict::SfxVetoRestore
             && prev_verdict != ConsensusVerdict::SfxVetoRestore
@@ -638,12 +964,13 @@ impl SfxArbiter {
         }
         self.verdict = next_verdict;
 
-        if target_restore > self.sfx_restore {
-            self.sfx_restore = target_restore.min(self.sfx_restore + 0.85);
+        if target_restore > self.sfx_restore_target {
+            self.sfx_restore_target = target_restore;
         } else if self.sfx_hold_sub > 0 {
             self.sfx_hold_sub -= 1;
         } else {
-            self.sfx_restore = target_restore.max(self.sfx_restore - 0.32);
+            self.sfx_restore_target = target_restore;
         }
+        self.prev_er = er;
     }
 }

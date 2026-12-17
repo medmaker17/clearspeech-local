@@ -1,4 +1,5 @@
 import * as ort from 'onnxruntime-web';
+import { getMusicPostFilterParams, type MusicStrength } from '../../dsp/audio-options';
 import { createVorbisWindow, FFT_LEN_960, Fft960, FREQ_BINS_960 } from '../../dsp/fft960';
 import { extractDpdfNetMetaFromOnnx, type DpdfNetMeta } from '../../dsp/onnx-meta';
 import { DualMonoTracker } from '../../dsp/dual-mono';
@@ -8,18 +9,26 @@ export type { DpdfNetMeta };
 export type DpdfNetVariant = 'dpdfnet_hr' | 'dpdfnet8_hr';
 
 const AGC_TARGET_RMS = 0.09;
-const AGC_ACTIVATE_ENV = 0.05;
+const AGC_KNEE_HIGH = 0.06;
+const AGC_KNEE_LOW = 0.035;
 const AGC_MIN_ENV = 0.012;
 const AGC_MAX_GAIN = 6.0;
 const AGC_DELAY_HOPS = 5; // Matches algorithmicDelaySamples = 2400 (5 * 480)
+const SPEC_RING_LEN = 4;
+const SPEC_STRIDE = FREQ_BINS_960 * 2;
 
 class DpdfChannelState {
   state: Float32Array;
   inBuf = new Float32Array(FFT_LEN_960);
   outBuf = new Float32Array(FFT_LEN_960);
+  specRing = new Float32Array(SPEC_RING_LEN * SPEC_STRIDE);
+  specRingPos = 0;
+  framesProcessed = 0;
+  pfFrameEma = 0.0;
   agcEnv = AGC_TARGET_RMS;
   gainRing = new Float32Array(AGC_DELAY_HOPS).fill(1.0);
   gainRingPos = 0;
+  prevInGain = 1.0;
   prevInvGain = 1.0;
   quietHops = 0;
 
@@ -31,9 +40,14 @@ class DpdfChannelState {
     this.state.set(initState);
     this.inBuf.fill(0);
     this.outBuf.fill(0);
+    this.specRing.fill(0);
+    this.specRingPos = 0;
+    this.framesProcessed = 0;
+    this.pfFrameEma = 0.0;
     this.agcEnv = AGC_TARGET_RMS;
     this.gainRing.fill(1.0);
     this.gainRingPos = 0;
+    this.prevInGain = 1.0;
     this.prevInvGain = 1.0;
     this.quietHops = 0;
   }
@@ -42,9 +56,14 @@ class DpdfChannelState {
     this.state.set(other.state);
     this.inBuf.set(other.inBuf);
     this.outBuf.set(other.outBuf);
+    this.specRing.set(other.specRing);
+    this.specRingPos = other.specRingPos;
+    this.framesProcessed = other.framesProcessed;
+    this.pfFrameEma = other.pfFrameEma;
     this.agcEnv = other.agcEnv;
     this.gainRing.set(other.gainRing);
     this.gainRingPos = other.gainRingPos;
+    this.prevInGain = other.prevInGain;
     this.prevInvGain = other.prevInvGain;
     this.quietHops = other.quietHops;
   }
@@ -71,10 +90,14 @@ export class DpdfNetEngine implements StreamingAudioEngine {
 
   private readonly windowed = new Float32Array(FFT_LEN_960);
   private readonly specRi = new Float32Array(FREQ_BINS_960 * 2);
+  private readonly specDel = new Float32Array(FREQ_BINS_960 * 2);
+  private readonly specFiltered = new Float32Array(FREQ_BINS_960 * 2);
+  private readonly pfMask = new Float64Array(FREQ_BINS_960);
   private readonly timeFrame = new Float32Array(FFT_LEN_960);
   private readonly scaledHop = new Float32Array(480);
   private readonly outL = new Float32Array(480);
   private readonly outR = new Float32Array(480);
+  private musicStrength: MusicStrength = 'balanced';
 
   private inSpecName = 'spec';
   private inStateName = 'state_in';
@@ -85,7 +108,12 @@ export class DpdfNetEngine implements StreamingAudioEngine {
     this.id = variant;
   }
 
+  setMusicStrength(strength: MusicStrength): void {
+    this.musicStrength = strength;
+  }
+
   async init(opts: EngineInitOptions): Promise<void> {
+    this.musicStrength = opts.musicStrength ?? 'balanced';
     const bytes = new Uint8Array(opts.modelBytes);
     const meta = (opts.meta as DpdfNetMeta | undefined) ?? extractDpdfNetMetaFromOnnx(bytes);
     if (!meta || !meta.state_size) {
@@ -170,13 +198,19 @@ export class DpdfNetEngine implements StreamingAudioEngine {
       ch.quietHops = 0;
     }
 
-    const g =
-      ch.agcEnv < AGC_ACTIVATE_ENV
-        ? Math.max(1.0, Math.min(AGC_MAX_GAIN, AGC_TARGET_RMS / Math.max(ch.agcEnv, AGC_MIN_ENV)))
-        : 1.0;
-    for (let i = 0; i < 480; i++) {
-      this.scaledHop[i] = hopIn[i] * g;
+    let g = 1.0;
+    if (ch.agcEnv < AGC_KNEE_HIGH) {
+      const rawG = Math.max(1.0, Math.min(AGC_MAX_GAIN, AGC_TARGET_RMS / Math.max(ch.agcEnv, AGC_MIN_ENV)));
+      const t = Math.max(0.0, Math.min(1.0, (AGC_KNEE_HIGH - ch.agcEnv) / (AGC_KNEE_HIGH - AGC_KNEE_LOW)));
+      const knee = t * t * (3.0 - 2.0 * t);
+      g = 1.0 + (rawG - 1.0) * knee;
     }
+    const startIn = ch.prevInGain;
+    const inStep = (g - startIn) / 480;
+    for (let i = 0; i < 480; i++) {
+      this.scaledHop[i] = hopIn[i] * (startIn + inStep * (i + 1));
+    }
+    ch.prevInGain = g;
     const gOut = ch.gainRing[ch.gainRingPos];
     ch.gainRing[ch.gainRingPos] = g;
     ch.gainRingPos = (ch.gainRingPos + 1) % AGC_DELAY_HOPS;
@@ -189,6 +223,11 @@ export class DpdfNetEngine implements StreamingAudioEngine {
     }
     this.fft.rfft(this.windowed, this.specRi);
 
+    const ringOff = ch.specRingPos * SPEC_STRIDE;
+    this.specDel.set(ch.specRing.subarray(ringOff, ringOff + SPEC_STRIDE));
+    ch.specRing.set(this.specRi, ringOff);
+    ch.specRingPos = (ch.specRingPos + 1) % SPEC_RING_LEN;
+
     const out = await this.session!.run({
       [this.inSpecName]: new ort.Tensor('float32', this.specRi, [1, 1, FREQ_BINS_960, 2]),
       [this.inStateName]: new ort.Tensor('float32', ch.state, [ch.state.length]),
@@ -197,7 +236,59 @@ export class DpdfNetEngine implements StreamingAudioEngine {
     const specOut = out[this.outSpecName].data as Float32Array;
     ch.state.set(out[this.outStateName].data as Float32Array);
 
-    this.fft.irfft(specOut, this.timeFrame);
+    let specForIrfft = specOut;
+    const pf = getMusicPostFilterParams(this.musicStrength);
+    if (pf.pfStrength > 0 && ch.framesProcessed >= SPEC_RING_LEN) {
+      this.specFiltered.set(specOut);
+      let eInTot = 1e-12;
+      let eOutTot = 0;
+      for (let k = 2; k < 240; k++) {
+        const iRe = this.specDel[k * 2];
+        const iIm = this.specDel[k * 2 + 1];
+        const oRe = specOut[k * 2];
+        const oIm = specOut[k * 2 + 1];
+        eInTot += iRe * iRe + iIm * iIm + 1e-12;
+        eOutTot += oRe * oRe + oIm * oIm;
+      }
+      const frameSup = 1.0 - Math.min(1.0, Math.sqrt(eOutTot / eInTot));
+      ch.pfFrameEma = 0.70 * ch.pfFrameEma + 0.30 * frameSup;
+      const frameGate = Math.max(0, Math.min(1, (ch.pfFrameEma - 0.12) / 0.25));
+
+      if (frameGate > 0) {
+        this.pfMask.fill(1.0);
+        for (let k = 0; k < FREQ_BINS_960; k++) {
+          const iRe = this.specDel[k * 2];
+          const iIm = this.specDel[k * 2 + 1];
+          const oRe = this.specFiltered[k * 2];
+          const oIm = this.specFiltered[k * 2 + 1];
+          const pIn = iRe * iRe + iIm * iIm + 1e-12;
+          const pOut = oRe * oRe + oIm * oIm;
+          const magIn = Math.sqrt(pIn);
+          const magOut = Math.sqrt(pOut + 1e-12);
+          const gBin = Math.min(1.0, magOut / (magIn + 1e-6));
+          if (gBin < pf.pfThresh) {
+            const coh = (oRe * iRe + oIm * iIm) / (magOut * magIn + 1e-9);
+            const cohPos = coh < 0 ? 0 : coh > 1 ? 1 : coh;
+            const normG = Math.max(1e-4, Math.min(1.0, gBin / pf.pfThresh));
+            const bandW = k >= 12 && k < 65 ? pf.pfHiBoost : 1.0;
+            const effExp = pf.pfStrength * (0.35 + 0.65 * cohPos) * bandW;
+            const mPf = Math.max(pf.pfFloor, Math.pow(normG, effExp));
+            this.pfMask[k] = 1.0 - frameGate * (1.0 - mPf);
+          }
+        }
+        for (let k = 0; k < FREQ_BINS_960; k++) {
+          const prev = k > 0 ? this.pfMask[k - 1] : this.pfMask[k];
+          const next = k + 1 < FREQ_BINS_960 ? this.pfMask[k + 1] : this.pfMask[k];
+          const smoothM = 0.25 * prev + 0.5 * this.pfMask[k] + 0.25 * next;
+          this.specFiltered[k * 2] *= smoothM;
+          this.specFiltered[k * 2 + 1] *= smoothM;
+        }
+      }
+      specForIrfft = this.specFiltered;
+    }
+    ch.framesProcessed += 1;
+
+    this.fft.irfft(specForIrfft, this.timeFrame);
     for (let i = 0; i < FFT_LEN_960; i++) {
       ch.outBuf[i] += this.timeFrame[i] * this.win[i];
     }

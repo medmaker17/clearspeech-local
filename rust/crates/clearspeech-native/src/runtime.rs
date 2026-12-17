@@ -1,12 +1,33 @@
 //! Neural audio runtime engine (`NativeEngine`), model resolution, and offline WAV / self-test runners.
 
+use crate::settings::user_models_dir;
 use crate::wav::{read_stereo_wav, write_stereo_wav_f32};
 use clearspeech_dsp::audio_scene::{AudioSceneEngine, SceneTelemetry};
 use clearspeech_dsp::auto_leveler::AutoLeveler;
 use clearspeech_dsp::delay_mix::{BlockAudioMetrics, DelayCompensatedMixer};
 use clearspeech_dsp::model_dsp::{DpdfNetDsp, FastEnhancerDsp, GtcrnDsp};
 use clearspeech_dsp::onnx_meta::{extract_dpdfnet_meta, DpdfNetMeta};
-use clearspeech_dsp::ModelId;
+use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
+use clearspeech_dsp::{ModelId, MusicStrength};
+use sha2::{Digest, Sha256};
+
+/// Engine audio post-processing & SFX protection options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineAudioConfig {
+    pub music_strength: MusicStrength,
+    pub sfx_mode: SfxProtectionMode,
+    pub voice_clarity: bool,
+}
+
+impl Default for EngineAudioConfig {
+    fn default() -> Self {
+        Self {
+            music_strength: MusicStrength::Balanced,
+            sfx_mode: SfxProtectionMode::Extended,
+            voice_clarity: false,
+        }
+    }
+}
 use clearspeech_ort::{OrtRuntime, OrtSession, TensorSpec};
 use serde_json::{json, Value};
 use std::fs;
@@ -169,13 +190,99 @@ enum DspBackend {
     Gtcrn(Box<GtcrnDsp>),
 }
 
+fn resolve_model_file(models_dir: &Path, file_name: &str) -> PathBuf {
+    let primary = models_dir.join(file_name);
+    if primary.is_file() {
+        return primary;
+    }
+    let user_cand = user_models_dir().join(file_name);
+    if user_cand.is_file() && !is_forbidden_model_path(&user_cand) {
+        return user_cand;
+    }
+    primary
+}
+
+/// Returns whether the permissive `.onnx` file for `id` is available locally.
+pub fn is_model_available(models_dir: &Path, id: ModelId) -> bool {
+    let Ok((onnx_file, _)) = model_filenames(id) else {
+        return false;
+    };
+    let p = resolve_model_file(models_dir, onnx_file);
+    p.is_file() && !is_forbidden_model_path(&p)
+}
+
+fn model_catalog_sha_and_cap(id: ModelId) -> Result<(&'static str, &'static str, u64), String> {
+    match id {
+        ModelId::DpdfNetHr => Ok((
+            "dpdfnet2_48khz_hr.onnx",
+            "7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b",
+            16 * 1024 * 1024,
+        )),
+        ModelId::DpdfNet8Hr => Ok((
+            "dpdfnet8_48khz_hr.onnx",
+            "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631",
+            32 * 1024 * 1024,
+        )),
+        ModelId::FastEnhancerS => Ok((
+            "fastenhancer_s.onnx",
+            "f04ece2beed330da367264c54cedded62f65a117fbde5c005d3a88fc796d0ba3",
+            4 * 1024 * 1024,
+        )),
+        ModelId::FastEnhancerT => Ok((
+            "fastenhancer_t.onnx",
+            "1993a3f58ae95d959123b3d28779c2800e0f016d6f4e1177f1213144f301b89c",
+            2 * 1024 * 1024,
+        )),
+        ModelId::FastEnhancerM => Ok((
+            "fastenhancer_m.onnx",
+            "c7da800810b583f4734d757c6e14d235f3eec81476121b595743e5866b66efa2",
+            8 * 1024 * 1024,
+        )),
+        ModelId::Gtcrn => Ok((
+            "gtcrn_simple.onnx",
+            "b4718df6228e7bdf1a8a435cf98f838636eb2fd331acabf86ba87c5192ebcb87",
+            4 * 1024 * 1024,
+        )),
+        ModelId::StemgenRt => Err("non-commercial stemgen_rt model is not supported".to_string()),
+    }
+}
+
+/// Verifies size + SHA-256 and imports an optional permissive `.onnx` model into `user_models_dir()`.
+pub fn verify_and_import_model(id: ModelId, src_path: &Path) -> Result<PathBuf, String> {
+    let (file_name, expected_sha, max_bytes) = model_catalog_sha_and_cap(id)?;
+    let meta = fs::metadata(src_path)
+        .map_err(|e| format!("failed to read '{}': {e}", src_path.display()))?;
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "model file exceeds max allowed size ({} > {max_bytes} bytes)",
+            meta.len()
+        ));
+    }
+    let bytes = fs::read(src_path)
+        .map_err(|e| format!("failed to read model bytes: {e}"))?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let got_sha = hex::encode(hasher.finalize());
+    if got_sha != expected_sha {
+        return Err(format!(
+            "SHA-256 mismatch for {file_name}: expected {expected_sha}, got {got_sha}"
+        ));
+    }
+    let dest_dir = user_models_dir();
+    fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("failed to create models directory: {e}"))?;
+    let dest = dest_dir.join(file_name);
+    fs::write(&dest, &bytes).map_err(|e| format!("failed to save model: {e}"))?;
+    Ok(dest)
+}
+
 fn build_dsp_and_session(
     ort: &OrtRuntime,
     models_dir: &Path,
     id: ModelId,
 ) -> Result<(DspBackend, OrtSession), String> {
     let (onnx_file, meta_file) = model_filenames(id)?;
-    let onnx_path = models_dir.join(onnx_file);
+    let onnx_path = resolve_model_file(models_dir, onnx_file);
     if is_forbidden_model_path(&onnx_path) {
         return Err("refusing non-commercial model path".to_string());
     }
@@ -185,7 +292,7 @@ fn build_dsp_and_session(
     match id {
         ModelId::DpdfNetHr | ModelId::DpdfNet8Hr => {
             let meta = if let Some(mf) = meta_file {
-                let meta_path = models_dir.join(mf);
+                let meta_path = resolve_model_file(models_dir, mf);
                 if let Ok(raw) = fs::read_to_string(&meta_path) {
                     parse_dpdfnet_meta_json(&raw)?
                 } else {
@@ -297,6 +404,9 @@ pub struct NativeEngine {
     session: OrtSession,
     mixer: DelayCompensatedMixer,
     guard_enabled: bool,
+    music_strength: MusicStrength,
+    sfx_mode: SfxProtectionMode,
+    voice_clarity: bool,
     last_scene: Option<SceneTelemetry>,
     last_peak_limited: bool,
     last_dual_mono: bool,
@@ -313,12 +423,24 @@ impl NativeEngine {
         model_id: ModelId,
         guard_enabled: bool,
     ) -> Result<Self, String> {
-        let (dsp, session) = build_dsp_and_session(&ort, &models_dir, model_id)?;
+        let (mut dsp, session) = build_dsp_and_session(&ort, &models_dir, model_id)?;
         let spec = model_id.spec();
+        let music_strength = if guard_enabled {
+            MusicStrength::Balanced
+        } else {
+            MusicStrength::Off
+        };
+        let sfx_mode = SfxProtectionMode::Extended;
+        if let DspBackend::Dpdf(ref mut dpdf) = dsp {
+            dpdf.set_music_strength(music_strength);
+        }
         let mut mixer =
             DelayCompensatedMixer::new(spec.algorithmic_delay_samples, MAX_DELAY_SAMPLES);
+        mixer.set_music_strength(music_strength);
+        mixer.set_voice_clarity(false);
         let mut scene = AudioSceneEngine::new(48_000);
         scene.set_enabled(guard_enabled);
+        scene.set_sfx_mode(sfx_mode);
         mixer.set_audio_scene(Some(scene));
         mixer.set_auto_leveler(Some(AutoLeveler::new(48_000)));
 
@@ -330,6 +452,9 @@ impl NativeEngine {
             session,
             mixer,
             guard_enabled,
+            music_strength,
+            sfx_mode,
+            voice_clarity: false,
             last_scene: None,
             last_peak_limited: false,
             last_dual_mono: false,
@@ -362,6 +487,34 @@ impl NativeEngine {
     /// Sets Dry/Wet mix in `[0.0, 1.0]`.
     pub fn set_wet_mix(&mut self, wet_mix: f32) {
         self.mixer.set_wet_mix(wet_mix);
+    }
+
+    /// Sets the coherent music suppression strength without reallocating.
+    pub fn set_music_strength(&mut self, strength: MusicStrength) {
+        self.music_strength = strength;
+        self.mixer.set_music_strength(strength);
+        if let DspBackend::Dpdf(ref mut dpdf) = self.dsp {
+            dpdf.set_music_strength(strength);
+        }
+    }
+
+    /// Sets the SFX protection mode (`Off`, `Standard`, or `Extended`).
+    pub fn set_sfx_mode(&mut self, mode: SfxProtectionMode) {
+        self.sfx_mode = mode;
+        if let Some(scene) = self.mixer.audio_scene_mut() {
+            scene.set_sfx_mode(mode);
+        }
+    }
+
+    /// Enables or disables the +2 dB @ 2.8 kHz Voice Clarity presence boost.
+    pub fn set_voice_clarity(&mut self, enabled: bool) {
+        self.voice_clarity = enabled;
+        self.mixer.set_voice_clarity(enabled);
+    }
+
+    /// Returns the live measured music reduction in dB.
+    pub fn music_reduction_db(&self) -> f64 {
+        self.mixer.music_reduction_db()
     }
 
     /// Enables or disables the Smart Audio Scene Engine without reallocating on disable.
@@ -401,14 +554,22 @@ impl NativeEngine {
             self.set_guard_enabled(guard_enabled);
             return Ok(());
         }
-        let (new_dsp, new_session) = build_dsp_and_session(&self.ort, &self.models_dir, new_id)?;
+        let (mut new_dsp, new_session) = build_dsp_and_session(&self.ort, &self.models_dir, new_id)?;
+        if let DspBackend::Dpdf(ref mut dpdf) = new_dsp {
+            dpdf.set_music_strength(self.music_strength);
+        }
         let spec = new_id.spec();
         self.dsp = new_dsp;
         self.session = new_session;
         self.model_id = new_id;
         self.hop_size = spec.host_hop_size;
         self.mixer.set_delay_samples(spec.algorithmic_delay_samples);
+        self.mixer.set_music_strength(self.music_strength);
+        self.mixer.set_voice_clarity(self.voice_clarity);
         self.set_guard_enabled(guard_enabled);
+        if let Some(scene) = self.mixer.audio_scene_mut() {
+            scene.set_sfx_mode(self.sfx_mode);
+        }
         self.mixer.reset();
         Ok(())
     }
@@ -466,20 +627,59 @@ impl NativeEngine {
         );
         self.last_peak_limited = metrics.peak_limiter_hits > 0;
         self.last_dual_mono = dual_mono;
-        self.last_scene = self.mixer.audio_scene().map(AudioSceneEngine::telemetry);
+        self.last_scene = self.mixer.audio_scene().map(|sc| {
+            let mut telem = sc.telemetry();
+            telem.music_reduction_db = self.mixer.music_reduction_db();
+            telem
+        });
 
         Ok(t0.elapsed().as_secs_f64() * 1000.0)
     }
 }
 
 /// Processes a 48 kHz WAV file through `NativeEngine` and writes the enhanced stereo Float32 WAV.
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub fn run_wav_file(
     ort: &OrtRuntime,
     models_dir: &Path,
     model_id: ModelId,
     guard_enabled: bool,
     wet_mix: f32,
+    wav_in: &Path,
+    wav_out: &Path,
+    print_scene_stats: bool,
+) -> Result<(), String> {
+    let cfg = if guard_enabled {
+        EngineAudioConfig::default()
+    } else {
+        EngineAudioConfig {
+            music_strength: MusicStrength::Off,
+            sfx_mode: SfxProtectionMode::Off,
+            voice_clarity: false,
+        }
+    };
+    run_wav_file_with_config(
+        ort,
+        models_dir,
+        model_id,
+        guard_enabled,
+        wet_mix,
+        cfg,
+        wav_in,
+        wav_out,
+        print_scene_stats,
+    )
+}
+
+/// Processes a 48 kHz WAV file through `NativeEngine` with explicit [`EngineAudioConfig`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_wav_file_with_config(
+    ort: &OrtRuntime,
+    models_dir: &Path,
+    model_id: ModelId,
+    guard_enabled: bool,
+    wet_mix: f32,
+    audio_cfg: EngineAudioConfig,
     wav_in: &Path,
     wav_out: &Path,
     print_scene_stats: bool,
@@ -496,6 +696,9 @@ pub fn run_wav_file(
         guard_enabled,
     )?;
     eng.set_wet_mix(wet_mix);
+    eng.set_music_strength(audio_cfg.music_strength);
+    eng.set_sfx_mode(audio_cfg.sfx_mode);
+    eng.set_voice_clarity(audio_cfg.voice_clarity);
 
     let hop = eng.hop_size();
     let orig_len = wav.left.len();
@@ -596,12 +799,37 @@ pub fn run_wav_file(
 /// Pass 1 warms up the neural model, scene classifier, SFX arbiter, and auto-leveler
 /// using up to 2 seconds of audio plus a delay flush; Pass 2 processes the full buffer
 /// and trims the exact algorithmic delay `D` so the output has `0`-sample lag.
+#[allow(dead_code, clippy::too_many_arguments)]
 pub fn run_preclean_2pass_samples(
     ort: &OrtRuntime,
     models_dir: &Path,
     model_id: ModelId,
     guard_enabled: bool,
     wet_mix: f32,
+    in_l: &[f32],
+    in_r: &[f32],
+) -> Result<(Vec<f32>, Vec<f32>, Value), String> {
+    run_preclean_2pass_samples_with_config(
+        ort,
+        models_dir,
+        model_id,
+        guard_enabled,
+        wet_mix,
+        EngineAudioConfig::default(),
+        in_l,
+        in_r,
+    )
+}
+
+/// Runs a 2-pass zero-lag (`0`-sample delay) pre-clean on 48 kHz stereo PCM buffers with [`EngineAudioConfig`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_preclean_2pass_samples_with_config(
+    ort: &OrtRuntime,
+    models_dir: &Path,
+    model_id: ModelId,
+    guard_enabled: bool,
+    wet_mix: f32,
+    audio_cfg: EngineAudioConfig,
     in_l: &[f32],
     in_r: &[f32],
 ) -> Result<(Vec<f32>, Vec<f32>, Value), String> {
@@ -613,6 +841,9 @@ pub fn run_preclean_2pass_samples(
         guard_enabled,
     )?;
     eng.set_wet_mix(wet_mix);
+    eng.set_music_strength(audio_cfg.music_strength);
+    eng.set_sfx_mode(audio_cfg.sfx_mode);
+    eng.set_voice_clarity(audio_cfg.voice_clarity);
 
     let hop = eng.hop_size();
     let delay = model_id.spec().algorithmic_delay_samples;
@@ -719,6 +950,7 @@ pub fn run_preclean_2pass_wav(
     model_id: ModelId,
     guard_enabled: bool,
     wet_mix: f32,
+    audio_cfg: EngineAudioConfig,
     wav_in: &Path,
     wav_out: &Path,
 ) -> Result<Value, String> {
@@ -726,12 +958,13 @@ pub fn run_preclean_2pass_wav(
     if wav.sample_rate != 48_000 {
         return Err(format!("expected 48000 Hz WAV, got {} Hz", wav.sample_rate));
     }
-    let (out_l, out_r, report) = run_preclean_2pass_samples(
+    let (out_l, out_r, report) = run_preclean_2pass_samples_with_config(
         ort,
         models_dir,
         model_id,
         guard_enabled,
         wet_mix,
+        audio_cfg,
         &wav.left,
         &wav.right,
     )?;
@@ -805,4 +1038,217 @@ pub fn run_builtin_self_test(
         rms
     );
     Ok(())
+}
+
+/// Measured CPU benchmark result for a neural model.
+#[derive(Debug, Clone)]
+pub struct BenchmarkResult {
+    pub model: ModelId,
+    pub avg_hop_ms: f64,
+    pub rtf: f64,
+    pub latency_ms: f64,
+    pub realtime_safe: bool,
+}
+
+/// Benchmarks `model_id` over `hops` synthetic 48 kHz hops using `ort`.
+pub fn benchmark_model(
+    ort: &OrtRuntime,
+    models_dir: &Path,
+    model_id: ModelId,
+    hops: usize,
+) -> Result<BenchmarkResult, String> {
+    let mut eng = NativeEngine::new(ort.clone(), models_dir.to_path_buf(), model_id, true)?;
+    let hop = eng.hop_size();
+    let n_hops = hops.max(10);
+    let mut in_l = vec![0.0_f32; hop];
+    let mut in_r = vec![0.0_f32; hop];
+    let mut out_l = vec![0.0_f32; hop];
+    let mut out_r = vec![0.0_f32; hop];
+
+    let mut total_ms = 0.0_f64;
+    for h in 0..n_hops {
+        for i in 0..hop {
+            let t = ((h * hop + i) as f32) / 48_000.0;
+            let s = 0.12 * (2.0 * std::f32::consts::PI * 220.0 * t).sin()
+                + 0.06 * (2.0 * std::f32::consts::PI * 880.0 * t).sin();
+            in_l[i] = s;
+            in_r[i] = s;
+        }
+        let ms = eng.process_hop(&in_l, &in_r, &mut out_l, &mut out_r)?;
+        if h >= 4 {
+            total_ms += ms;
+        }
+    }
+    let measured_hops = (n_hops - 4).max(1) as f64;
+    let avg_hop_ms = total_ms / measured_hops;
+    let hop_dur_ms = hop as f64 / 48.0;
+    let rtf = if hop_dur_ms > 0.0 {
+        avg_hop_ms / hop_dur_ms
+    } else {
+        0.0
+    };
+    Ok(BenchmarkResult {
+        model: model_id,
+        avg_hop_ms,
+        rtf,
+        latency_ms: eng.latency_ms(),
+        realtime_safe: rtf < 0.80,
+    })
+}
+
+/// Summary of a 0-ms 2-pass pre-cleaned audio/video file.
+#[derive(Debug, Clone)]
+pub struct PrecleanMediaReport {
+    pub output_path: PathBuf,
+    pub music_removed_db: f64,
+    pub sfx_protected_count: u64,
+    #[allow(dead_code)]
+    pub lag_ms: f64,
+}
+
+/// Pre-cleans any `.wav` or `ffmpeg`-supported audio/video file with 0-sample lag.
+pub fn clean_media_file(
+    ort: &OrtRuntime,
+    models_dir: &Path,
+    model_id: ModelId,
+    guard_enabled: bool,
+    wet_mix: f32,
+    audio_cfg: EngineAudioConfig,
+    input_path: &Path,
+) -> Result<PrecleanMediaReport, String> {
+    use std::process::{Command, Stdio};
+
+    let ext = input_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let stem = input_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("cleaned");
+    let parent = input_path.parent().unwrap_or_else(|| Path::new("."));
+    let is_video = matches!(ext.as_str(), "mp4" | "mkv" | "webm" | "mov" | "avi");
+    let out_ext = if is_video { ext.as_str() } else { "wav" };
+    let out_path = parent.join(format!("{stem}_clearspeech.{out_ext}"));
+
+    if ext == "wav" {
+        let rep = run_preclean_2pass_wav(
+            ort,
+            models_dir,
+            model_id,
+            guard_enabled,
+            wet_mix,
+            audio_cfg,
+            input_path,
+            &out_path,
+        )?;
+        return Ok(PrecleanMediaReport {
+            output_path: out_path,
+            music_removed_db: rep.get("musicRemovedDb").and_then(Value::as_f64).unwrap_or(0.0),
+            sfx_protected_count: rep
+                .get("sfxProtectedCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            lag_ms: 0.0,
+        });
+    }
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "cs_gui_clean_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
+    fs::create_dir_all(&tmp_dir).map_err(|e| format!("temp dir failed: {e}"))?;
+    let wav_in = tmp_dir.join("in.wav");
+    let wav_out = tmp_dir.join("out.wav");
+
+    let dec = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-i",
+            &input_path.to_string_lossy(),
+            "-vn",
+            "-c:a",
+            "pcm_f32le",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            &wav_in.to_string_lossy(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if !dec.map(|s| s.success()).unwrap_or(false) {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err("ffmpeg failed to decode input media (ensure ffmpeg is installed)".to_string());
+    }
+
+    let rep = match run_preclean_2pass_wav(
+        ort,
+        models_dir,
+        model_id,
+        guard_enabled,
+        wet_mix,
+        audio_cfg,
+        &wav_in,
+        &wav_out,
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Err(e);
+        }
+    };
+
+    if is_video {
+        let audio_codec = if ext == "webm" { "libopus" } else { "aac" };
+        let mux = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-i",
+                &input_path.to_string_lossy(),
+                "-i",
+                &wav_out.to_string_lossy(),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-c:a",
+                audio_codec,
+                "-b:a",
+                "192k",
+                "-shortest",
+                &out_path.to_string_lossy(),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if !mux.map(|s| s.success()).unwrap_or(false) {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Err("ffmpeg failed to remux cleaned video".to_string());
+        }
+    } else {
+        fs::copy(&wav_out, &out_path)
+            .map_err(|e| format!("failed to write cleaned wav: {e}"))?;
+    }
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+    Ok(PrecleanMediaReport {
+        output_path: out_path,
+        music_removed_db: rep.get("musicRemovedDb").and_then(Value::as_f64).unwrap_or(0.0),
+        sfx_protected_count: rep
+            .get("sfxProtectedCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        lag_ms: 0.0,
+    })
 }

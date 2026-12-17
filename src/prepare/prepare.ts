@@ -1,4 +1,6 @@
 import { AudioSceneEngine } from '../dsp/audio-scene';
+import type { MusicStrength } from '../dsp/audio-options';
+import type { SfxProtectionMode } from '../dsp/sfx-arbiter';
 import { AutoLeveler } from '../dsp/auto-leveler';
 import { DelayCompensatedMixer } from '../dsp/delay-mix';
 import { smoothBidirectionalBlend } from '../dsp/preclean-blend';
@@ -23,6 +25,9 @@ const pickFileBtn = $<HTMLButtonElement>('pick-file-btn');
 const urlInput = $<HTMLInputElement>('url-input');
 const loadUrlBtn = $<HTMLButtonElement>('load-url-btn');
 const modelSelect = $<HTMLSelectElement>('model-select');
+const strengthSelect = $<HTMLSelectElement>('strength-select');
+const sfxModeSelect = $<HTMLSelectElement>('sfx-mode-select');
+const voiceClarityChk = $<HTMLInputElement>('voice-clarity-chk');
 const langBtn = $<HTMLButtonElement>('lang-btn');
 const progressCard = $<HTMLElement>('progress-card');
 const progressStage = $<HTMLElement>('progress-stage');
@@ -214,6 +219,7 @@ async function runNeuralPass1(
           disableAutoFallback: true,
           contextSampleRate: TARGET_SR,
           workletHopSize: hopSize,
+          musicStrength: (strengthSelect.value as MusicStrength) || 'balanced',
           ortBaseUrl,
           modelBytes,
           meta,
@@ -311,8 +317,13 @@ function runPass2DualEngine(
   sfxProtectedCount: number;
 } {
   const n = dryL.length;
+  const sfxMode = (sfxModeSelect.value as SfxProtectionMode) || 'extended';
+  const musicStrength = (strengthSelect.value as MusicStrength) || 'balanced';
+  const voiceClarity = Boolean(voiceClarityChk.checked);
+
   // Reverse pass warms up SfxArbiter + AudioSceneEngine non-causally
   const revScene = new AudioSceneEngine(TARGET_SR);
+  revScene.setSfxMode(sfxMode);
   const revRestore = new Float32Array(n);
   for (let i = n - 1; i >= 0; i--) {
     revScene.stepSample(dryL[i], dryR[i], wetL[i], wetR[i]);
@@ -321,8 +332,12 @@ function runPass2DualEngine(
 
   // Forward pass with 0-sample delay mixer + AutoLeveler
   const scene = new AudioSceneEngine(TARGET_SR);
+  scene.setSfxMode(sfxMode);
   const leveler = new AutoLeveler(TARGET_SR);
   const mixer = new DelayCompensatedMixer(0, 1024);
+  mixer.setSampleRate(TARGET_SR);
+  mixer.setMusicStrength(musicStrength);
+  mixer.setVoiceClarity(voiceClarity);
   mixer.setAudioScene(scene);
   mixer.setAutoLeveler(leveler);
 

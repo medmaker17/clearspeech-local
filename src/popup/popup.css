@@ -418,6 +418,12 @@ button:active:not(:disabled) {
   color: var(--text-secondary);
 }
 
+.long-sfx-badge {
+  background: rgba(232, 195, 126, 0.16);
+  color: #e8c37e;
+  border: 1px solid rgba(232, 195, 126, 0.45);
+}
+
 .meta-tag {
   padding-block: 2px;
   padding-inline: 8px;

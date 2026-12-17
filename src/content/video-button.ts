@@ -2,6 +2,7 @@
   const HOST_ATTR = 'data-clearspeech-host';
   let activeForThisTab = false;
   let bypassActive = false;
+  let activePreset = 'auto';
   let lang: 'ar' | 'en' = 'ar';
 
   function createPill(): {
@@ -9,6 +10,7 @@
     wrap: HTMLDivElement;
     btn: HTMLButtonElement;
     bypassBtn: HTMLButtonElement;
+    presetBtn: HTMLButtonElement;
     prepBtn: HTMLButtonElement;
     hint: HTMLDivElement;
   } {
@@ -40,6 +42,12 @@
     bypassBtn.textContent = 'تجاوز';
     bypassBtn.style.display = 'none';
 
+    const presetBtn = document.createElement('button');
+    presetBtn.type = 'button';
+    presetBtn.id = 'preset-pill';
+    presetBtn.textContent = 'تلقائي';
+    presetBtn.style.display = 'none';
+
     const prepBtn = document.createElement('button');
     prepBtn.type = 'button';
     prepBtn.className = 'prep';
@@ -52,11 +60,12 @@
 
     wrap.appendChild(btn);
     wrap.appendChild(bypassBtn);
+    wrap.appendChild(presetBtn);
     wrap.appendChild(prepBtn);
     shadow.appendChild(style);
     shadow.appendChild(wrap);
     shadow.appendChild(hint);
-    return { host, wrap, btn, bypassBtn, prepBtn, hint };
+    return { host, wrap, btn, bypassBtn, presetBtn, prepBtn, hint };
   }
 
   let currentVideo: HTMLVideoElement | null = null;
@@ -101,6 +110,17 @@
         ? 'تجاوز'
         : 'Bypass';
     ui.bypassBtn.title = ar ? 'تبديل الأصلي / المعزول (A/B)' : 'Toggle Original / Cleaned (A/B)';
+
+    ui.presetBtn.style.display = activeForThisTab ? 'inline-flex' : 'none';
+    const presetLabels: Record<string, [string, string]> = {
+      auto: ['تلقائي', 'Auto'],
+      cinema_sfx: ['سينما', 'Cinema'],
+      strong: ['عزل قوي', 'Strong'],
+      gentle: ['حماية', 'Gentle'],
+    };
+    const [pAr, pEn] = presetLabels[activePreset] ?? presetLabels.auto;
+    ui.presetBtn.textContent = ar ? pAr : pEn;
+    ui.presetBtn.title = ar ? 'تبديل الوضع السريع (Alt+Shift+M)' : 'Cycle Smart Preset (Alt+Shift+M)';
 
     ui.prepBtn.title = ar ? 'تحضير بدون تأخير (0 ms)' : 'Zero-Lag Pre-Render (0 ms)';
 
@@ -174,6 +194,20 @@
       .catch(() => {});
   });
 
+  ui.presetBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void chrome.runtime
+      .sendMessage({ type: 'PAGE_CYCLE_PRESET' })
+      .then((resp: { ok?: boolean; preset?: string } | undefined) => {
+        if (resp?.ok && typeof resp.preset === 'string') {
+          activePreset = resp.preset;
+          updateUi();
+          if (currentVideo) positionOver(currentVideo);
+        }
+      })
+      .catch(() => {});
+  });
+
   ui.prepBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     const src = currentVideo?.currentSrc;
@@ -185,6 +219,9 @@
     if (msg?.type === 'PAGE_STATE_UPDATE') {
       activeForThisTab = Boolean(msg.activeForTab);
       bypassActive = Boolean(msg.bypass);
+      if (typeof msg.activePreset === 'string') {
+        activePreset = msg.activePreset;
+      }
       if (msg.language === 'ar' || msg.language === 'en') {
         lang = msg.language;
       }
@@ -216,10 +253,13 @@
   function syncInitialState(): void {
     void chrome.runtime
       .sendMessage({ type: 'PAGE_GET_STATE' })
-      .then((resp: { ok?: boolean; activeForTab?: boolean; bypass?: boolean; language?: 'ar' | 'en' } | undefined) => {
+      .then((resp: { ok?: boolean; activeForTab?: boolean; bypass?: boolean; activePreset?: string; language?: 'ar' | 'en' } | undefined) => {
         if (!resp?.ok) return;
         activeForThisTab = Boolean(resp.activeForTab);
         bypassActive = Boolean(resp.bypass);
+        if (typeof resp.activePreset === 'string') {
+          activePreset = resp.activePreset;
+        }
         if (resp.language === 'ar' || resp.language === 'en') {
           lang = resp.language;
         }

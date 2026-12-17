@@ -5,39 +5,39 @@
   "engines": {
     "dpdfnet_hr": {
       "graphId": 1,
-      "statsSeq": 3,
-      "totalHops": 138,
-      "rtf": 0.5112,
-      "measuredLatencyMs": 82,
-      "inputRms": 0.1688,
-      "outputRms": 0.1615,
-      "diffRms": 0.1209,
+      "statsSeq": 4,
+      "totalHops": 183,
+      "rtf": 0.4578,
+      "measuredLatencyMs": 100.7,
+      "inputRms": 0.2295,
+      "outputRms": 0.1607,
+      "diffRms": 0.1093,
       "underruns": 0,
-      "heapMb": 3.3
+      "heapMb": 3.9
     },
     "fastenhancer": {
       "graphId": 2,
       "statsSeq": 2,
       "totalHops": 72,
-      "rtf": 0.3043,
+      "rtf": 0.2906,
       "measuredLatencyMs": 42.7,
-      "inputRms": 0.1495,
-      "outputRms": 0.097,
-      "diffRms": 0.0925,
+      "inputRms": 0.1628,
+      "outputRms": 0.1117,
+      "diffRms": 0.1006,
       "underruns": 0,
-      "heapMb": 2.8
+      "heapMb": 4.6
     },
     "stemgen_rt": {
       "graphId": 3,
       "statsSeq": 2,
-      "totalHops": 201,
-      "rtf": 0.4291,
-      "measuredLatencyMs": 46.4,
-      "inputRms": 0.1456,
-      "outputRms": 0.076,
-      "diffRms": 0.1001,
+      "totalHops": 206,
+      "rtf": 0.3922,
+      "measuredLatencyMs": 43.5,
+      "inputRms": 0.1706,
+      "outputRms": 0.1317,
+      "diffRms": 0.0739,
       "underruns": 0,
-      "heapMb": 3.3
+      "heapMb": 4.2
     }
   },
   "checks": {
@@ -48,9 +48,9 @@
     "ncConsentGateBlocked": true,
     "ncConsentAccepted": true,
     "instantBypassAudioVerified": {
-      "outputRms": 0.1319,
+      "outputRms": 0.1207,
       "diffRms": 0,
-      "preservedLatencyMs": 46.4
+      "preservedLatencyMs": 43.5
     },
     "dryWetMix50": true,
     "smartPresetsVerified": true,
@@ -58,7 +58,7 @@
     "webgpuAutoFallbackVerified": {
       "stemgenActiveBackend": "wasm",
       "dpdfnetActiveBackend": "wasm",
-      "fallbackReason": "WebGPU too slow for real-time (RTF 1.76) vs WASM SIMD (RTF 0.26); automatically using WASM SIMD"
+      "fallbackReason": "WASM SIMD (RTF 0.27) is faster than WebGPU (RTF 0.28) on this device; automatically using WASM SIMD"
     },
     "tabPinningAcrossSwitch": true,
     "sameOriginSpaAndFullNav": true,
@@ -70,7 +70,7 @@
     "failedSwitchRollbackPreservesAudio": {
       "keptModel": "dpdfnet_hr",
       "error": "STEMGEN_WEIGHTS_NOT_FOUND",
-      "outputRms": 0.0255
+      "outputRms": 0.02
     }
   },
   "extensionId": "icahbmgefneihmagiochchmnneigeeob"

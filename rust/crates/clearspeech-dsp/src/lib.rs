@@ -149,6 +149,43 @@ impl ModelId {
     }
 }
 
+/// Strength level for coherent residual music post-filtering and music-only ducking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MusicStrength {
+    /// Disable coherent post-filter and residual ducking (raw model output).
+    #[default]
+    Off,
+    /// Gentle post-filtering preserving maximum ambience.
+    Gentle,
+    /// Balanced post-filtering (default for live & preclean).
+    Balanced,
+    /// Ultra-aggressive music suppression.
+    Ultra,
+}
+
+impl MusicStrength {
+    /// Returns the stable snake_case identifier for JSON/API serialization.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Gentle => "gentle",
+            Self::Balanced => "balanced",
+            Self::Ultra => "ultra",
+        }
+    }
+
+    /// Parses a music strength string (`"off"`, `"gentle"`, `"balanced"`, `"ultra"`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "off" => Some(Self::Off),
+            "gentle" => Some(Self::Gentle),
+            "balanced" => Some(Self::Balanced),
+            "ultra" => Some(Self::Ultra),
+            _ => None,
+        }
+    }
+}
+
 /// Synchronous, zero-allocation inference session abstraction.
 ///
 /// Implementations must write all outputs into the provided pre-allocated

@@ -120,6 +120,7 @@ def py_run_dpdfnet_hr(stereo: np.ndarray) -> np.ndarray:
         agc_env = 0.09
         gain_ring = [1.0] * 5
         ring_pos = 0
+        prev_in = 1.0
         prev_inv = 1.0
         quiet_hops = 0
 
@@ -136,12 +137,17 @@ def py_run_dpdfnet_hr(stereo: np.ndarray) -> np.ndarray:
             else:
                 quiet_hops = 0
 
-            g = (
-                max(1.0, min(6.0, 0.09 / max(agc_env, 0.012)))
-                if agc_env < 0.05
-                else 1.0
-            )
-            scaled = (hop_in.astype(np.float64) * g).astype(np.float32)
+            if agc_env < 0.06:
+                raw_g = max(1.0, min(6.0, 0.09 / max(agc_env, 0.012)))
+                t = max(0.0, min(1.0, (0.06 - agc_env) / (0.06 - 0.035)))
+                knee = t * t * (3.0 - 2.0 * t)
+                g = 1.0 + (raw_g - 1.0) * knee
+            else:
+                g = 1.0
+            in_step = (g - prev_in) / hop
+            in_ramp = prev_in + in_step * np.arange(1, hop + 1, dtype=np.float64)
+            scaled = (hop_in.astype(np.float64) * in_ramp).astype(np.float32)
+            prev_in = g
             g_out = gain_ring[ring_pos]
             gain_ring[ring_pos] = g
             ring_pos = (ring_pos + 1) % 5
@@ -310,6 +316,8 @@ def run_native_wav(
     no_guard: bool = False,
     scene_stats: bool = False,
     preclean: bool = False,
+    music_strength: str | None = None,
+    sfx_mode: str | None = None,
 ) -> dict | None:
     env = os.environ.copy()
     env["ORT_LIB_PATH"] = str(
@@ -330,6 +338,10 @@ def run_native_wav(
         cmd.append("--scene-stats")
     if preclean:
         cmd.append("--preclean")
+    if music_strength:
+        cmd.extend(["--music-strength", music_strength])
+    if sfx_mode:
+        cmd.extend(["--sfx-mode", sfx_mode])
     proc = subprocess.run(
         cmd, env=env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
@@ -416,7 +428,7 @@ def main() -> None:
         assert st_mus1["truePassthroughPct"] == 0.0, f"mus1.0 passthrough leaked: {st_mus1}"
         assert st_mus1["stateCounts"].get("music_only_suppress", 0) > 100
 
-        # 2. Real music_only_48000 (>= 22.0 dB)
+        # 2. Real music_only_48000 (>= 28.0 dB balanced, >= 38.0 dB ultra --sfx-mode off)
         mus_real_out = tmp / "mus_real_out.wav"
         st_mus = run_native_wav(
             bin_path,
@@ -427,12 +439,29 @@ def main() -> None:
             scene_stats=True,
         )
         _, mus_real_est = read_wav_f32(mus_real_out)
-        in_mr = float(np.mean(mus_real[2400:] ** 2) + 1e-12)
-        out_mr = float(np.mean(mus_real_est[2400:] ** 2) + 1e-12)
+        in_mr = float(np.mean(mus_real[48000:-2400] ** 2) + 1e-12)
+        out_mr = float(np.mean(mus_real_est[48000 + 2400 :] ** 2) + 1e-12)
         mus_real_db = 10.0 * np.log10(in_mr / out_mr)
-        print(f"  [GATE] music_only_48000 attenuation = {mus_real_db:.2f} dB (min 22.0 dB) passthrough={st_mus['truePassthroughPct']:.2f}%")
-        assert mus_real_db >= 22.0, f"music_only_48000 gate failed: {mus_real_db:.2f} < 22.0 dB"
+        print(f"  [GATE] music_only_48000 steady attenuation = {mus_real_db:.2f} dB (min 28.0 dB) passthrough={st_mus['truePassthroughPct']:.2f}%")
+        assert mus_real_db >= 28.0, f"music_only_48000 gate failed: {mus_real_db:.2f} < 28.0 dB"
         assert st_mus["truePassthroughPct"] == 0.0
+
+        mus_ultra_out = tmp / "mus_ultra_out.wav"
+        run_native_wav(
+            bin_path,
+            "dpdfnet_hr",
+            REAL_AUDIO_DIR / "music_only_48000.wav",
+            mus_ultra_out,
+            no_guard=False,
+            scene_stats=True,
+            music_strength="ultra",
+            sfx_mode="off",
+        )
+        _, mus_ultra_est = read_wav_f32(mus_ultra_out)
+        out_mu = float(np.mean(mus_ultra_est[48000 + 2400 :] ** 2) + 1e-12)
+        mus_ultra_db = 10.0 * np.log10(in_mr / out_mu)
+        print(f"  [GATE] music_only_48000 ultra+off steady = {mus_ultra_db:.2f} dB (min 38.0 dB)")
+        assert mus_ultra_db >= 38.0, f"music_only_48000 ultra gate failed: {mus_ultra_db:.2f} < 38.0 dB"
 
         # 3. dialogue_only_48000 d10 (<= 2.5%) + CleanSpeechPassthrough engagement (>= 10%)
         dlg_full_wav = REAL_AUDIO_DIR / "dialogue_only_48000.wav"
@@ -627,6 +656,87 @@ def main() -> None:
             print(f"  [SFX] {mix_name:14s} burst_atten={burst_atten:.2f} dB (max 5.5 dB) states={st_m['stateCounts']}")
             assert burst_atten <= 5.5, f"{mix_name} burst attenuated too much: {burst_atten:.2f} dB"
 
+        # 6b. Long-duration SFX preservation gates (attenuation <= 4.5 dB overall & 2nd half)
+        from scipy.signal import butter, lfilter
+
+        def lp_noise(n: int, cutoff_hz: float, amp: float = 0.18) -> np.ndarray:
+            b, a = butter(2, cutoff_hz / 24000.0, btype="low")
+            w = rng.standard_normal(n).astype(np.float64)
+            y = lfilter(b, a, w)
+            y = y / (np.max(np.abs(y)) + 1e-9) * amp
+            x = y.astype(np.float32)
+            return np.stack([x, x], axis=1)
+
+        def make_long_rain_pink(n: int = 48000 * 6) -> np.ndarray:
+            return lp_noise(n, 4200.0, 0.16)
+
+        def make_long_wind(n: int = 48000 * 6) -> np.ndarray:
+            b, a = butter(2, 900.0 / 24000.0, btype="low")
+            t_w = np.arange(n, dtype=np.float64) / 48000.0
+            mod = 0.55 + 0.45 * np.sin(2 * np.pi * 0.35 * t_w)
+            y = lfilter(b, a, rng.standard_normal(n)) * mod
+            y = y / (np.max(np.abs(y)) + 1e-9) * 0.20
+            x = y.astype(np.float32)
+            return np.stack([x, x], axis=1)
+
+        def make_long_ocean(n: int = 48000 * 6) -> np.ndarray:
+            b, a = butter(2, 1800.0 / 24000.0, btype="low")
+            t_o = np.arange(n, dtype=np.float64) / 48000.0
+            swell = 0.4 + 0.6 * (0.5 + 0.5 * np.sin(2 * np.pi * 0.22 * t_o))
+            y = lfilter(b, a, rng.standard_normal(n)) * swell
+            y = y / (np.max(np.abs(y)) + 1e-9) * 0.20
+            x = y.astype(np.float32)
+            return np.stack([x, x], axis=1)
+
+        def make_long_fire(n: int = 48000 * 5) -> np.ndarray:
+            base = lp_noise(n, 2400.0, 0.12)[:, 0].copy()
+            for pos in range(2400, n - 400, 1900):
+                base[pos : pos + 180] += 0.18 * rng.standard_normal(180).astype(np.float32)
+            base = np.clip(base, -0.95, 0.95)
+            return np.stack([base, base], axis=1)
+
+        def make_long_crowd(n: int = 48000 * 5) -> np.ndarray:
+            return lp_noise(n, 3200.0, 0.15)
+
+        def make_long_thunder(n: int = int(48000 * 4.5)) -> np.ndarray:
+            t_t = np.arange(n, dtype=np.float64) / 48000.0
+            env = np.exp(-t_t / 1.45)
+            b, a = butter(2, 450.0 / 24000.0, btype="low")
+            y = lfilter(b, a, rng.standard_normal(n)) * env
+            y = y / (np.max(np.abs(y)) + 1e-9) * 0.28
+            x = y.astype(np.float32)
+            return np.stack([x, x], axis=1)
+
+        long_sfx_cases = {
+            "long_rain_pink": make_long_rain_pink(),
+            "long_wind": make_long_wind(),
+            "long_ocean": make_long_ocean(),
+            "long_fire": make_long_fire(),
+            "long_crowd": make_long_crowd(),
+            "long_thunder_4.5s": make_long_thunder(),
+            "dlg+long_wind": np.clip(dlg[: 48000 * 5] * 0.7 + make_long_wind(48000 * 5), -0.98, 0.98).astype(np.float32),
+        }
+        for name, sig in long_sfx_cases.items():
+            l_in = tmp / f"{name}.wav"
+            l_out = tmp / f"{name}_out.wav"
+            write_wav_f32(l_in, 48000, sig)
+            run_native_wav(
+                bin_path, "dpdfnet_hr", l_in, l_out, no_guard=False, scene_stats=True, sfx_mode="extended"
+            )
+            _, est_l = read_wav_f32(l_out)
+            in_l = sig[:-2400]
+            out_l = est_l[2400:]
+            mid = len(in_l) // 2
+            in_e = float(np.mean(in_l ** 2) + 1e-12)
+            out_e = float(np.mean(out_l ** 2) + 1e-12)
+            atten_all = 10.0 * np.log10(in_e / out_e)
+            in_e2 = float(np.mean(in_l[mid:] ** 2) + 1e-12)
+            out_e2 = float(np.mean(out_l[mid:] ** 2) + 1e-12)
+            atten_half2 = 10.0 * np.log10(in_e2 / out_e2)
+            print(f"  [LONG-SFX] {name:18s} all={atten_all:.2f} dB half2={atten_half2:.2f} dB (max 4.5 dB)")
+            assert atten_all <= 4.5, f"{name} overall attenuated too much: {atten_all:.2f} dB > 4.5 dB"
+            assert atten_half2 <= 4.5, f"{name} 2nd-half attenuated too much: {atten_half2:.2f} dB > 4.5 dB"
+
         # 7. --preclean 2-pass 0-sample lag check
         pre_out = tmp / "dlg_preclean.wav"
         run_native_wav(
@@ -637,6 +747,57 @@ def main() -> None:
         pre_lag = align_lag(dlg_short, pre_est)
         print(f"  [PRECLEAN OK] lag={pre_lag} (expected 0)")
         assert pre_lag == 0, f"preclean lag={pre_lag}, expected 0"
+
+        # 8. Anti-crackling boundary-jump gate on real dialogue & speech+music
+        for gate_name, wav_path in (
+            ("dialogue_only_48000", dlg_full_wav),
+            ("mix_snr_plus5_48000", REAL_AUDIO_DIR / "mix_snr_plus5_48000.wav"),
+        ):
+            ng_wav = tmp / f"{gate_name}_ng.wav"
+            ngb_wav = tmp / f"{gate_name}_ngb.wav"
+            g_wav = tmp / f"{gate_name}_g.wav"
+            run_native_wav(bin_path, "dpdfnet_hr", wav_path, ng_wav, no_guard=True)
+            run_native_wav(
+                bin_path,
+                "dpdfnet_hr",
+                wav_path,
+                ngb_wav,
+                no_guard=True,
+                music_strength="balanced",
+            )
+            run_native_wav(bin_path, "dpdfnet_hr", wav_path, g_wav, no_guard=False)
+            _, y_ng = read_wav_f32(ng_wav)
+            _, y_ngb = read_wav_f32(ngb_wav)
+            _, y_g = read_wav_f32(g_wav)
+            diff_g = y_g[2400:, 0] - y_ngb[2400:, 0]
+            dd1 = np.abs(np.diff(diff_g))
+            idx = np.arange(len(dd1)) + 2400
+            b120 = idx % 120 == 119
+            b480 = idx % 480 == 479
+            mid = idx % 120 == 60
+            b120_rms = float(np.sqrt(np.mean(dd1[b120] ** 2)))
+            b480_rms = float(np.sqrt(np.mean(dd1[b480] ** 2)))
+            mid_rms = float(np.sqrt(np.mean(dd1[mid] ** 2)))
+            yg_dd1 = np.abs(np.diff(y_g[2400:, 0]))
+            yng_dd1 = np.abs(np.diff(y_ng[2400:, 0]))
+            yg_b480 = float(np.sqrt(np.mean(yg_dd1[b480] ** 2)))
+            yg_mid = float(np.sqrt(np.mean(yg_dd1[mid] ** 2)))
+            yng_b480 = float(np.sqrt(np.mean(yng_dd1[b480] ** 2)))
+            yng_mid = float(np.sqrt(np.mean(yng_dd1[mid] ** 2)))
+            yg_ratio = yg_b480 / (yg_mid + 1e-12)
+            yng_ratio = yng_b480 / (yng_mid + 1e-12)
+            print(
+                f"  [ANTI-CRACKLE] {gate_name:22s} b120_rms={b120_rms:.5f} b480_rms={b480_rms:.5f} mid_rms={mid_rms:.5f} yg_ratio={yg_ratio:.3f}<=yng_ratio={yng_ratio:.3f}"
+            )
+            assert (
+                b120_rms <= mid_rms * 1.15 + 1e-4
+            ), f"{gate_name} excess sub-hop discontinuity: {b120_rms:.5f} > {mid_rms * 1.15:.5f}"
+            assert (
+                b480_rms <= mid_rms * 1.15 + 1e-4
+            ), f"{gate_name} excess hop discontinuity: {b480_rms:.5f} > {mid_rms * 1.15:.5f}"
+            assert (
+                yg_ratio <= yng_ratio * 1.05 + 0.05
+            ), f"{gate_name} post-filter increased hop boundary ratio: {yg_ratio:.3f} > {yng_ratio * 1.05 + 0.05:.3f}"
 
     print("[ALL PARITY & QUALITY GATES PASSED]")
 

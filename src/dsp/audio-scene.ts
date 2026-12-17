@@ -12,7 +12,7 @@
  *   PeakLimiterActive, AutoFallbackWasm, DualMonoDedup / StereoSceneActive.
  */
 
-import { SfxArbiter } from './sfx-arbiter';
+import { SfxArbiter, type SfxProtectionMode } from './sfx-arbiter';
 
 const SHELL_GAPS = [57, 23, 10, 4, 1];
 const WIN_EX = 150;
@@ -109,6 +109,9 @@ export interface SceneTelemetry {
   sfxRestore: number;
   speechActivity: number;
   sfxProtectedCount: number;
+  sustainedSfx: boolean;
+  sfxBed: number;
+  musicReductionDb: number;
   contentProfile: ContentProfile;
   peakLimiterActive?: boolean;
   underrunActive?: boolean;
@@ -234,6 +237,22 @@ export class AudioSceneEngine {
     }
   }
 
+  setSfxMode(mode: SfxProtectionMode): void {
+    this.sfxArbiter.setMode(mode);
+  }
+
+  getSfxMode(): SfxProtectionMode {
+    return this.sfxArbiter.getMode();
+  }
+
+  isSustainedSfx(): boolean {
+    return this.smartScenesEnabled && this.sfxArbiter.isSustainedSfx();
+  }
+
+  getSfxBed(): number {
+    return this.smartScenesEnabled ? this.sfxArbiter.getSfxBed() : 0.0;
+  }
+
   isEnabled(): boolean {
     return this.smartScenesEnabled;
   }
@@ -336,6 +355,9 @@ export class AudioSceneEngine {
       sfxRestore: this.getSfxRestore(),
       speechActivity: this.speechActivity,
       sfxProtectedCount: this.sfxArbiter.getSfxProtectedCount(),
+      sustainedSfx: this.isSustainedSfx(),
+      sfxBed: this.getSfxBed(),
+      musicReductionDb: 0,
       contentProfile: this.getContentProfile(),
       history: ordered,
     };
@@ -551,7 +573,7 @@ export class AudioSceneEngine {
     const contMusic =
       strongOnset || (this.hopsSinceQuiet >= 20 && this.consecMusic >= 16 && p25Er > 0.08);
     const steadyBed = p15Ex >= 0.095 && (p25Er > 0.10 || p50Ratio > 0.42);
-    const quietBed = this.fEx >= 40 && p15Ex >= 0.095 && p25Er >= 0.042 && p50Ratio >= 0.18;
+    const quietBed = this.fEx >= 40 && p15Ex >= 0.095 && p25Er >= 0.044 && p50Ratio >= 0.22;
     const noBed = p15Ex < 0.075 || (p25Er < 0.07 && p50Ratio < 0.35);
 
     if (!sfxVeto) {
@@ -567,7 +589,7 @@ export class AudioSceneEngine {
       this.cleanCtx = 0.0;
     } else if (isClean && this.onsetHops === 0) {
       this.cleanCtx = Math.min(1.0, this.cleanCtx + 0.10);
-    } else if (!isClean) {
+    } else if (!isClean && !sfxVeto) {
       this.cleanCtx = Math.max(0.0, this.cleanCtx - 0.10);
     }
 

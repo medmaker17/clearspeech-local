@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ClearSpeech Local — كلام واضح",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "description": "Local, open-source Firefox Desktop extension that reduces background music from video audio while keeping spoken dialogue clear.",
   "action": {
     "default_popup": "popup.html",
@@ -31,6 +31,12 @@
         "default": "Alt+Shift+B"
       },
       "description": "Toggle Instant Bypass (Original vs. Cleaned audio)"
+    },
+    "cycle-preset": {
+      "suggested_key": {
+        "default": "Alt+Shift+M"
+      },
+      "description": "Cycle ClearSpeech Smart Preset (Auto / Cinema SFX / Ultra Music / Gentle)"
     }
   },
   "background": {

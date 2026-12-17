@@ -1,0 +1,1980 @@
+//! Lightweight pure-Rust native desktop GUI (`iced` 0.13 + `tiny-skia` software renderer).
+
+pub mod i18n;
+pub mod theme;
+pub mod visualizer;
+
+use crate::app_router::{list_active_app_streams, set_app_stream_routed, AppStreamInfo};
+use crate::audio::{AudioBackend, AudioDevice};
+use crate::gui::i18n::{content_profile_label, engine_meta, strings};
+use crate::gui::theme::{
+    badge_style, card_pad, card_style, dir_row, meter_bar_style, primary_btn_style, raised_style,
+    seg_btn_style, studio_slider_style, studio_theme, tab_btn_style, txt, txt_bold, ACCENT_AMBER,
+    BG_BASE, DANGER_CORAL, OK_EMERALD, SFX_GOLD, TEXT_PRIMARY, TEXT_SECONDARY,
+};
+use crate::gui::visualizer::{DualEngineScope, ScopeSnapshot};
+use crate::licenses::load_license_notices;
+use crate::recorder::{default_recording_path, LiveWavRecorder};
+use crate::runtime::{
+    benchmark_model, clean_media_file, is_model_available, verify_and_import_model,
+    BenchmarkResult, EngineAudioConfig, NativeEngine, PrecleanMediaReport,
+};
+use crate::settings::{UiLang, UserSettings};
+use crate::state::AppState;
+use clearspeech_dsp::audio_scene::{AudioSceneState, SceneTransition};
+use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
+use clearspeech_dsp::{ModelId, MusicStrength};
+use clearspeech_ort::OrtRuntime;
+use iced::keyboard;
+use iced::widget::{
+    button, column, container, pick_list, progress_bar, scrollable, slider, Canvas, Space,
+};
+use iced::window;
+use iced::{Alignment, Element, Length, Size, Subscription, Task};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const FONT_REGULAR_BYTES: &[u8] = include_bytes!("../../assets/fonts/ReadexPro-Regular.ttf");
+const FONT_SEMIBOLD_BYTES: &[u8] = include_bytes!("../../assets/fonts/ReadexPro-SemiBold.ttf");
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../../../public/icons/icon128.png");
+
+async fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.await.ok()
+}
+
+const ALL_PERMISSIVE_MODELS: [ModelId; 6] = [
+    ModelId::DpdfNetHr,
+    ModelId::FastEnhancerS,
+    ModelId::FastEnhancerT,
+    ModelId::Gtcrn,
+    ModelId::DpdfNet8Hr,
+    ModelId::FastEnhancerM,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabId {
+    Live,
+    Engines,
+    Preclean,
+    Routing,
+}
+
+#[derive(Debug, Clone)]
+struct DeviceChoice {
+    id: String,
+    label: String,
+}
+
+impl std::fmt::Display for DeviceChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+impl PartialEq for DeviceChoice {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+impl Eq for DeviceChoice {}
+
+#[derive(Debug, Clone)]
+enum PrecleanStatus {
+    Queued,
+    Processing,
+    Done(PrecleanMediaReport),
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+struct PrecleanJob {
+    id: usize,
+    input_path: PathBuf,
+    status: PrecleanStatus,
+}
+
+#[derive(Debug, Clone)]
+enum Message {
+    Tick,
+    WindowIdResolved(Option<window::Id>),
+    SwitchTab(TabId),
+    ToggleLang,
+    ToggleMiniMode,
+    ToggleCapture,
+    ToggleBypass,
+    ToggleRecording,
+    SelectPreset(&'static str),
+    SetMusicStrength(MusicStrength),
+    SetSfxMode(SfxProtectionMode),
+    ToggleVoiceClarity,
+    ToggleSmartScenes,
+    SetWetMix(f32),
+    SetOutputGainDb(f32),
+    SelectModel(ModelId),
+    RequestImportModel(ModelId),
+    ModelImported(ModelId, Result<PathBuf, String>),
+    RunBenchmark,
+    BenchmarkFinished(Result<Vec<BenchmarkResult>, String>),
+    PickPrecleanFiles,
+    FilesDropped(Vec<PathBuf>),
+    ClearPrecleanQueue,
+    PrecleanFinished(usize, Result<PrecleanMediaReport, String>),
+    OpenFolder(PathBuf),
+    SelectCaptureDevice(DeviceChoice),
+    SelectOutputDevice(DeviceChoice),
+    RefreshDevicesAndApps,
+    ToggleAppRoute(u32, bool),
+    ToggleLicenses,
+    CyclePresetShortcut,
+    CloseRequested(window::Id),
+}
+
+struct SharedBackend {
+    state: Arc<Mutex<AppState>>,
+    backend: Mutex<Box<dyn AudioBackend>>,
+    ort: Option<OrtRuntime>,
+    models_dir: PathBuf,
+    doc_dir: Option<PathBuf>,
+}
+
+struct DesktopApp {
+    shared: Arc<SharedBackend>,
+    window_id: Option<window::Id>,
+    lang: UiLang,
+    tab: TabId,
+    mini_mode: bool,
+    settings: UserSettings,
+    scope: ScopeSnapshot,
+
+    // Cached snapshot of AppState for rendering
+    running: bool,
+    model: ModelId,
+    bypass: bool,
+    wet_mix: f32,
+    output_gain_db: f32,
+    smart_scenes: bool,
+    music_strength: MusicStrength,
+    sfx_mode: SfxProtectionMode,
+    voice_clarity: bool,
+    active_preset: String,
+    active_state: AudioSceneState,
+    speech_pct: f32,
+    music_pct: f32,
+    sfx_pct: f32,
+    music_reduction_db: f64,
+    sfx_protected_count: u64,
+    sustained_sfx: bool,
+    content_profile: &'static str,
+    last_rtf: f64,
+    last_infer_ms: f64,
+    latency_ms: f64,
+    last_in_rms: f32,
+    last_out_rms: f32,
+    underrun_count: u64,
+    peak_limiter_active: bool,
+    dual_mono_active: bool,
+    model_switching: bool,
+    recording: bool,
+    recording_secs: f64,
+    last_recording_path: Option<String>,
+    history: Vec<SceneTransition>,
+    error_msg: String,
+
+    // Devices, Per-App Router, Models, Pre-Clean Queue, Benchmark, Licenses
+    devices: Vec<AudioDevice>,
+    capture_dev: String,
+    output_dev: String,
+    app_streams: Vec<AppStreamInfo>,
+    app_router_err: Option<String>,
+    model_avail: HashMap<ModelId, bool>,
+    bench_running: bool,
+    bench_results: HashMap<ModelId, BenchmarkResult>,
+    preclean_jobs: Vec<PrecleanJob>,
+    next_job_id: usize,
+    preclean_busy: bool,
+    show_licenses: bool,
+    licenses_text: String,
+}
+
+fn load_app_icon() -> Option<window::Icon> {
+    let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    window::icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
+/// Launches the native `iced` desktop window.
+pub fn run_desktop_app(
+    state: Arc<Mutex<AppState>>,
+    backend: Box<dyn AudioBackend>,
+    ort: Option<OrtRuntime>,
+    models_dir: PathBuf,
+    doc_dir: Option<PathBuf>,
+) -> Result<(), String> {
+    let settings = UserSettings::load_default();
+    if let Ok(mut st) = state.lock() {
+        st.model = settings.model;
+        st.smart_scenes = settings.smart_scenes;
+        st.clean_speech_guard = settings.smart_scenes;
+        st.wet_mix = settings.wet_mix;
+        st.music_strength = settings.music_strength;
+        st.sfx_mode = settings.sfx_mode;
+        st.voice_clarity = settings.voice_clarity;
+        st.output_gain_db = settings.output_gain_db;
+        st.active_preset = settings.preset.clone();
+        st.latency_ms = settings.model.spec().algorithmic_delay_samples as f64 / 48.0;
+    }
+
+    let shared = Arc::new(SharedBackend {
+        state,
+        backend: Mutex::new(backend),
+        ort,
+        models_dir,
+        doc_dir,
+    });
+
+    let init_size = if settings.mini_mode {
+        Size::new(400.0, 200.0)
+    } else {
+        Size::new(960.0, 700.0)
+    };
+
+    let shared_for_boot = Arc::clone(&shared);
+    let res = iced::application(
+        DesktopApp::title,
+        DesktopApp::update,
+        DesktopApp::view,
+    )
+    .theme(|_| studio_theme())
+    .subscription(DesktopApp::subscription)
+    .font(FONT_REGULAR_BYTES)
+    .font(FONT_SEMIBOLD_BYTES)
+    .default_font(theme::FONT_REGULAR)
+    .window(window::Settings {
+        size: init_size,
+        min_size: Some(Size::new(380.0, 180.0)),
+        icon: load_app_icon(),
+        exit_on_close_request: false,
+        ..Default::default()
+    })
+    .run_with(move || DesktopApp::new(shared_for_boot, settings));
+
+    res.map_err(|e| format!("GUI error: {e}"))
+}
+
+impl DesktopApp {
+    fn new(shared: Arc<SharedBackend>, settings: UserSettings) -> (Self, Task<Message>) {
+        let licenses_text = load_license_notices(shared.doc_dir.as_deref());
+        let mut app = Self {
+            shared,
+            window_id: None,
+            lang: settings.language,
+            tab: TabId::Live,
+            mini_mode: settings.mini_mode,
+            capture_dev: settings.capture_dev.clone(),
+            output_dev: settings.output_dev.clone(),
+            settings,
+            scope: ScopeSnapshot::default(),
+            running: false,
+            model: ModelId::DpdfNetHr,
+            bypass: false,
+            wet_mix: 1.0,
+            output_gain_db: 0.0,
+            smart_scenes: true,
+            music_strength: MusicStrength::Balanced,
+            sfx_mode: SfxProtectionMode::Extended,
+            voice_clarity: false,
+            active_preset: "auto".to_string(),
+            active_state: AudioSceneState::WarmupSync,
+            speech_pct: 0.0,
+            music_pct: 0.0,
+            sfx_pct: 0.0,
+            music_reduction_db: 0.0,
+            sfx_protected_count: 0,
+            sustained_sfx: false,
+            content_profile: "balanced",
+            last_rtf: 0.0,
+            last_infer_ms: 0.0,
+            latency_ms: 50.0,
+            last_in_rms: 0.0,
+            last_out_rms: 0.0,
+            underrun_count: 0,
+            peak_limiter_active: false,
+            dual_mono_active: false,
+            model_switching: false,
+            recording: false,
+            recording_secs: 0.0,
+            last_recording_path: None,
+            history: Vec::new(),
+            error_msg: String::new(),
+            devices: Vec::new(),
+            app_streams: Vec::new(),
+            app_router_err: None,
+            model_avail: HashMap::new(),
+            bench_running: false,
+            bench_results: HashMap::new(),
+            preclean_jobs: Vec::new(),
+            next_job_id: 1,
+            preclean_busy: false,
+            show_licenses: false,
+            licenses_text,
+        };
+        app.refresh_devices_and_apps();
+        app.refresh_model_availability();
+        app.sync_from_shared();
+        let task = window::get_oldest().map(Message::WindowIdResolved);
+        (app, task)
+    }
+
+    fn title(&self) -> String {
+        strings(self.lang).app_title.to_string()
+    }
+
+    fn refresh_model_availability(&mut self) {
+        self.model_avail.clear();
+        for m in ALL_PERMISSIVE_MODELS {
+            self.model_avail
+                .insert(m, is_model_available(&self.shared.models_dir, m));
+        }
+    }
+
+    fn refresh_devices_and_apps(&mut self) {
+        if let Ok(b) = self.shared.backend.lock() {
+            if let Ok(devs) = b.list_output_devices() {
+                self.devices = devs;
+            }
+        }
+        match list_active_app_streams() {
+            Ok(streams) => {
+                self.app_streams = streams;
+                self.app_router_err = None;
+            }
+            Err(e) => {
+                self.app_router_err = Some(e);
+            }
+        }
+    }
+
+    fn persist_settings(&mut self) {
+        self.settings.language = self.lang;
+        self.settings.model = self.model;
+        self.settings.preset = self.active_preset.clone();
+        self.settings.music_strength = self.music_strength;
+        self.settings.sfx_mode = self.sfx_mode;
+        self.settings.voice_clarity = self.voice_clarity;
+        self.settings.smart_scenes = self.smart_scenes;
+        self.settings.wet_mix = self.wet_mix;
+        self.settings.output_gain_db = self.output_gain_db;
+        self.settings.capture_dev = self.capture_dev.clone();
+        self.settings.output_dev = self.output_dev.clone();
+        self.settings.mini_mode = self.mini_mode;
+        self.settings.save_default();
+    }
+
+    fn sync_from_shared(&mut self) {
+        if let Ok(st) = self.shared.state.try_lock() {
+            self.running = st.running;
+            self.model = st.model;
+            self.bypass = st.bypass;
+            self.wet_mix = st.wet_mix;
+            self.output_gain_db = st.output_gain_db;
+            self.smart_scenes = st.smart_scenes;
+            self.music_strength = st.music_strength;
+            self.sfx_mode = st.sfx_mode;
+            self.voice_clarity = st.voice_clarity;
+            self.active_preset = st.active_preset.clone();
+            self.active_state = st.active_state();
+            self.music_reduction_db = st.music_reduction_db;
+            self.last_rtf = st.last_rtf;
+            self.last_infer_ms = st.last_infer_ms;
+            self.latency_ms = st.latency_ms;
+            self.last_in_rms = st.last_in_rms;
+            self.last_out_rms = st.last_out_rms;
+            self.underrun_count = st.underrun_count;
+            self.peak_limiter_active = st.peak_limiter_active;
+            self.dual_mono_active = st.dual_mono_active;
+            self.model_switching = st.model_switching;
+            self.recording = st.recording;
+            self.recording_secs = st.recording_secs;
+            self.last_recording_path = st.last_recording_path.clone();
+            self.error_msg = st.error.clone();
+
+            self.scope = ScopeSnapshot {
+                dry: st.dry_rms_hist,
+                out: st.out_rms_hist,
+                red_db: st.red_db_hist,
+                sfx: st.sfx_hist,
+                pos: st.hist_pos,
+                running: st.running,
+                bypass: st.bypass,
+            };
+
+            if let Some(ref sc) = st.scene_telemetry {
+                self.speech_pct = if st.running {
+                    (sc.speech_activity as f32 * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                self.music_pct = if st.running && !st.bypass {
+                    (sc.music_activity as f32 * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                self.sfx_pct = if st.running && !st.bypass {
+                    (sc.sfx_restore as f32 * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                self.sfx_protected_count = sc.sfx_protected_count;
+                self.sustained_sfx = sc.sustained_sfx;
+                self.content_profile = sc.content_profile.as_str();
+                self.history.clear();
+                for tr in sc.history.iter().take(sc.history_len).flatten() {
+                    self.history.push(*tr);
+                }
+            } else {
+                self.speech_pct = 0.0;
+                self.music_pct = 0.0;
+                self.sfx_pct = 0.0;
+                self.sustained_sfx = false;
+            }
+        }
+    }
+
+    fn toggle_capture(&mut self) {
+        if self.running {
+            self.stop_recording_if_active();
+            if let Ok(mut b) = self.shared.backend.lock() {
+                b.stop();
+            }
+            if let Ok(mut st) = self.shared.state.lock() {
+                st.running = false;
+            }
+            self.sync_from_shared();
+            return;
+        }
+
+        let Some(ref ort) = self.shared.ort else {
+            self.error_msg = "ONNX Runtime unavailable".to_string();
+            return;
+        };
+        let (model, guard, ms, sm, vc) = if let Ok(mut st) = self.shared.state.lock() {
+            st.error.clear();
+            (
+                st.model,
+                st.smart_scenes && st.clean_speech_guard,
+                st.music_strength,
+                st.sfx_mode,
+                st.voice_clarity,
+            )
+        } else {
+            return;
+        };
+
+        match NativeEngine::new(
+            ort.clone(),
+            self.shared.models_dir.clone(),
+            model,
+            guard,
+        ) {
+            Ok(mut eng) => {
+                eng.set_music_strength(ms);
+                eng.set_sfx_mode(sm);
+                eng.set_voice_clarity(vc);
+                let cap_opt = if self.capture_dev.is_empty() {
+                    None
+                } else {
+                    Some(self.capture_dev.as_str())
+                };
+                let out_opt = if self.output_dev.is_empty() {
+                    None
+                } else {
+                    Some(self.output_dev.as_str())
+                };
+                if let Ok(mut b) = self.shared.backend.lock() {
+                    if let Err(e) = b.start(cap_opt, out_opt, Arc::clone(&self.shared.state), eng) {
+                        if let Ok(mut st) = self.shared.state.lock() {
+                            st.running = false;
+                            st.error = e;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.running = false;
+                    st.error = e;
+                }
+            }
+        }
+        self.sync_from_shared();
+    }
+
+    fn stop_recording_if_active(&mut self) {
+        let rec_opt = if let Ok(mut st) = self.shared.state.lock() {
+            st.recording = false;
+            st.recording_secs = 0.0;
+            st.active_recorder.take()
+        } else {
+            None
+        };
+        if let Some(rec) = rec_opt {
+            match rec.stop() {
+                Ok((path, _dur)) => {
+                    if let Ok(mut st) = self.shared.state.lock() {
+                        st.last_recording_path = Some(path.to_string_lossy().into_owned());
+                    }
+                }
+                Err(e) => {
+                    if let Ok(mut st) = self.shared.state.lock() {
+                        st.error = e;
+                    }
+                }
+            }
+        }
+    }
+
+    fn toggle_recording(&mut self) {
+        if self.recording {
+            self.stop_recording_if_active();
+            self.sync_from_shared();
+            return;
+        }
+        let path = default_recording_path();
+        match LiveWavRecorder::start(path) {
+            Ok(rec) => {
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.active_recorder = Some(rec);
+                    st.recording = true;
+                    st.recording_secs = 0.0;
+                    st.error.clear();
+                }
+            }
+            Err(e) => {
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.error = e;
+                }
+            }
+        }
+        self.sync_from_shared();
+    }
+
+    fn enqueue_preclean_paths(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
+        for p in paths {
+            if p.is_file() {
+                let id = self.next_job_id;
+                self.next_job_id += 1;
+                self.preclean_jobs.push(PrecleanJob {
+                    id,
+                    input_path: p,
+                    status: PrecleanStatus::Queued,
+                });
+            }
+        }
+        self.start_next_preclean_job()
+    }
+
+    fn start_next_preclean_job(&mut self) -> Task<Message> {
+        if self.preclean_busy {
+            return Task::none();
+        }
+        let Some(idx) = self
+            .preclean_jobs
+            .iter()
+            .position(|j| matches!(j.status, PrecleanStatus::Queued))
+        else {
+            return Task::none();
+        };
+        let Some(ort) = self.shared.ort.clone() else {
+            self.preclean_jobs[idx].status =
+                PrecleanStatus::Failed("ONNX Runtime unavailable".to_string());
+            return Task::none();
+        };
+
+        self.preclean_busy = true;
+        self.preclean_jobs[idx].status = PrecleanStatus::Processing;
+        let job_id = self.preclean_jobs[idx].id;
+        let input_path = self.preclean_jobs[idx].input_path.clone();
+        let models_dir = self.shared.models_dir.clone();
+        let model = self.model;
+        let guard = self.smart_scenes;
+        let wet_mix = self.wet_mix;
+        let cfg = EngineAudioConfig {
+            music_strength: self.music_strength,
+            sfx_mode: self.sfx_mode,
+            voice_clarity: self.voice_clarity,
+        };
+
+        Task::perform(
+            async move {
+                let res = run_blocking(move || {
+                    clean_media_file(&ort, &models_dir, model, guard, wet_mix, cfg, &input_path)
+                })
+                .await
+                .unwrap_or_else(|| Err("worker thread exited".to_string()));
+                (job_id, res)
+            },
+            |(id, res)| Message::PrecleanFinished(id, res),
+        )
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Tick => {
+                self.sync_from_shared();
+                Task::none()
+            }
+            Message::WindowIdResolved(id) => {
+                self.window_id = id;
+                Task::none()
+            }
+            Message::SwitchTab(t) => {
+                self.tab = t;
+                if t == TabId::Routing {
+                    self.refresh_devices_and_apps();
+                }
+                Task::none()
+            }
+            Message::ToggleLang => {
+                self.lang = match self.lang {
+                    UiLang::Ar => UiLang::En,
+                    UiLang::En => UiLang::Ar,
+                };
+                self.persist_settings();
+                Task::none()
+            }
+            Message::ToggleMiniMode => {
+                self.mini_mode = !self.mini_mode;
+                self.persist_settings();
+                if let Some(wid) = self.window_id {
+                    let sz = if self.mini_mode {
+                        Size::new(400.0, 200.0)
+                    } else {
+                        Size::new(960.0, 700.0)
+                    };
+                    return window::resize(wid, sz);
+                }
+                Task::none()
+            }
+            Message::ToggleCapture => {
+                self.toggle_capture();
+                Task::none()
+            }
+            Message::ToggleBypass => {
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.bypass = !st.bypass;
+                }
+                self.sync_from_shared();
+                Task::none()
+            }
+            Message::ToggleRecording => {
+                self.toggle_recording();
+                Task::none()
+            }
+            Message::SelectPreset(p) => {
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.apply_preset(p);
+                }
+                self.sync_from_shared();
+                self.persist_settings();
+                Task::none()
+            }
+            Message::CyclePresetShortcut => {
+                let next = match self.active_preset.as_str() {
+                    "auto" => "cinema_sfx",
+                    "cinema_sfx" => "strong",
+                    "strong" => "gentle",
+                    _ => "auto",
+                };
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.apply_preset(next);
+                }
+                self.sync_from_shared();
+                self.persist_settings();
+                Task::none()
+            }
+            Message::SetMusicStrength(ms) => {
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.music_strength = ms;
+                    st.active_preset = "custom".to_string();
+                }
+                self.sync_from_shared();
+                self.persist_settings();
+                Task::none()
+            }
+            Message::SetSfxMode(sm) => {
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.sfx_mode = sm;
+                    st.active_preset = "custom".to_string();
+                }
+                self.sync_from_shared();
+                self.persist_settings();
+                Task::none()
+            }
+            Message::ToggleVoiceClarity => {
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.voice_clarity = !st.voice_clarity;
+                    st.active_preset = "custom".to_string();
+                }
+                self.sync_from_shared();
+                self.persist_settings();
+                Task::none()
+            }
+            Message::ToggleSmartScenes => {
+                if let Ok(mut st) = self.shared.state.lock() {
+                    let next = !st.smart_scenes;
+                    st.smart_scenes = next;
+                    st.clean_speech_guard = next;
+                    st.active_preset = "custom".to_string();
+                }
+                self.sync_from_shared();
+                self.persist_settings();
+                Task::none()
+            }
+            Message::SetWetMix(val) => {
+                let clamped = val.clamp(0.0, 1.0);
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.wet_mix = clamped;
+                    st.active_preset = "custom".to_string();
+                }
+                self.sync_from_shared();
+                self.persist_settings();
+                Task::none()
+            }
+            Message::SetOutputGainDb(db) => {
+                let clamped = db.clamp(-6.0, 6.0);
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.output_gain_db = clamped;
+                }
+                self.sync_from_shared();
+                self.persist_settings();
+                Task::none()
+            }
+            Message::SelectModel(m) => {
+                if m == ModelId::StemgenRt {
+                    return Task::none();
+                }
+                if !self.model_avail.get(&m).copied().unwrap_or(false) {
+                    return Task::none();
+                }
+                if let Ok(mut st) = self.shared.state.lock() {
+                    st.model = m;
+                    st.error.clear();
+                    if !st.running {
+                        st.latency_ms = m.spec().algorithmic_delay_samples as f64 / 48.0;
+                    }
+                }
+                self.sync_from_shared();
+                self.persist_settings();
+                Task::none()
+            }
+            Message::RequestImportModel(m) => Task::perform(
+                async move {
+                    let picked = rfd::AsyncFileDialog::new()
+                        .add_filter("ONNX Model", &["onnx"])
+                        .pick_file()
+                        .await;
+                    let Some(fh) = picked else {
+                        return (m, Err("cancelled".to_string()));
+                    };
+                    let path = fh.path().to_path_buf();
+                    let res = run_blocking(move || verify_and_import_model(m, &path))
+                        .await
+                        .unwrap_or_else(|| Err("import thread exited".to_string()));
+                    (m, res)
+                },
+                |(m, res)| Message::ModelImported(m, res),
+            ),
+            Message::ModelImported(m, res) => {
+                match res {
+                    Ok(_) => {
+                        self.refresh_model_availability();
+                        if let Ok(mut st) = self.shared.state.lock() {
+                            st.model = m;
+                            st.error.clear();
+                        }
+                        self.sync_from_shared();
+                        self.persist_settings();
+                    }
+                    Err(e) if e == "cancelled" => {}
+                    Err(e) => {
+                        self.error_msg = e;
+                    }
+                }
+                Task::none()
+            }
+            Message::RunBenchmark => {
+                if self.bench_running {
+                    return Task::none();
+                }
+                let Some(ort) = self.shared.ort.clone() else {
+                    self.error_msg = "ONNX Runtime unavailable".to_string();
+                    return Task::none();
+                };
+                self.bench_running = true;
+                let models_dir = self.shared.models_dir.clone();
+                let available: Vec<ModelId> = ALL_PERMISSIVE_MODELS
+                    .into_iter()
+                    .filter(|m| self.model_avail.get(m).copied().unwrap_or(false))
+                    .collect();
+                Task::perform(
+                    async move {
+                        run_blocking(move || {
+                            let mut out = Vec::new();
+                            for m in available {
+                                if let Ok(r) = benchmark_model(&ort, &models_dir, m, 60) {
+                                    out.push(r);
+                                }
+                            }
+                            Ok(out)
+                        })
+                        .await
+                        .unwrap_or_else(|| Err("benchmark thread exited".to_string()))
+                    },
+                    Message::BenchmarkFinished,
+                )
+            }
+            Message::BenchmarkFinished(res) => {
+                self.bench_running = false;
+                if let Ok(list) = res {
+                    self.bench_results.clear();
+                    for item in list {
+                        self.bench_results.insert(item.model, item);
+                    }
+                }
+                Task::none()
+            }
+            Message::PickPrecleanFiles => Task::perform(
+                async {
+                    let files = rfd::AsyncFileDialog::new()
+                        .add_filter(
+                            "Audio / Video",
+                            &["wav", "mp4", "mkv", "webm", "mp3", "m4a", "flac", "ogg"],
+                        )
+                        .pick_files()
+                        .await;
+                    files
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|f| f.path().to_path_buf())
+                        .collect()
+                },
+                Message::FilesDropped,
+            ),
+            Message::FilesDropped(paths) => {
+                if !paths.is_empty() {
+                    self.tab = TabId::Preclean;
+                    self.mini_mode = false;
+                }
+                self.enqueue_preclean_paths(paths)
+            }
+            Message::ClearPrecleanQueue => {
+                self.preclean_jobs
+                    .retain(|j| matches!(j.status, PrecleanStatus::Processing));
+                Task::none()
+            }
+            Message::PrecleanFinished(job_id, res) => {
+                self.preclean_busy = false;
+                if let Some(job) = self.preclean_jobs.iter_mut().find(|j| j.id == job_id) {
+                    job.status = match res {
+                        Ok(r) => PrecleanStatus::Done(r),
+                        Err(e) => PrecleanStatus::Failed(e),
+                    };
+                }
+                self.start_next_preclean_job()
+            }
+            Message::OpenFolder(path) => {
+                let target = if path.is_file() {
+                    path.parent().unwrap_or(&path).to_path_buf()
+                } else {
+                    path
+                };
+                open_folder_in_os(&target);
+                Task::none()
+            }
+            Message::SelectCaptureDevice(choice) => {
+                self.capture_dev = choice.id;
+                self.persist_settings();
+                Task::none()
+            }
+            Message::SelectOutputDevice(choice) => {
+                self.output_dev = choice.id;
+                self.persist_settings();
+                Task::none()
+            }
+            Message::RefreshDevicesAndApps => {
+                self.refresh_devices_and_apps();
+                Task::none()
+            }
+            Message::ToggleAppRoute(stream_id, target_route) => {
+                match set_app_stream_routed(stream_id, target_route) {
+                    Ok(()) => self.refresh_devices_and_apps(),
+                    Err(e) => self.app_router_err = Some(e),
+                }
+                Task::none()
+            }
+            Message::ToggleLicenses => {
+                self.show_licenses = !self.show_licenses;
+                Task::none()
+            }
+            Message::CloseRequested(wid) => {
+                self.stop_recording_if_active();
+                if let Ok(mut b) = self.shared.backend.lock() {
+                    b.stop();
+                }
+                self.persist_settings();
+                window::close(wid)
+            }
+        }
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let tick = iced::time::every(Duration::from_millis(42)).map(|_| Message::Tick);
+        let events = iced::event::listen_with(|event, _status, wid| match event {
+            iced::Event::Window(window::Event::CloseRequested) => {
+                Some(Message::CloseRequested(wid))
+            }
+            iced::Event::Window(window::Event::FileDropped(path)) => {
+                Some(Message::FilesDropped(vec![path]))
+            }
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key, modifiers, ..
+            }) => {
+                if modifiers.control() && key == keyboard::Key::Named(keyboard::key::Named::Space) {
+                    return Some(Message::ToggleCapture);
+                }
+                if let keyboard::Key::Character(ref ch) = key {
+                    let c = ch.to_ascii_lowercase();
+                    if modifiers.control() && modifiers.shift() && c == "m" {
+                        return Some(Message::ToggleMiniMode);
+                    }
+                    if modifiers.alt() && modifiers.shift() && c == "m" {
+                        return Some(Message::CyclePresetShortcut);
+                    }
+                    if modifiers.control() && c == "b" {
+                        return Some(Message::ToggleBypass);
+                    }
+                    if modifiers.control() && c == "r" {
+                        return Some(Message::ToggleRecording);
+                    }
+                    if modifiers.control() && c == "1" {
+                        return Some(Message::SwitchTab(TabId::Live));
+                    }
+                    if modifiers.control() && c == "2" {
+                        return Some(Message::SwitchTab(TabId::Engines));
+                    }
+                    if modifiers.control() && c == "3" {
+                        return Some(Message::SwitchTab(TabId::Preclean));
+                    }
+                    if modifiers.control() && c == "4" {
+                        return Some(Message::SwitchTab(TabId::Routing));
+                    }
+                }
+                None
+            }
+            _ => None,
+        });
+        Subscription::batch([tick, events])
+    }
+
+    fn view(&self) -> Element<'_, Message> {
+        let t = strings(self.lang);
+        if self.mini_mode {
+            return self.view_mini_mode(t);
+        }
+
+        let state_label = if !self.running {
+            if self.lang == UiLang::Ar {
+                "متوقف"
+            } else {
+                "Idle"
+            }
+        } else if self.lang == UiLang::Ar {
+            self.active_state.label_ar()
+        } else {
+            self.active_state.label_en()
+        };
+        let state_color = if !self.running {
+            TEXT_SECONDARY
+        } else if self.bypass {
+            ACCENT_AMBER
+        } else {
+            OK_EMERALD
+        };
+
+        let header = container(
+            dir_row(
+                self.lang,
+                vec![
+                    txt_bold(t.app_title).size(16).color(TEXT_PRIMARY).into(),
+                    container(txt(state_label).size(12).color(state_color))
+                        .padding([4, 10])
+                        .style(badge_style(state_color))
+                        .into(),
+                    Space::with_width(Length::Fill).into(),
+                    button(txt(t.mini_off).size(12))
+                        .padding([6, 10])
+                        .style(seg_btn_style(false))
+                        .on_press(Message::ToggleMiniMode)
+                        .into(),
+                    button(txt_bold(t.lang_switch).size(12))
+                        .padding([6, 10])
+                        .style(seg_btn_style(false))
+                        .on_press(Message::ToggleLang)
+                        .into(),
+                ],
+                8,
+            ),
+        )
+        .padding([10, 14])
+        .style(card_style);
+
+        let tabs = dir_row(
+            self.lang,
+            vec![
+                button(txt_bold(t.tab_live).size(13))
+                    .padding([8, 12])
+                    .style(tab_btn_style(self.tab == TabId::Live))
+                    .on_press(Message::SwitchTab(TabId::Live))
+                    .into(),
+                button(txt_bold(t.tab_engines).size(13))
+                    .padding([8, 12])
+                    .style(tab_btn_style(self.tab == TabId::Engines))
+                    .on_press(Message::SwitchTab(TabId::Engines))
+                    .into(),
+                button(txt_bold(t.tab_preclean).size(13))
+                    .padding([8, 12])
+                    .style(tab_btn_style(self.tab == TabId::Preclean))
+                    .on_press(Message::SwitchTab(TabId::Preclean))
+                    .into(),
+                button(txt_bold(t.tab_routing).size(13))
+                    .padding([8, 12])
+                    .style(tab_btn_style(self.tab == TabId::Routing))
+                    .on_press(Message::SwitchTab(TabId::Routing))
+                    .into(),
+            ],
+            8,
+        );
+
+        let body: Element<'_, Message> = match self.tab {
+            TabId::Live => self.view_live_tab(t),
+            TabId::Engines => self.view_engines_tab(t),
+            TabId::Preclean => self.view_preclean_tab(t),
+            TabId::Routing => self.view_routing_tab(t),
+        };
+
+        let mut root_col = column![header, tabs].spacing(10).padding(12);
+        if !self.error_msg.is_empty() {
+            root_col = root_col.push(
+                container(txt(&self.error_msg).size(12).color(DANGER_CORAL))
+                    .padding([8, 12])
+                    .width(Length::Fill)
+                    .style(badge_style(DANGER_CORAL)),
+            );
+        }
+        root_col = root_col.push(scrollable(body).height(Length::Fill));
+
+        container(root_col)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(BG_BASE.into()),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    fn view_mini_mode(&self, t: &'static i18n::GuiText) -> Element<'_, Message> {
+        let start_label = if self.running { t.stop_btn } else { t.start_btn };
+        let bypass_label = if self.bypass { t.bypass_on } else { t.bypass_off };
+        let db_str = if self.running && !self.bypass && self.music_reduction_db > 0.2 {
+            format!("-{:.1} dB", self.music_reduction_db)
+        } else {
+            "0.0 dB".to_string()
+        };
+
+        let col = column![
+            dir_row(
+                self.lang,
+                vec![
+                    txt_bold("ClearSpeech").size(14).color(TEXT_PRIMARY).into(),
+                    container(txt(db_str).size(12).color(ACCENT_AMBER))
+                        .padding([3, 8])
+                        .style(badge_style(ACCENT_AMBER))
+                        .into(),
+                    Space::with_width(Length::Fill).into(),
+                    button(txt(t.mini_on).size(12))
+                        .padding([5, 9])
+                        .style(seg_btn_style(false))
+                        .on_press(Message::ToggleMiniMode)
+                        .into(),
+                ],
+                8,
+            ),
+            dir_row(
+                self.lang,
+                vec![
+                    button(txt_bold(start_label).size(13))
+                        .padding([10, 14])
+                        .width(Length::Fill)
+                        .style(primary_btn_style(self.running))
+                        .on_press(Message::ToggleCapture)
+                        .into(),
+                    button(txt_bold(bypass_label).size(12))
+                        .padding([10, 12])
+                        .style(seg_btn_style(self.bypass))
+                        .on_press(Message::ToggleBypass)
+                        .into(),
+                ],
+                8,
+            ),
+            dir_row(
+                self.lang,
+                vec![
+                    button(txt(t.preset_auto).size(11))
+                        .padding([5, 8])
+                        .width(Length::Fill)
+                        .style(seg_btn_style(self.active_preset == "auto"))
+                        .on_press(Message::SelectPreset("auto"))
+                        .into(),
+                    button(txt(t.preset_cinema).size(11))
+                        .padding([5, 8])
+                        .width(Length::Fill)
+                        .style(seg_btn_style(self.active_preset == "cinema_sfx"))
+                        .on_press(Message::SelectPreset("cinema_sfx"))
+                        .into(),
+                    button(txt(t.preset_strong).size(11))
+                        .padding([5, 8])
+                        .width(Length::Fill)
+                        .style(seg_btn_style(self.active_preset == "strong"))
+                        .on_press(Message::SelectPreset("strong"))
+                        .into(),
+                ],
+                6,
+            ),
+        ]
+        .spacing(10)
+        .padding(12);
+
+        container(col)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(BG_BASE.into()),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    fn view_live_tab(&self, t: &'static i18n::GuiText) -> Element<'_, Message> {
+        let start_label = if self.running { t.stop_btn } else { t.start_btn };
+        let bypass_label = if self.bypass { t.bypass_on } else { t.bypass_off };
+        let rec_label = if self.recording {
+            format!("{} ({:.1}s)", t.rec_stop, self.recording_secs)
+        } else {
+            t.rec_start.to_string()
+        };
+
+        let actions = container(
+            column![
+                dir_row(
+                    self.lang,
+                    vec![
+                        button(txt_bold(start_label).size(14))
+                            .padding([11, 16])
+                            .width(Length::FillPortion(2))
+                            .style(primary_btn_style(self.running))
+                            .on_press(Message::ToggleCapture)
+                            .into(),
+                        button(txt_bold(bypass_label).size(13))
+                            .padding([11, 14])
+                            .width(Length::FillPortion(1))
+                            .style(seg_btn_style(self.bypass))
+                            .on_press(Message::ToggleBypass)
+                            .into(),
+                        button(txt_bold(rec_label).size(13))
+                            .padding([11, 14])
+                            .width(Length::FillPortion(1))
+                            .style(seg_btn_style(self.recording))
+                            .on_press(Message::ToggleRecording)
+                            .into(),
+                    ],
+                    8,
+                ),
+            ]
+            .push_maybe(self.last_recording_path.as_ref().map(|p| {
+                dir_row(
+                    self.lang,
+                    vec![
+                        txt(format!("{} {p}", t.rec_saved_prefix))
+                            .size(12)
+                            .color(OK_EMERALD)
+                            .into(),
+                        button(txt(t.preclean_open_dir).size(11))
+                            .padding([4, 8])
+                            .style(seg_btn_style(false))
+                            .on_press(Message::OpenFolder(PathBuf::from(p)))
+                            .into(),
+                    ],
+                    8,
+                )
+            }))
+            .spacing(8),
+        )
+        .padding(card_pad())
+        .width(Length::Fill)
+        .style(card_style);
+
+        let music_val_str = if self.running && !self.bypass && self.music_reduction_db > 0.2 {
+            format!("{:.0}% (-{:.1} dB)", self.music_pct, self.music_reduction_db)
+        } else {
+            format!("{:.0}%", self.music_pct)
+        };
+
+        let mut meta_items: Vec<Element<'_, Message>> = vec![
+            txt(format!("{} {}", t.sfx_protected_prefix, self.sfx_protected_count))
+                .size(12)
+                .color(TEXT_SECONDARY)
+                .into(),
+            Space::with_width(Length::Fill).into(),
+        ];
+        if self.running && !self.bypass && self.sustained_sfx {
+            meta_items.push(
+                container(txt_bold(t.long_sfx_badge).size(11).color(SFX_GOLD))
+                    .padding([3, 8])
+                    .style(badge_style(SFX_GOLD))
+                    .into(),
+            );
+        }
+        meta_items.push(
+            container(
+                txt(content_profile_label(self.content_profile, self.lang))
+                    .size(11)
+                    .color(TEXT_PRIMARY),
+            )
+            .padding([3, 8])
+            .style(raised_style)
+            .into(),
+        );
+
+        let scope_card = container(
+            column![
+                dir_row(
+                    self.lang,
+                    vec![
+                        txt_bold(t.scope_title).size(13).color(TEXT_PRIMARY).into(),
+                        Space::with_width(Length::Fill).into(),
+                        txt(t.scope_legend).size(11).color(TEXT_SECONDARY).into(),
+                    ],
+                    8,
+                ),
+                Canvas::new(DualEngineScope { snap: &self.scope })
+                    .width(Length::Fill)
+                    .height(Length::Fixed(88.0)),
+                dir_row(
+                    self.lang,
+                    vec![
+                        column![
+                            dir_row(
+                                self.lang,
+                                vec![
+                                    txt(t.meter_speech).size(12).color(TEXT_SECONDARY).into(),
+                                    Space::with_width(Length::Fill).into(),
+                                    txt(format!("{:.0}%", self.speech_pct)).size(12).into(),
+                                ],
+                                4,
+                            ),
+                            progress_bar(0.0..=100.0, self.speech_pct)
+                                .height(6)
+                                .style(meter_bar_style(OK_EMERALD)),
+                        ]
+                        .spacing(4)
+                        .width(Length::Fill)
+                        .into(),
+                        column![
+                            dir_row(
+                                self.lang,
+                                vec![
+                                    txt(t.meter_music).size(12).color(TEXT_SECONDARY).into(),
+                                    Space::with_width(Length::Fill).into(),
+                                    txt(music_val_str).size(12).color(ACCENT_AMBER).into(),
+                                ],
+                                4,
+                            ),
+                            progress_bar(0.0..=100.0, self.music_pct)
+                                .height(6)
+                                .style(meter_bar_style(ACCENT_AMBER)),
+                        ]
+                        .spacing(4)
+                        .width(Length::Fill)
+                        .into(),
+                        column![
+                            dir_row(
+                                self.lang,
+                                vec![
+                                    txt(t.meter_sfx).size(12).color(TEXT_SECONDARY).into(),
+                                    Space::with_width(Length::Fill).into(),
+                                    txt(format!("{:.0}%", self.sfx_pct)).size(12).color(SFX_GOLD).into(),
+                                ],
+                                4,
+                            ),
+                            progress_bar(0.0..=100.0, self.sfx_pct)
+                                .height(6)
+                                .style(meter_bar_style(SFX_GOLD)),
+                        ]
+                        .spacing(4)
+                        .width(Length::Fill)
+                        .into(),
+                    ],
+                    12,
+                ),
+                dir_row(self.lang, meta_items, 8),
+            ]
+            .spacing(10),
+        )
+        .padding(card_pad())
+        .width(Length::Fill)
+        .style(card_style);
+
+        let presets_card = container(
+            column![
+                txt_bold(t.presets_heading).size(13).color(TEXT_SECONDARY),
+                dir_row(
+                    self.lang,
+                    vec![
+                        button(txt_bold(t.preset_auto).size(12))
+                            .padding([8, 10])
+                            .width(Length::Fill)
+                            .style(seg_btn_style(self.active_preset == "auto"))
+                            .on_press(Message::SelectPreset("auto"))
+                            .into(),
+                        button(txt_bold(t.preset_cinema).size(12))
+                            .padding([8, 10])
+                            .width(Length::Fill)
+                            .style(seg_btn_style(self.active_preset == "cinema_sfx"))
+                            .on_press(Message::SelectPreset("cinema_sfx"))
+                            .into(),
+                        button(txt_bold(t.preset_strong).size(12))
+                            .padding([8, 10])
+                            .width(Length::Fill)
+                            .style(seg_btn_style(self.active_preset == "strong"))
+                            .on_press(Message::SelectPreset("strong"))
+                            .into(),
+                        button(txt_bold(t.preset_gentle).size(12))
+                            .padding([8, 10])
+                            .width(Length::Fill)
+                            .style(seg_btn_style(self.active_preset == "gentle"))
+                            .on_press(Message::SelectPreset("gentle"))
+                            .into(),
+                    ],
+                    8,
+                ),
+                dir_row(
+                    self.lang,
+                    vec![
+                        column![
+                            txt(t.strength_heading).size(12).color(TEXT_SECONDARY),
+                            dir_row(
+                                self.lang,
+                                vec![
+                                    button(txt(t.strength_gentle).size(12))
+                                        .padding([7, 8])
+                                        .width(Length::Fill)
+                                        .style(seg_btn_style(self.music_strength == MusicStrength::Gentle))
+                                        .on_press(Message::SetMusicStrength(MusicStrength::Gentle))
+                                        .into(),
+                                    button(txt(t.strength_balanced).size(12))
+                                        .padding([7, 8])
+                                        .width(Length::Fill)
+                                        .style(seg_btn_style(self.music_strength == MusicStrength::Balanced))
+                                        .on_press(Message::SetMusicStrength(MusicStrength::Balanced))
+                                        .into(),
+                                    button(txt(t.strength_ultra).size(12))
+                                        .padding([7, 8])
+                                        .width(Length::Fill)
+                                        .style(seg_btn_style(self.music_strength == MusicStrength::Ultra))
+                                        .on_press(Message::SetMusicStrength(MusicStrength::Ultra))
+                                        .into(),
+                                ],
+                                6,
+                            ),
+                        ]
+                        .spacing(6)
+                        .width(Length::Fill)
+                        .into(),
+                        column![
+                            txt(t.sfx_mode_heading).size(12).color(TEXT_SECONDARY),
+                            dir_row(
+                                self.lang,
+                                vec![
+                                    button(txt(t.sfx_off).size(12))
+                                        .padding([7, 8])
+                                        .width(Length::Fill)
+                                        .style(seg_btn_style(self.sfx_mode == SfxProtectionMode::Off))
+                                        .on_press(Message::SetSfxMode(SfxProtectionMode::Off))
+                                        .into(),
+                                    button(txt(t.sfx_standard).size(12))
+                                        .padding([7, 8])
+                                        .width(Length::Fill)
+                                        .style(seg_btn_style(self.sfx_mode == SfxProtectionMode::Standard))
+                                        .on_press(Message::SetSfxMode(SfxProtectionMode::Standard))
+                                        .into(),
+                                    button(txt(t.sfx_extended).size(12))
+                                        .padding([7, 8])
+                                        .width(Length::Fill)
+                                        .style(seg_btn_style(self.sfx_mode == SfxProtectionMode::Extended))
+                                        .on_press(Message::SetSfxMode(SfxProtectionMode::Extended))
+                                        .into(),
+                                ],
+                                6,
+                            ),
+                        ]
+                        .spacing(6)
+                        .width(Length::Fill)
+                        .into(),
+                    ],
+                    12,
+                ),
+                dir_row(
+                    self.lang,
+                    vec![
+                        button(txt_bold(t.voice_clarity).size(12))
+                            .padding([8, 12])
+                            .width(Length::Fill)
+                            .style(seg_btn_style(self.voice_clarity))
+                            .on_press(Message::ToggleVoiceClarity)
+                            .into(),
+                        button(txt_bold(t.smart_scenes).size(12))
+                            .padding([8, 12])
+                            .width(Length::Fill)
+                            .style(seg_btn_style(self.smart_scenes))
+                            .on_press(Message::ToggleSmartScenes)
+                            .into(),
+                    ],
+                    8,
+                ),
+                dir_row(
+                    self.lang,
+                    vec![
+                        column![
+                            dir_row(
+                                self.lang,
+                                vec![
+                                    txt(t.wet_mix).size(12).color(TEXT_SECONDARY).into(),
+                                    Space::with_width(Length::Fill).into(),
+                                    txt(format!("{}%", (self.wet_mix * 100.0).round() as i32))
+                                        .size(12)
+                                        .color(ACCENT_AMBER)
+                                        .into(),
+                                ],
+                                4,
+                            ),
+                            slider(0.0..=1.0, self.wet_mix, Message::SetWetMix)
+                                .step(0.01_f32)
+                                .style(studio_slider_style),
+                        ]
+                        .spacing(4)
+                        .width(Length::Fill)
+                        .into(),
+                        column![
+                            dir_row(
+                                self.lang,
+                                vec![
+                                    txt(t.output_gain).size(12).color(TEXT_SECONDARY).into(),
+                                    Space::with_width(Length::Fill).into(),
+                                    txt(format!("{:+.1} dB", self.output_gain_db))
+                                        .size(12)
+                                        .color(ACCENT_AMBER)
+                                        .into(),
+                                ],
+                                4,
+                            ),
+                            slider(-6.0..=6.0, self.output_gain_db, Message::SetOutputGainDb)
+                                .step(0.25_f32)
+                                .style(studio_slider_style),
+                        ]
+                        .spacing(4)
+                        .width(Length::Fill)
+                        .into(),
+                    ],
+                    14,
+                ),
+            ]
+            .spacing(10),
+        )
+        .padding(card_pad())
+        .width(Length::Fill)
+        .style(card_style);
+
+        column![actions, scope_card, presets_card].spacing(10).into()
+    }
+
+    fn view_engines_tab(&self, t: &'static i18n::GuiText) -> Element<'_, Message> {
+        let bench_label = if self.bench_running {
+            t.bench_running
+        } else {
+            t.bench_btn
+        };
+        let top_bar = container(
+            dir_row(
+                self.lang,
+                vec![
+                    txt_bold(t.engines_heading).size(14).color(TEXT_PRIMARY).into(),
+                    Space::with_width(Length::Fill).into(),
+                    button(txt_bold(bench_label).size(12))
+                        .padding([8, 12])
+                        .style(primary_btn_style(false))
+                        .on_press_maybe(if self.bench_running {
+                            None
+                        } else {
+                            Some(Message::RunBenchmark)
+                        })
+                        .into(),
+                ],
+                8,
+            ),
+        )
+        .padding(card_pad())
+        .width(Length::Fill)
+        .style(card_style);
+
+        let mut list = column![top_bar].spacing(8);
+        for m in ALL_PERMISSIVE_MODELS {
+            let (name, badge, desc) = engine_meta(m, self.lang);
+            let avail = self.model_avail.get(&m).copied().unwrap_or(false);
+            let active = self.model == m;
+
+            let status_badge = if active {
+                container(txt_bold(t.active_badge).size(11).color(OK_EMERALD))
+                    .padding([3, 8])
+                    .style(badge_style(OK_EMERALD))
+            } else if avail {
+                container(txt(t.ready_badge).size(11).color(ACCENT_AMBER))
+                    .padding([3, 8])
+                    .style(badge_style(ACCENT_AMBER))
+            } else {
+                container(txt(t.missing_badge).size(11).color(TEXT_SECONDARY))
+                    .padding([3, 8])
+                    .style(raised_style)
+            };
+
+            let action_btn: Element<'_, Message> = if avail {
+                button(txt_bold(if active { t.active_badge } else { t.use_engine_btn }).size(12))
+                    .padding([7, 12])
+                    .style(seg_btn_style(active))
+                    .on_press(Message::SelectModel(m))
+                    .into()
+            } else {
+                button(txt_bold(t.import_onnx_btn).size(12))
+                    .padding([7, 12])
+                    .style(seg_btn_style(false))
+                    .on_press(Message::RequestImportModel(m))
+                    .into()
+            };
+
+            let bench_elem: Option<Element<'_, Message>> =
+                self.bench_results.get(&m).map(|br| {
+                    let col = if br.realtime_safe {
+                        OK_EMERALD
+                    } else {
+                        DANGER_CORAL
+                    };
+                    txt(format!(
+                        "RTF: {:.3} • {:.2} ms/hop • {:.1} ms lag",
+                        br.rtf, br.avg_hop_ms, br.latency_ms
+                    ))
+                    .size(11)
+                    .color(col)
+                    .into()
+                });
+
+            let mut card_col = column![
+                dir_row(
+                    self.lang,
+                    vec![
+                        txt_bold(name).size(13).color(TEXT_PRIMARY).into(),
+                        status_badge.into(),
+                        Space::with_width(Length::Fill).into(),
+                        action_btn,
+                    ],
+                    8,
+                ),
+                txt(badge).size(11).color(ACCENT_AMBER),
+                txt(desc).size(12).color(TEXT_SECONDARY),
+            ]
+            .spacing(4);
+            if let Some(be) = bench_elem {
+                card_col = card_col.push(be);
+            }
+
+            list = list.push(
+                container(card_col)
+                    .padding(card_pad())
+                    .width(Length::Fill)
+                    .style(card_style),
+            );
+        }
+        list.into()
+    }
+
+    fn view_preclean_tab(&self, t: &'static i18n::GuiText) -> Element<'_, Message> {
+        let drop_card = container(
+            column![
+                txt_bold(t.preclean_title).size(14).color(TEXT_PRIMARY),
+                txt(t.preclean_drop_hint).size(12).color(TEXT_SECONDARY),
+                dir_row(
+                    self.lang,
+                    vec![
+                        button(txt_bold(t.preclean_pick_btn).size(13))
+                            .padding([9, 14])
+                            .style(primary_btn_style(false))
+                            .on_press(Message::PickPrecleanFiles)
+                            .into(),
+                        button(txt(t.preclean_clear_btn).size(12))
+                            .padding([9, 12])
+                            .style(seg_btn_style(false))
+                            .on_press(Message::ClearPrecleanQueue)
+                            .into(),
+                    ],
+                    8,
+                ),
+            ]
+            .spacing(10),
+        )
+        .padding(card_pad())
+        .width(Length::Fill)
+        .style(card_style);
+
+        let mut col = column![drop_card].spacing(8);
+        for job in &self.preclean_jobs {
+            let fname = job
+                .input_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let row_elem: Element<'_, Message> = match &job.status {
+                PrecleanStatus::Queued => dir_row(
+                    self.lang,
+                    vec![
+                        txt_bold(fname).size(13).into(),
+                        Space::with_width(Length::Fill).into(),
+                        txt("Queued…").size(12).color(TEXT_SECONDARY).into(),
+                    ],
+                    8,
+                )
+                .into(),
+                PrecleanStatus::Processing => dir_row(
+                    self.lang,
+                    vec![
+                        txt_bold(fname).size(13).into(),
+                        Space::with_width(Length::Fill).into(),
+                        txt(t.preclean_running).size(12).color(ACCENT_AMBER).into(),
+                    ],
+                    8,
+                )
+                .into(),
+                PrecleanStatus::Done(rep) => dir_row(
+                    self.lang,
+                    vec![
+                        column![
+                            txt_bold(fname).size(13).color(TEXT_PRIMARY),
+                            txt(format!(
+                                "{} • -{:.1} dB • {} SFX",
+                                t.preclean_done, rep.music_removed_db, rep.sfx_protected_count
+                            ))
+                            .size(12)
+                            .color(OK_EMERALD),
+                        ]
+                        .spacing(2)
+                        .into(),
+                        Space::with_width(Length::Fill).into(),
+                        button(txt(t.preclean_open_dir).size(12))
+                            .padding([6, 10])
+                            .style(seg_btn_style(false))
+                            .on_press(Message::OpenFolder(rep.output_path.clone()))
+                            .into(),
+                    ],
+                    8,
+                )
+                .into(),
+                PrecleanStatus::Failed(err) => dir_row(
+                    self.lang,
+                    vec![
+                        txt_bold(fname).size(13).into(),
+                        Space::with_width(Length::Fill).into(),
+                        txt(err).size(12).color(DANGER_CORAL).into(),
+                    ],
+                    8,
+                )
+                .into(),
+            };
+            col = col.push(
+                container(row_elem)
+                    .padding(card_pad())
+                    .width(Length::Fill)
+                    .style(card_style),
+            );
+        }
+        col.into()
+    }
+
+    fn view_routing_tab(&self, t: &'static i18n::GuiText) -> Element<'_, Message> {
+        let mut dev_choices = vec![DeviceChoice {
+            id: String::new(),
+            label: t.system_default.to_string(),
+        }];
+        for d in &self.devices {
+            dev_choices.push(DeviceChoice {
+                id: d.id.clone(),
+                label: d.name.clone(),
+            });
+        }
+        let sel_cap = dev_choices
+            .iter()
+            .find(|c| c.id == self.capture_dev)
+            .cloned();
+        let sel_out = dev_choices
+            .iter()
+            .find(|c| c.id == self.output_dev)
+            .cloned();
+
+        let mut dev_col = column![
+            dir_row(
+                self.lang,
+                vec![
+                    txt_bold(t.routing_devices_title).size(14).into(),
+                    Space::with_width(Length::Fill).into(),
+                    button(txt(t.refresh_btn).size(12))
+                        .padding([6, 10])
+                        .style(seg_btn_style(false))
+                        .on_press(Message::RefreshDevicesAndApps)
+                        .into(),
+                ],
+                8,
+            ),
+            txt(t.output_dev_label).size(12).color(TEXT_SECONDARY),
+            pick_list(dev_choices.clone(), sel_out, Message::SelectOutputDevice)
+                .width(Length::Fill),
+        ]
+        .spacing(8);
+        if cfg!(target_os = "windows") {
+            dev_col = dev_col
+                .push(txt(t.capture_dev_label).size(12).color(TEXT_SECONDARY))
+                .push(pick_list(dev_choices, sel_cap, Message::SelectCaptureDevice).width(Length::Fill));
+        }
+        let dev_card = container(dev_col)
+            .padding(card_pad())
+            .width(Length::Fill)
+            .style(card_style);
+
+        // Per-App Audio Router
+        let mut router_col = column![
+            txt_bold(t.per_app_title).size(14).color(TEXT_PRIMARY),
+        ]
+        .spacing(8);
+        if !cfg!(target_os = "linux") {
+            router_col = router_col.push(txt(t.per_app_win_note).size(12).color(TEXT_SECONDARY));
+        } else if let Some(ref err) = self.app_router_err {
+            router_col = router_col.push(txt(err).size(12).color(DANGER_CORAL));
+        } else if self.app_streams.is_empty() {
+            router_col = router_col.push(txt(t.per_app_empty).size(12).color(TEXT_SECONDARY));
+        } else {
+            for s in &self.app_streams {
+                let btn_label = if s.routed_to_clearspeech {
+                    t.per_app_restore
+                } else {
+                    t.per_app_route
+                };
+                let subtitle = if s.media_name.is_empty() {
+                    format!("Stream #{}", s.id)
+                } else {
+                    format!("{} (#{})", s.media_name, s.id)
+                };
+                router_col = router_col.push(
+                    container(dir_row(
+                        self.lang,
+                        vec![
+                            column![
+                                txt_bold(&s.app_name).size(13).color(TEXT_PRIMARY),
+                                txt(subtitle).size(11).color(TEXT_SECONDARY),
+                            ]
+                            .spacing(2)
+                            .into(),
+                            Space::with_width(Length::Fill).into(),
+                            button(txt_bold(btn_label).size(12))
+                                .padding([6, 12])
+                                .style(seg_btn_style(s.routed_to_clearspeech))
+                                .on_press(Message::ToggleAppRoute(
+                                    s.id,
+                                    !s.routed_to_clearspeech,
+                                ))
+                                .into(),
+                        ],
+                        8,
+                    ))
+                    .padding([8, 10])
+                    .width(Length::Fill)
+                    .style(raised_style),
+                );
+            }
+        }
+        let router_card = container(router_col)
+            .padding(card_pad())
+            .width(Length::Fill)
+            .style(card_style);
+
+        // Telemetry + Scene History
+        let mut tele_col = column![
+            txt_bold(t.telemetry_title).size(14).color(TEXT_PRIMARY),
+            dir_row(
+                self.lang,
+                vec![
+                    stat_box("RTF", format!("{:.3}", self.last_rtf)),
+                    stat_box("Hop", format!("{:.2} ms", self.last_infer_ms)),
+                    stat_box("Latency", format!("{:.1} ms", self.latency_ms)),
+                    stat_box("Underruns", self.underrun_count.to_string()),
+                ],
+                8,
+            ),
+            dir_row(
+                self.lang,
+                vec![
+                    container(
+                        txt(if self.peak_limiter_active {
+                            "Peak Limiter: Active"
+                        } else {
+                            "Peak Limiter: Quiet"
+                        })
+                        .size(11),
+                    )
+                    .padding([4, 8])
+                    .style(raised_style)
+                    .into(),
+                    container(
+                        txt(if self.dual_mono_active {
+                            "Channels: Dual-Mono Saver"
+                        } else {
+                            "Channels: Stereo"
+                        })
+                        .size(11),
+                    )
+                    .padding([4, 8])
+                    .style(raised_style)
+                    .into(),
+                    container(
+                        txt(if self.model_switching {
+                            "Model: Switching…"
+                        } else {
+                            "Model: Ready"
+                        })
+                        .size(11),
+                    )
+                    .padding([4, 8])
+                    .style(raised_style)
+                    .into(),
+                ],
+                8,
+            ),
+        ]
+        .spacing(8);
+
+        if !self.history.is_empty() {
+            tele_col = tele_col.push(txt(t.scene_history_title).size(12).color(TEXT_SECONDARY));
+            for tr in self.history.iter().rev().take(6) {
+                let (from_s, to_s) = if self.lang == UiLang::Ar {
+                    (tr.from.label_ar(), tr.to.label_ar())
+                } else {
+                    (tr.from.label_en(), tr.to.label_en())
+                };
+                tele_col = tele_col.push(
+                    txt(format!(
+                        "• {from_s} -> {to_s} ({:.0}%)",
+                        tr.wet_gain * 100.0
+                    ))
+                    .size(11)
+                    .color(TEXT_SECONDARY),
+                );
+            }
+        }
+        let tele_card = container(tele_col)
+            .padding(card_pad())
+            .width(Length::Fill)
+            .style(card_style);
+
+        let shortcuts_card = container(
+            column![
+                txt_bold(t.shortcuts_title).size(13).color(TEXT_PRIMARY),
+                txt("Ctrl+Space: Start/Stop  •  Ctrl+B: Bypass  •  Alt+Shift+M: Cycle Presets  •  Ctrl+R: Record WAV  •  Ctrl+Shift+M: Mini Mode  •  Ctrl+1..4: Tabs")
+                    .size(11)
+                    .color(TEXT_SECONDARY),
+            ]
+            .spacing(6),
+        )
+        .padding(card_pad())
+        .width(Length::Fill)
+        .style(card_style);
+
+        let mut lic_col = column![
+            dir_row(
+                self.lang,
+                vec![
+                    txt_bold(t.licenses_title).size(13).color(TEXT_PRIMARY).into(),
+                    Space::with_width(Length::Fill).into(),
+                    button(txt(t.licenses_toggle).size(12))
+                        .padding([6, 10])
+                        .style(seg_btn_style(self.show_licenses))
+                        .on_press(Message::ToggleLicenses)
+                        .into(),
+                ],
+                8,
+            ),
+        ]
+        .spacing(8);
+        if self.show_licenses {
+            lic_col = lic_col.push(
+                scrollable(txt(&self.licenses_text).size(11).color(TEXT_SECONDARY))
+                    .height(Length::Fixed(180.0)),
+            );
+        }
+        let lic_card = container(lic_col)
+            .padding(card_pad())
+            .width(Length::Fill)
+            .style(card_style);
+
+        column![dev_card, router_card, tele_card, shortcuts_card, lic_card]
+            .spacing(10)
+            .into()
+    }
+}
+
+fn stat_box<'a>(label: &'a str, val: String) -> Element<'a, Message> {
+    container(
+        column![
+            txt(label).size(11).color(TEXT_SECONDARY),
+            txt_bold(val).size(13).color(TEXT_PRIMARY),
+        ]
+        .spacing(2)
+        .align_x(Alignment::Center),
+    )
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(raised_style)
+    .into()
+}
+
+fn open_folder_in_os(dir: &std::path::Path) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    }
+}

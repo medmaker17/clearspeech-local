@@ -768,20 +768,21 @@ impl AudioBackend for LinuxPulseBackend {
             (sess.api.stream_set_read_callback)(rec, Some(stream_read_cb), cb_ptr);
             (sess.api.stream_set_state_callback)(play, Some(stream_state_cb), cb_ptr);
 
-            // ~15 ms target latency (720 samples * 8 bytes/frame = 5760 bytes)
-            let target_bytes: u32 = 720 * 8;
+            // 10 ms capture chunks + 30 ms playback buffer (accommodates up to 768-sample GTCRN hops without underruns)
+            let rec_frag_bytes: u32 = 480 * 8;
+            let play_target_bytes: u32 = 1440 * 8;
             let rec_attr = PaBufferAttr {
                 maxlength: u32::MAX,
                 tlength: u32::MAX,
                 prebuf: u32::MAX,
                 minreq: u32::MAX,
-                fragsize: target_bytes,
+                fragsize: rec_frag_bytes,
             };
             let play_attr = PaBufferAttr {
-                maxlength: target_bytes * 4,
-                tlength: target_bytes,
-                prebuf: target_bytes,
-                minreq: target_bytes / 2,
+                maxlength: play_target_bytes * 4,
+                tlength: play_target_bytes,
+                prebuf: play_target_bytes,
+                minreq: rec_frag_bytes,
                 fragsize: u32::MAX,
             };
 
@@ -958,9 +959,16 @@ impl AudioBackend for LinuxPulseBackend {
                     }
 
                     let mut switching_model = false;
+                    let mut output_gain_db = 0.0_f32;
+                    let mut recorder_handle = None;
                     if let Ok(mut st) = state.try_lock() {
                         engine.set_bypass(st.bypass);
                         engine.set_wet_mix(st.wet_mix);
+                        engine.set_music_strength(st.music_strength);
+                        engine.set_sfx_mode(st.sfx_mode);
+                        engine.set_voice_clarity(st.voice_clarity);
+                        output_gain_db = st.output_gain_db;
+                        recorder_handle = st.active_recorder.clone();
                         let desired_model = st.model;
                         let guard_enabled = st.smart_scenes && st.clean_speech_guard;
                         if desired_model != engine.model_id()
@@ -1004,10 +1012,30 @@ impl AudioBackend for LinuxPulseBackend {
                             &mut out_r[..hop_now],
                         ) {
                             Ok(infer_ms) => {
+                                if output_gain_db.abs() > 0.05 {
+                                    let lin = 10_f32.powf(output_gain_db.clamp(-6.0, 6.0) / 20.0);
+                                    for i in 0..hop_now {
+                                        let gl = out_l[i] * lin;
+                                        let gr = out_r[i] * lin;
+                                        out_l[i] = if gl.abs() > 0.92 { gl.tanh() } else { gl };
+                                        out_r[i] = if gr.abs() > 0.92 { gr.tanh() } else { gr };
+                                    }
+                                }
+                                if let Some(ref rec) = recorder_handle {
+                                    rec.try_push_samples(&out_l[..hop_now], &out_r[..hop_now]);
+                                }
+                                let mut in_sq = 0.0_f64;
+                                let mut out_sq = 0.0_f64;
                                 for i in 0..hop_now {
+                                    let dm = 0.5 * (hop_l[i] as f64 + hop_r[i] as f64);
+                                    let om = 0.5 * (out_l[i] as f64 + out_r[i] as f64);
+                                    in_sq += dm * dm;
+                                    out_sq += om * om;
                                     interleaved[2 * i] = out_l[i];
                                     interleaved[2 * i + 1] = out_r[i];
                                 }
+                                let in_rms = (in_sq / hop_now as f64).sqrt() as f32;
+                                let out_rms = (out_sq / hop_now as f64).sqrt() as f32;
                                 let byte_len = hop_now * 8;
                                 // SAFETY: Locks mainloop and writes `byte_len` bytes of interleaved f32le stereo.
                                 unsafe {
@@ -1028,10 +1056,18 @@ impl AudioBackend for LinuxPulseBackend {
                                     st.last_rtf =
                                         if hop_ms > 0.0 { infer_ms / hop_ms } else { 0.0 };
                                     st.latency_ms = engine.latency_ms();
-                                    st.scene_telemetry = engine.scene_telemetry();
+                                    let sc = engine.scene_telemetry();
+                                    let red_db = engine.music_reduction_db();
+                                    let sfx_r = sc.map(|s| s.sfx_restore as f32).unwrap_or(0.0);
+                                    st.scene_telemetry = sc;
+                                    st.music_reduction_db = red_db;
                                     st.peak_limiter_active = engine.peak_limiter_active();
                                     st.dual_mono_active = engine.dual_mono_active();
                                     st.underrun_recovery = false;
+                                    st.push_visualizer_hop(in_rms, out_rms, red_db as f32, sfx_r);
+                                    if let Some(ref rec) = st.active_recorder {
+                                        st.recording_secs = rec.duration_secs();
+                                    }
                                 }
                             }
                             Err(err) => {

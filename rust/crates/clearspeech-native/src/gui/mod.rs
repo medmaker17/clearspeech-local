@@ -8,9 +8,10 @@ use crate::app_router::{list_active_app_streams, set_app_stream_routed, AppStrea
 use crate::audio::{AudioBackend, AudioDevice};
 use crate::gui::i18n::{content_profile_label, engine_meta, strings};
 use crate::gui::theme::{
-    badge_style, card_pad, card_style, dir_row, meter_bar_style, primary_btn_style, raised_style,
-    seg_btn_style, studio_slider_style, studio_theme, tab_btn_style, txt, txt_bold, ACCENT_AMBER,
-    BG_BASE, DANGER_CORAL, OK_EMERALD, SFX_GOLD, TEXT_PRIMARY, TEXT_SECONDARY,
+    badge_style, card_pad, card_style, dir_row, lbl, lbl_bold, meter_bar_style,
+    primary_btn_style, raised_style, seg_btn_style, studio_slider_style, studio_theme,
+    tab_btn_style, txt, txt_bold, ACCENT_AMBER, BG_BASE, DANGER_CORAL, OK_EMERALD, SFX_GOLD,
+    TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::gui::visualizer::{DualEngineScope, ScopeSnapshot};
 use crate::licenses::load_license_notices;
@@ -25,6 +26,7 @@ use clearspeech_dsp::audio_scene::{AudioSceneState, SceneTransition};
 use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
 use clearspeech_dsp::{ModelId, MusicStrength};
 use clearspeech_ort::OrtRuntime;
+use iced::alignment::Horizontal;
 use iced::keyboard;
 use iced::widget::{
     button, column, container, pick_list, progress_bar, scrollable, slider, Canvas, Space,
@@ -934,7 +936,7 @@ impl DesktopApp {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let tick = iced::time::every(Duration::from_millis(42)).map(|_| Message::Tick);
+        let tick = iced::time::every(Duration::from_millis(80)).map(|_| Message::Tick);
         let events = iced::event::listen_with(|event, _status, wid| match event {
             iced::Event::Window(window::Event::CloseRequested) => {
                 Some(Message::CloseRequested(wid))
@@ -1011,19 +1013,22 @@ impl DesktopApp {
             dir_row(
                 self.lang,
                 vec![
-                    txt_bold(t.app_title).size(16).color(TEXT_PRIMARY).into(),
+                    txt_bold(t.app_title)
+                        .size(16)
+                        .color(TEXT_PRIMARY)
+                        .into(),
                     container(txt(state_label).size(12).color(state_color))
                         .padding([4, 10])
                         .style(badge_style(state_color))
                         .into(),
                     Space::with_width(Length::Fill).into(),
                     button(txt(t.mini_off).size(12))
-                        .padding([6, 10])
+                        .padding([6, 12])
                         .style(seg_btn_style(false))
                         .on_press(Message::ToggleMiniMode)
                         .into(),
                     button(txt_bold(t.lang_switch).size(12))
-                        .padding([6, 10])
+                        .padding([6, 12])
                         .style(seg_btn_style(false))
                         .on_press(Message::ToggleLang)
                         .into(),
@@ -1032,31 +1037,52 @@ impl DesktopApp {
             ),
         )
         .padding([10, 14])
+        .width(Length::Fill)
         .style(card_style);
 
         let tabs = dir_row(
             self.lang,
             vec![
-                button(txt_bold(t.tab_live).size(13))
-                    .padding([8, 12])
-                    .style(tab_btn_style(self.tab == TabId::Live))
-                    .on_press(Message::SwitchTab(TabId::Live))
-                    .into(),
-                button(txt_bold(t.tab_engines).size(13))
-                    .padding([8, 12])
-                    .style(tab_btn_style(self.tab == TabId::Engines))
-                    .on_press(Message::SwitchTab(TabId::Engines))
-                    .into(),
-                button(txt_bold(t.tab_preclean).size(13))
-                    .padding([8, 12])
-                    .style(tab_btn_style(self.tab == TabId::Preclean))
-                    .on_press(Message::SwitchTab(TabId::Preclean))
-                    .into(),
-                button(txt_bold(t.tab_routing).size(13))
-                    .padding([8, 12])
-                    .style(tab_btn_style(self.tab == TabId::Routing))
-                    .on_press(Message::SwitchTab(TabId::Routing))
-                    .into(),
+                button(
+                    container(txt_bold(t.tab_live).size(13))
+                        .width(Length::Fill)
+                        .align_x(Horizontal::Center),
+                )
+                .padding([8, 10])
+                .width(Length::Fill)
+                .style(tab_btn_style(self.tab == TabId::Live))
+                .on_press(Message::SwitchTab(TabId::Live))
+                .into(),
+                button(
+                    container(txt_bold(t.tab_engines).size(13))
+                        .width(Length::Fill)
+                        .align_x(Horizontal::Center),
+                )
+                .padding([8, 10])
+                .width(Length::Fill)
+                .style(tab_btn_style(self.tab == TabId::Engines))
+                .on_press(Message::SwitchTab(TabId::Engines))
+                .into(),
+                button(
+                    container(txt_bold(t.tab_preclean).size(13))
+                        .width(Length::Fill)
+                        .align_x(Horizontal::Center),
+                )
+                .padding([8, 10])
+                .width(Length::Fill)
+                .style(tab_btn_style(self.tab == TabId::Preclean))
+                .on_press(Message::SwitchTab(TabId::Preclean))
+                .into(),
+                button(
+                    container(txt_bold(t.tab_routing).size(13))
+                        .width(Length::Fill)
+                        .align_x(Horizontal::Center),
+                )
+                .padding([8, 10])
+                .width(Length::Fill)
+                .style(tab_btn_style(self.tab == TabId::Routing))
+                .on_press(Message::SwitchTab(TabId::Routing))
+                .into(),
             ],
             8,
         );
@@ -1068,16 +1094,20 @@ impl DesktopApp {
             TabId::Routing => self.view_routing_tab(t),
         };
 
-        let mut root_col = column![header, tabs].spacing(10).padding(12);
+        let mut root_col = column![header, tabs]
+            .spacing(10)
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill);
         if !self.error_msg.is_empty() {
             root_col = root_col.push(
-                container(txt(&self.error_msg).size(12).color(DANGER_CORAL))
+                container(lbl(self.lang, &self.error_msg).size(12).color(DANGER_CORAL))
                     .padding([8, 12])
                     .width(Length::Fill)
                     .style(badge_style(DANGER_CORAL)),
             );
         }
-        root_col = root_col.push(scrollable(body).height(Length::Fill));
+        root_col = root_col.push(scrollable(body).width(Length::Fill).height(Length::Fill));
 
         container(root_col)
             .width(Length::Fill)
@@ -1119,12 +1149,16 @@ impl DesktopApp {
             dir_row(
                 self.lang,
                 vec![
-                    button(txt_bold(start_label).size(13))
-                        .padding([10, 14])
-                        .width(Length::Fill)
-                        .style(primary_btn_style(self.running))
-                        .on_press(Message::ToggleCapture)
-                        .into(),
+                    button(
+                        container(txt_bold(start_label).size(13))
+                            .width(Length::Fill)
+                            .align_x(Horizontal::Center),
+                    )
+                    .padding([10, 14])
+                    .width(Length::Fill)
+                    .style(primary_btn_style(self.running))
+                    .on_press(Message::ToggleCapture)
+                    .into(),
                     button(txt_bold(bypass_label).size(12))
                         .padding([10, 12])
                         .style(seg_btn_style(self.bypass))
@@ -1267,7 +1301,10 @@ impl DesktopApp {
                 dir_row(
                     self.lang,
                     vec![
-                        txt_bold(t.scope_title).size(13).color(TEXT_PRIMARY).into(),
+                        txt_bold(t.scope_title)
+                            .size(13)
+                            .color(TEXT_PRIMARY)
+                            .into(),
                         Space::with_width(Length::Fill).into(),
                         txt(t.scope_legend).size(11).color(TEXT_SECONDARY).into(),
                     ],
@@ -1283,7 +1320,10 @@ impl DesktopApp {
                             dir_row(
                                 self.lang,
                                 vec![
-                                    txt(t.meter_speech).size(12).color(TEXT_SECONDARY).into(),
+                                    txt(t.meter_speech)
+                                        .size(12)
+                                        .color(TEXT_SECONDARY)
+                                        .into(),
                                     Space::with_width(Length::Fill).into(),
                                     txt(format!("{:.0}%", self.speech_pct)).size(12).into(),
                                 ],
@@ -1300,7 +1340,10 @@ impl DesktopApp {
                             dir_row(
                                 self.lang,
                                 vec![
-                                    txt(t.meter_music).size(12).color(TEXT_SECONDARY).into(),
+                                    txt(t.meter_music)
+                                        .size(12)
+                                        .color(TEXT_SECONDARY)
+                                        .into(),
                                     Space::with_width(Length::Fill).into(),
                                     txt(music_val_str).size(12).color(ACCENT_AMBER).into(),
                                 ],
@@ -1317,7 +1360,10 @@ impl DesktopApp {
                             dir_row(
                                 self.lang,
                                 vec![
-                                    txt(t.meter_sfx).size(12).color(TEXT_SECONDARY).into(),
+                                    txt(t.meter_sfx)
+                                        .size(12)
+                                        .color(TEXT_SECONDARY)
+                                        .into(),
                                     Space::with_width(Length::Fill).into(),
                                     txt(format!("{:.0}%", self.sfx_pct)).size(12).color(SFX_GOLD).into(),
                                 ],
@@ -1343,7 +1389,9 @@ impl DesktopApp {
 
         let presets_card = container(
             column![
-                txt_bold(t.presets_heading).size(13).color(TEXT_SECONDARY),
+                lbl_bold(self.lang, t.presets_heading)
+                    .size(13)
+                    .color(TEXT_SECONDARY),
                 dir_row(
                     self.lang,
                     vec![
@@ -1378,7 +1426,9 @@ impl DesktopApp {
                     self.lang,
                     vec![
                         column![
-                            txt(t.strength_heading).size(12).color(TEXT_SECONDARY),
+                            lbl(self.lang, t.strength_heading)
+                                .size(12)
+                                .color(TEXT_SECONDARY),
                             dir_row(
                                 self.lang,
                                 vec![
@@ -1408,7 +1458,9 @@ impl DesktopApp {
                         .width(Length::Fill)
                         .into(),
                         column![
-                            txt(t.sfx_mode_heading).size(12).color(TEXT_SECONDARY),
+                            lbl(self.lang, t.sfx_mode_heading)
+                                .size(12)
+                                .color(TEXT_SECONDARY),
                             dir_row(
                                 self.lang,
                                 vec![
@@ -1465,8 +1517,10 @@ impl DesktopApp {
                             dir_row(
                                 self.lang,
                                 vec![
-                                    txt(t.wet_mix).size(12).color(TEXT_SECONDARY).into(),
-                                    Space::with_width(Length::Fill).into(),
+                                    lbl(self.lang, t.wet_mix)
+                                        .size(12)
+                                        .color(TEXT_SECONDARY)
+                                        .into(),
                                     txt(format!("{}%", (self.wet_mix * 100.0).round() as i32))
                                         .size(12)
                                         .color(ACCENT_AMBER)
@@ -1485,8 +1539,10 @@ impl DesktopApp {
                             dir_row(
                                 self.lang,
                                 vec![
-                                    txt(t.output_gain).size(12).color(TEXT_SECONDARY).into(),
-                                    Space::with_width(Length::Fill).into(),
+                                    lbl(self.lang, t.output_gain)
+                                        .size(12)
+                                        .color(TEXT_SECONDARY)
+                                        .into(),
                                     txt(format!("{:+.1} dB", self.output_gain_db))
                                         .size(12)
                                         .color(ACCENT_AMBER)
@@ -1831,7 +1887,7 @@ impl DesktopApp {
 
         // Telemetry + Scene History
         let mut tele_col = column![
-            txt_bold(t.telemetry_title).size(14).color(TEXT_PRIMARY),
+            lbl_bold(self.lang, t.telemetry_title).size(14).color(TEXT_PRIMARY),
             dir_row(
                 self.lang,
                 vec![
@@ -1909,7 +1965,7 @@ impl DesktopApp {
 
         let shortcuts_card = container(
             column![
-                txt_bold(t.shortcuts_title).size(13).color(TEXT_PRIMARY),
+                lbl_bold(self.lang, t.shortcuts_title).size(13).color(TEXT_PRIMARY),
                 txt("Ctrl+Space: Start/Stop  •  Ctrl+B: Bypass  •  Alt+Shift+M: Cycle Presets  •  Ctrl+R: Record WAV  •  Ctrl+Shift+M: Mini Mode  •  Ctrl+1..4: Tabs")
                     .size(11)
                     .color(TEXT_SECONDARY),

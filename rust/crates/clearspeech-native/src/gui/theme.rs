@@ -50,6 +50,19 @@ pub fn txt_bold<'a>(s: impl Into<String>) -> text::Text<'a> {
         .shaping(text::Shaping::Advanced)
 }
 
+/// Direction-aware label that fills available width so `cosmic-text` never shifts RTL glyphs out of bounds.
+/// Label helper (keeps `Length::Shrink` + `Horizontal::Left` so `cosmic-text` never double-offsets RTL glyphs).
+pub fn lbl<'a>(_lang: UiLang, s: impl Into<String>) -> text::Text<'a> {
+    txt(s)
+}
+
+/// Semibold label helper (keeps `Length::Shrink` + `Horizontal::Left` for RTL safety).
+pub fn lbl_bold<'a>(_lang: UiLang, s: impl Into<String>) -> text::Text<'a> {
+    txt_bold(s)
+}
+
+
+
 /// Orders a horizontal list of elements in RTL (`ar`) or LTR (`en`) visual order.
 pub fn dir_row<'a, M: 'a>(
     lang: UiLang,

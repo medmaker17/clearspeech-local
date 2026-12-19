@@ -489,7 +489,7 @@ if (!(window as unknown as Record<string, unknown>)[GUARD_KEY]) {
           currentSfxMode =
             msg.sfxMode === 'off' || msg.sfxMode === 'standard' || msg.sfxMode === 'extended'
               ? msg.sfxMode
-              : 'extended';
+              : 'standard';
           currentVoiceClarity = Boolean(msg.voiceClarity);
           currentWetMix =
             typeof msg.wetMix === 'number' && Number.isFinite(msg.wetMix)

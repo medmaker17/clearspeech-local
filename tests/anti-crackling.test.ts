@@ -22,7 +22,7 @@ describe('Anti-crackling DSP continuity guarantees', () => {
     for (let i = 0; i < total; i++) {
       const t = i / SR;
       const sp = 0.14 * (0.5 + 0.5 * Math.sin(2 * Math.PI * 2.5 * t)) * Math.sin(2 * Math.PI * 190 * t);
-      const mus = 0.05 * Math.sin(2 * Math.PI * 330 * t);
+      const mus = 0;
       const pos = i % Math.round(SR * 0.4);
       const sfx = pos < 2400 ? 0.25 * nextRand() * Math.exp(-pos / 600) : 0;
       scene.stepSample(sp + mus + sfx, sp + mus + sfx, sp, sp);

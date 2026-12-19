@@ -317,7 +317,7 @@ function runPass2DualEngine(
   sfxProtectedCount: number;
 } {
   const n = dryL.length;
-  const sfxMode = (sfxModeSelect.value as SfxProtectionMode) || 'extended';
+  const sfxMode = (sfxModeSelect.value as SfxProtectionMode) || 'standard';
   const musicStrength = (strengthSelect.value as MusicStrength) || 'balanced';
   const voiceClarity = Boolean(voiceClarityChk.checked);
 

@@ -97,7 +97,7 @@ describe('Engine upgrades: DelayCompensatedMixer & Smart Presets', () => {
       wetMix: 1.0,
       smartScenes: true,
       musicStrength: 'balanced',
-      sfxMode: 'extended',
+      sfxMode: 'standard',
       voiceClarity: false,
     } as ExtensionState;
 
@@ -110,6 +110,7 @@ describe('Engine upgrades: DelayCompensatedMixer & Smart Presets', () => {
     const cinema = { ...baseState, ...PRESET_CONFIGS.cinema_sfx };
     expect(resolveActivePreset(cinema)).toBe('cinema_sfx');
     expect(cinema.voiceClarity).toBe(true);
+    expect(cinema.wetMix).toBe(1.0);
     expect(cinema.sfxMode).toBe('extended');
 
     const strong = { ...baseState, ...PRESET_CONFIGS.strong };
@@ -119,6 +120,7 @@ describe('Engine upgrades: DelayCompensatedMixer & Smart Presets', () => {
 
     const gentle = { ...baseState, ...PRESET_CONFIGS.gentle };
     expect(resolveActivePreset(gentle)).toBe('gentle');
-    expect(gentle.wetMix).toBeCloseTo(0.72, 2);
+    expect(gentle.wetMix).toBeCloseTo(0.85, 2);
+    expect(gentle.sfxMode).toBe('standard');
   });
 });

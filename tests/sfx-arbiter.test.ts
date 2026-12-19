@@ -169,4 +169,85 @@ describe('SfxArbiter (Dual-Engine Cross-Check)', () => {
     expect(musArb.getVerdict()).toBe('music_wins');
     expect(musArb.getRestore()).toBe(0);
   });
+
+  it('does not false-trigger on rhythmic pop/lo-fi beats or 808 trap music in standard or extended mode', () => {
+    const makeRand = (seed0: number) => {
+      let s = seed0 >>> 0;
+      return () => {
+        s = (1664525 * s + 1013904223) >>> 0;
+        return (s / 4294967296) * 2 - 1;
+      };
+    };
+
+    const total = SR * 4;
+    const beat = Math.round(SR * 0.6); // 100 BPM
+    const buildTrack = (kind: 'pop' | 'trap'): Float32Array => {
+      const rand = makeRand(kind === 'pop' ? 77 : 99);
+      const out = new Float32Array(total);
+      let lp = 0;
+      const prog: ReadonlyArray<readonly [number, number, number]> = [
+        [220, 261.63, 329.63],
+        [174.61, 220, 261.63],
+        [130.81, 196, 261.63],
+        [196, 246.94, 293.66],
+      ];
+      for (let i = 0; i < total; i++) {
+        const bi = Math.floor(i / beat);
+        const pos = i % beat;
+        const tt = pos / SR;
+        const t = i / SR;
+        let x = 0;
+        if (kind === 'pop') {
+          const fs = prog[Math.floor(bi / 2) % 4];
+          const env = Math.min(1, tt / 0.02) * Math.exp(-tt * 1.2);
+          for (const f of fs) {
+            x +=
+              0.06 *
+              (Math.sin(2 * Math.PI * f * t) +
+                0.4 * Math.sin(4 * Math.PI * f * t) +
+                0.2 * Math.sin(6 * Math.PI * f * t)) *
+              env;
+          }
+        } else {
+          // 808 sub-bass pad
+          x += 0.16 * Math.sin(2 * Math.PI * 65 * tt) * Math.exp(-tt * 2.5);
+          lp = 0.85 * lp + 0.15 * rand();
+          x += 0.04 * lp;
+        }
+        // Kick + snare + 8th hi-hat
+        if (pos < 4800) {
+          const fk = 55 + 95 * Math.exp(-tt * 35);
+          x += 0.22 * Math.sin(2 * Math.PI * fk * tt) * Math.exp(-tt * 12);
+          if (bi % 2 === 1) {
+            x += 0.18 * rand() * Math.exp(-tt * 18);
+          }
+        }
+        const half = pos % Math.floor(beat / 2);
+        if (half < 1600) {
+          x += 0.07 * rand() * Math.exp((-half / SR) * 45);
+        }
+        out[i] = Math.max(-0.95, Math.min(0.95, x));
+      }
+      return out;
+    };
+
+    for (const kind of ['pop', 'trap'] as const) {
+      const sig = buildTrack(kind);
+      for (const mode of ['standard', 'extended'] as const) {
+        const arb = new SfxArbiter(SR);
+        arb.setMode(mode);
+        let sumRestore = 0;
+        let count = 0;
+        for (let i = 0; i < sig.length; i++) {
+          const s = sig[i];
+          arb.stepSample(s, s, s * 0.05, s * 0.05);
+          if (i >= SR * 2) {
+            sumRestore += arb.getRestore();
+            count += 1;
+          }
+        }
+        expect(sumRestore / count).toBeLessThan(0.05);
+      }
+    }
+  });
 });

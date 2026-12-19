@@ -23,7 +23,7 @@ impl Default for EngineAudioConfig {
     fn default() -> Self {
         Self {
             music_strength: MusicStrength::Balanced,
-            sfx_mode: SfxProtectionMode::Extended,
+            sfx_mode: SfxProtectionMode::Standard,
             voice_clarity: false,
         }
     }
@@ -430,7 +430,7 @@ impl NativeEngine {
         } else {
             MusicStrength::Off
         };
-        let sfx_mode = SfxProtectionMode::Extended;
+        let sfx_mode = SfxProtectionMode::Standard;
         if let DspBackend::Dpdf(ref mut dpdf) = dsp {
             dpdf.set_music_strength(music_strength);
         }

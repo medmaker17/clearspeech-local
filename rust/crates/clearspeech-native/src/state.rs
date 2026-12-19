@@ -82,6 +82,10 @@ pub struct AppState {
     pub scene_telemetry: Option<SceneTelemetry>,
     /// Last non-fatal or startup error message.
     pub error: String,
+    /// Active physical output sink name on Linux (never `clearspeech_in`).
+    pub active_output_sink: String,
+    /// Number of active app streams automatically routed into `clearspeech_in`.
+    pub routed_app_count: usize,
 }
 
 impl Default for AppState {
@@ -106,7 +110,7 @@ impl AppState {
             } else {
                 MusicStrength::Off
             },
-            sfx_mode: SfxProtectionMode::Extended,
+            sfx_mode: SfxProtectionMode::Standard,
             voice_clarity: false,
             music_reduction_db: 0.0,
             output_gain_db: 0.0,
@@ -133,6 +137,8 @@ impl AppState {
             latency_ms: model.spec().algorithmic_delay_samples as f64 / 48.0,
             scene_telemetry: None,
             error: String::new(),
+            active_output_sink: String::new(),
+            routed_app_count: 0,
         }
     }
 
@@ -157,7 +163,7 @@ impl AppState {
                 self.clean_speech_guard = true;
                 self.wet_mix = 1.0;
                 self.music_strength = MusicStrength::Balanced;
-                self.sfx_mode = SfxProtectionMode::Extended;
+                self.sfx_mode = SfxProtectionMode::Standard;
                 self.voice_clarity = false;
                 self.active_preset = "auto".to_string();
                 true
@@ -165,7 +171,7 @@ impl AppState {
             "cinema_sfx" => {
                 self.smart_scenes = true;
                 self.clean_speech_guard = true;
-                self.wet_mix = 0.92;
+                self.wet_mix = 1.0;
                 self.music_strength = MusicStrength::Balanced;
                 self.sfx_mode = SfxProtectionMode::Extended;
                 self.voice_clarity = true;
@@ -185,7 +191,7 @@ impl AppState {
             "gentle" => {
                 self.smart_scenes = true;
                 self.clean_speech_guard = true;
-                self.wet_mix = 0.72;
+                self.wet_mix = 0.85;
                 self.music_strength = MusicStrength::Gentle;
                 self.sfx_mode = SfxProtectionMode::Standard;
                 self.voice_clarity = false;

@@ -247,7 +247,7 @@ fn run() -> Result<(), String> {
             MusicStrength::Off
         }),
         sfx_mode: cli.sfx_mode.unwrap_or(if guard_enabled {
-            SfxProtectionMode::Extended
+            SfxProtectionMode::Standard
         } else {
             SfxProtectionMode::Off
         }),

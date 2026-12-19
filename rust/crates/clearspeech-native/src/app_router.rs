@@ -178,15 +178,120 @@ pub fn list_active_app_streams() -> Result<Vec<AppStreamInfo>, String> {
     }
 }
 
-/// Routes a specific playback stream into `clearspeech_in` (or back to `@DEFAULT_SINK@`).
-pub fn set_app_stream_routed(stream_id: u32, route_to_clearspeech: bool) -> Result<(), String> {
+/// Returns the current PulseAudio/PipeWire default sink name on Linux (`None` on other platforms).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn get_default_sink() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Command;
+        let out = Command::new("pactl").arg("get-default-sink").output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Sets the PulseAudio/PipeWire default sink on Linux (no-op on other platforms).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn set_default_sink(sink_name: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Command;
+        let out = Command::new("pactl")
+            .args(["set-default-sink", sink_name])
+            .output()
+            .map_err(|e| format!("pactl set-default-sink failed: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("failed to set default sink to '{sink_name}': {}", err.trim()));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = sink_name;
+        Ok(())
+    }
+}
+
+/// Moves every active non-ClearSpeech playback stream to `target_sink`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn route_all_apps_to_sink(target_sink: &str) -> Result<usize, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Command;
+        let streams = list_active_app_streams()?;
+        let mut moved = 0usize;
+        for s in streams {
+            if target_sink == "clearspeech_in" && s.routed_to_clearspeech {
+                continue;
+            }
+            if let Ok(out) = Command::new("pactl")
+                .args(["move-sink-input", &s.id.to_string(), target_sink])
+                .output()
+            {
+                if out.status.success() {
+                    moved += 1;
+                }
+            }
+        }
+        Ok(moved)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = target_sink;
+        Ok(0)
+    }
+}
+
+/// Moves every playback stream currently routed to `clearspeech_in` back to `target_sink`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn restore_clearspeech_apps_to_sink(target_sink: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Command;
+        let Ok(streams) = list_active_app_streams() else {
+            return;
+        };
+        for s in streams {
+            if s.routed_to_clearspeech {
+                let _ = Command::new("pactl")
+                    .args(["move-sink-input", &s.id.to_string(), target_sink])
+                    .output();
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = target_sink;
+    }
+}
+
+/// Routes a specific playback stream into `clearspeech_in` (or back to `restore_sink` / `@DEFAULT_SINK@`).
+pub fn set_app_stream_routed(
+    stream_id: u32,
+    route_to_clearspeech: bool,
+    restore_sink: Option<&str>,
+) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         use std::process::Command;
         let target = if route_to_clearspeech {
             "clearspeech_in"
         } else {
-            "@DEFAULT_SINK@"
+            restore_sink
+                .filter(|s| !s.is_empty() && *s != "clearspeech_in")
+                .unwrap_or("@DEFAULT_SINK@")
         };
         let out = Command::new("pactl")
             .args(["move-sink-input", &stream_id.to_string(), target])
@@ -200,7 +305,7 @@ pub fn set_app_stream_routed(stream_id: u32, route_to_clearspeech: bool) -> Resu
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (stream_id, route_to_clearspeech);
+        let _ = (stream_id, route_to_clearspeech, restore_sink);
         Err("Per-app routing is only supported on Linux PulseAudio/PipeWire".to_string())
     }
 }

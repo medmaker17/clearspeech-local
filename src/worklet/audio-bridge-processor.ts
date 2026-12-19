@@ -125,7 +125,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
       voiceClarity?: boolean;
     };
     this.audioScene.setEnabled(po.smartScenes ?? true);
-    this.audioScene.setSfxMode(po.sfxMode ?? 'extended');
+    this.audioScene.setSfxMode(po.sfxMode ?? 'standard');
     this.mixer.setMusicStrength(po.musicStrength ?? 'balanced');
     this.mixer.setVoiceClarity(po.voiceClarity ?? false);
     this.configure(

@@ -463,6 +463,86 @@ def main() -> None:
         print(f"  [GATE] music_only_48000 ultra+off steady = {mus_ultra_db:.2f} dB (min 38.0 dB)")
         assert mus_ultra_db >= 38.0, f"music_only_48000 ultra gate failed: {mus_ultra_db:.2f} < 38.0 dB"
 
+        # 2b. Real-music genre regression gates (both standard & extended modes)
+        from scipy.signal import butter, lfilter
+        syn_mus_path = ROOT / "test-audio" / "synthetic" / "music_only_48000.wav"
+        _, syn_mus_raw = read_wav_f32(syn_mus_path)
+        n_g = 48000 * 5
+        t_g = np.arange(n_g, dtype=np.float64) / 48000.0
+        beat_g = int(48000 * 0.6)
+        b_hh, a_hh = butter(2, 6000.0 / 24000.0, btype="high")
+        b_sn, a_sn = butter(2, [400.0 / 24000.0, 5000.0 / 24000.0], btype="band")
+        b_lp, a_lp = butter(2, 2600.0 / 24000.0, btype="low")
+        rng_g = np.random.default_rng(123)
+        drums_g = np.zeros(n_g, dtype=np.float64)
+        for pos in range(0, n_g - 4800, beat_g):
+            tk = np.arange(4800, dtype=np.float64) / 48000.0
+            f_k = 55.0 + 95.0 * np.exp(-tk * 35.0)
+            drums_g[pos : pos + 4800] += 0.22 * np.sin(2 * np.pi * np.cumsum(f_k) / 48000.0) * np.exp(-tk * 12.0)
+            if (pos // beat_g) % 2 == 1:
+                drums_g[pos : pos + 4800] += 0.20 * lfilter(b_sn, a_sn, rng_g.standard_normal(4800)) * np.exp(-tk * 18.0)
+        for pos in range(0, n_g - 1600, beat_g // 2):
+            th = np.arange(1600, dtype=np.float64) / 48000.0
+            drums_g[pos : pos + 1600] += 0.08 * lfilter(b_hh, a_hh, rng_g.standard_normal(1600)) * np.exp(-th * 45.0)
+        chords_g = np.zeros(n_g, dtype=np.float64)
+        prog_g = [(220, 261.6, 329.6), (174.6, 220, 261.6), (130.8, 196, 261.6), (196, 246.9, 293.7)]
+        for bi in range(n_g // beat_g):
+            s0 = bi * beat_g
+            s1 = min(n_g, s0 + beat_g)
+            tt = t_g[s0:s1]
+            env = np.minimum(1.0, (tt - tt[0]) / 0.02) * np.exp(-(tt - tt[0]) * 1.2)
+            for f in prog_g[(bi // 2) % 4]:
+                chords_g[s0:s1] += 0.06 * (np.sin(2 * np.pi * f * tt) + 0.4 * np.sin(4 * np.pi * f * tt) + 0.2 * np.sin(6 * np.pi * f * tt)) * env
+        pop_g = np.clip(chords_g + drums_g, -0.95, 0.95)
+        lofi_g = np.clip(lfilter(b_lp, a_lp, pop_g) + 0.015 * lfilter(b_hh, a_hh, rng_g.standard_normal(n_g)), -0.95, 0.95)
+        trap_g = np.zeros(n_g, dtype=np.float64)
+        for bi in range(n_g // beat_g):
+            s0 = bi * beat_g
+            s1 = min(n_g, s0 + beat_g)
+            tt = np.arange(s1 - s0, dtype=np.float64) / 48000.0
+            trap_g[s0:s1] += 0.16 * np.sin(2 * np.pi * 65.0 * tt) * np.exp(-tt * 2.5)
+        trap_g = np.clip(trap_g + drums_g * 0.9 + 0.03 * lfilter(b_lp, a_lp, rng_g.standard_normal(n_g)), -0.95, 0.95)
+        gtr_g = np.zeros(n_g, dtype=np.float64)
+        for bi in range(n_g // (beat_g // 2)):
+            s0 = bi * (beat_g // 2)
+            s1 = min(n_g, s0 + beat_g)
+            tt = np.arange(s1 - s0, dtype=np.float64) / 48000.0
+            for f in (196.0, 246.9, 293.7, 392.0, 493.9):
+                gtr_g[s0:s1] += 0.04 * np.sin(2 * np.pi * f * tt + 0.3 * np.sin(4 * np.pi * f * tt)) * np.exp(-tt * 5.0)
+        gtr_g = np.clip(gtr_g + 0.04 * lfilter(b_hh, a_hh, rng_g.standard_normal(n_g)) * (0.5 + 0.5 * np.sin(2 * np.pi * (48000.0 / beat_g * 2) * t_g)), -0.95, 0.95)
+
+        genre_gates = [
+            ("synthetic_music", syn_mus_raw, 25.0),
+            ("lofi_beat", np.stack([lofi_g, lofi_g], axis=1).astype(np.float32), 28.0),
+            ("guitar_shaker", np.stack([gtr_g, gtr_g], axis=1).astype(np.float32), 28.0),
+            ("trap_808", np.stack([trap_g, trap_g], axis=1).astype(np.float32), 16.0),
+        ]
+        for g_name, g_sig, g_min_db in genre_gates:
+            g_in = tmp / f"genre_{g_name}.wav"
+            write_wav_f32(g_in, 48000, g_sig)
+            for sm in ("standard", "extended"):
+                g_out = tmp / f"genre_{g_name}_{sm}_out.wav"
+                st_g = run_native_wav(
+                    bin_path,
+                    "dpdfnet_hr",
+                    g_in,
+                    g_out,
+                    no_guard=False,
+                    scene_stats=True,
+                    sfx_mode=sm,
+                    music_strength="balanced",
+                )
+                _, est_g = read_wav_f32(g_out)
+                in_ge = float(np.mean(g_sig[48000:-2400] ** 2) + 1e-12)
+                out_ge = float(np.mean(est_g[48000 + 2400 :] ** 2) + 1e-12)
+                g_db = 10.0 * np.log10(in_ge / out_ge)
+                print(
+                    f"  [GENRE] {g_name:16s} [{sm:8s}] atten={g_db:.2f} dB (min {g_min_db:.1f} dB) states={st_g['stateCounts']}"
+                )
+                assert (
+                    g_db >= g_min_db
+                ), f"{g_name} [{sm}] gate failed: {g_db:.2f} < {g_min_db:.1f} dB"
+
         # 3. dialogue_only_48000 d10 (<= 2.5%) + CleanSpeechPassthrough engagement (>= 10%)
         dlg_full_wav = REAL_AUDIO_DIR / "dialogue_only_48000.wav"
         dlg_full_out = tmp / "dlg_full_out.wav"

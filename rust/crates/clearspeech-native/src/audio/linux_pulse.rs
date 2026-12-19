@@ -23,6 +23,7 @@ const PA_CONTEXT_TERMINATED: c_int = 6;
 const PA_STREAM_READY: c_int = 2;
 const PA_STREAM_FAILED: c_int = 3;
 const PA_STREAM_TERMINATED: c_int = 4;
+const PA_STREAM_DONT_MOVE: u32 = 0x0200;
 const PA_STREAM_ADJUST_LATENCY: u32 = 0x2000;
 const PA_SEEK_RELATIVE: c_int = 0;
 const PA_OPERATION_RUNNING: c_int = 0;
@@ -570,6 +571,14 @@ impl PulseSession {
     }
 
     fn clean_stale_modules(&self) {
+        if crate::app_router::get_default_sink().as_deref() == Some(SINK_NAME) {
+            if let Ok(devs) = self.list_output_devices() {
+                if let Some(first) = devs.first() {
+                    let _ = crate::app_router::set_default_sink(&first.id);
+                    crate::app_router::restore_clearspeech_apps_to_sink(&first.id);
+                }
+            }
+        }
         let mut list_ctx = ModuleListCtx {
             api: &self.api,
             ml: self.ml,
@@ -643,9 +652,19 @@ impl Drop for PulseSession {
     }
 }
 
+struct WakeHandle {
+    api: Arc<PulseApi>,
+    ml: *mut PaThreadedMainloop,
+}
+
+// SAFETY: `pa_threaded_mainloop_lock`, `signal`, and `unlock` are thread-safe by PulseAudio contract,
+// and the worker clears `WakeHandle` under the mutex before dropping `PulseSession`.
+unsafe impl Send for WakeHandle {}
+
 /// Linux PulseAudio / PipeWire audio backend.
 pub struct LinuxPulseBackend {
     stop_flag: Arc<AtomicBool>,
+    wake: Arc<Mutex<Option<WakeHandle>>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -654,6 +673,7 @@ impl LinuxPulseBackend {
     pub fn new() -> Self {
         Self {
             stop_flag: Arc::new(AtomicBool::new(false)),
+            wake: Arc::new(Mutex::new(None)),
             worker: None,
         }
     }
@@ -675,7 +695,6 @@ impl AudioBackend for LinuxPulseBackend {
     fn list_output_devices(&self) -> Result<Vec<AudioDevice>, String> {
         let api = Arc::new(PulseApi::load()?);
         let sess = PulseSession::connect(api)?;
-        sess.clean_stale_modules();
         sess.list_output_devices()
     }
 
@@ -692,12 +711,36 @@ impl AudioBackend for LinuxPulseBackend {
         let sess = PulseSession::connect(Arc::clone(&api))?;
         sess.clean_stale_modules();
 
-        let out_dev_c = match output_dev {
-            Some(d) if !d.is_empty() => Some(
-                CString::new(d).map_err(|_| "output device name contains NUL byte".to_string())?,
-            ),
-            _ => None,
+        let real_output_sink = match output_dev {
+            Some(d) if !d.is_empty() && d != SINK_NAME => d.to_string(),
+            _ => {
+                if let Some(def) = crate::app_router::get_default_sink() {
+                    if def != SINK_NAME {
+                        def
+                    } else {
+                        sess.list_output_devices()?
+                            .into_iter()
+                            .next()
+                            .map(|d| d.id)
+                            .ok_or_else(|| "No physical audio output device found".to_string())?
+                    }
+                } else {
+                    sess.list_output_devices()?
+                        .into_iter()
+                        .next()
+                        .map(|d| d.id)
+                        .ok_or_else(|| "No physical audio output device found".to_string())?
+                }
+            }
         };
+        let prev_default_sink = crate::app_router::get_default_sink()
+            .filter(|s| s != SINK_NAME)
+            .unwrap_or_else(|| real_output_sink.clone());
+
+        let out_dev_c = Some(
+            CString::new(real_output_sink.as_str())
+                .map_err(|_| "output device name contains NUL byte".to_string())?,
+        );
 
         // Load virtual null-sink `clearspeech_in`
         let mod_arg = CString::new(format!(
@@ -792,14 +835,14 @@ impl AudioBackend for LinuxPulseBackend {
                 rec,
                 mon_c.as_ptr(),
                 &rec_attr,
-                PA_STREAM_ADJUST_LATENCY,
+                PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE,
             );
             let dev_ptr = out_dev_c.as_ref().map_or(ptr::null(), |c| c.as_ptr());
             let rc_play = (sess.api.stream_connect_playback)(
                 play,
                 dev_ptr,
                 &play_attr,
-                PA_STREAM_ADJUST_LATENCY,
+                PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE,
                 ptr::null(),
                 ptr::null_mut(),
             );
@@ -869,6 +912,15 @@ impl AudioBackend for LinuxPulseBackend {
         self.stop_flag.store(false, Ordering::SeqCst);
         let stop_flag = Arc::clone(&self.stop_flag);
 
+        // Automatically capture system-wide audio: set `clearspeech_in` as default sink
+        // and move already-playing apps into it (playback stream is explicitly pinned to `real_output_sink`).
+        let _ = crate::app_router::set_default_sink(SINK_NAME);
+        let moved_apps = crate::app_router::route_all_apps_to_sink(SINK_NAME).unwrap_or(0);
+        if let Ok(mut st) = state.lock() {
+            st.active_output_sink = real_output_sink.clone();
+            st.routed_app_count = moved_apps;
+        }
+
         // Wrap raw pointers in Send wrapper for transfer into the dedicated audio worker thread.
         struct StreamHandles {
             sess: PulseSession,
@@ -878,6 +930,14 @@ impl AudioBackend for LinuxPulseBackend {
         }
         // SAFETY: `StreamHandles` transfers exclusive ownership of `PulseSession` and its streams to the worker thread.
         unsafe impl Send for StreamHandles {}
+
+        if let Ok(mut guard) = self.wake.lock() {
+            *guard = Some(WakeHandle {
+                api: Arc::clone(&api),
+                ml: sess.ml,
+            });
+        }
+        let wake_worker = Arc::clone(&self.wake);
 
         let handles = StreamHandles {
             sess,
@@ -1080,6 +1140,19 @@ impl AudioBackend for LinuxPulseBackend {
                 }
             }
 
+            // Clear wake handle BEFORE destroying `PulseSession` so `stop()` can never touch a freed `ml`.
+            if let Ok(mut guard) = wake_worker.lock() {
+                *guard = None;
+            }
+
+            // Restore system default sink and move streams back off `clearspeech_in`.
+            let _ = crate::app_router::set_default_sink(&prev_default_sink);
+            crate::app_router::restore_clearspeech_apps_to_sink(&prev_default_sink);
+            if let Ok(mut st) = state.lock() {
+                st.active_output_sink.clear();
+                st.routed_app_count = 0;
+            }
+
             // Clean up streams and unload virtual sink module before `PulseSession` drops.
             // SAFETY: Acquires mainloop lock, disconnects/unrefs streams, and unloads `mod_idx`.
             unsafe {
@@ -1113,6 +1186,16 @@ impl AudioBackend for LinuxPulseBackend {
 
     fn stop(&mut self) {
         self.stop_flag.store(true, Ordering::SeqCst);
+        if let Ok(guard) = self.wake.lock() {
+            if let Some(ref w) = *guard {
+                // SAFETY: `wake` mutex is held while worker keeps `w.ml` alive until clearing it under the same mutex.
+                unsafe {
+                    (w.api.threaded_mainloop_lock)(w.ml);
+                    (w.api.threaded_mainloop_signal)(w.ml, 0);
+                    (w.api.threaded_mainloop_unlock)(w.ml);
+                }
+            }
+        }
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }

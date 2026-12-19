@@ -327,7 +327,7 @@ function render(): void {
   }
 
   setBidiText(el('sfx-mode-heading'), t.sfxModeHeading);
-  const sfxCur = s.sfxMode ?? 'extended';
+  const sfxCur = s.sfxMode ?? 'standard';
   for (const [btnId, val, label] of [
     ['sfx-off', 'off', t.sfxOff],
     ['sfx-standard', 'standard', t.sfxStandard],

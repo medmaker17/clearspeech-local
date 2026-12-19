@@ -302,7 +302,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         currentSfxMode =
           msg.sfxMode === 'off' || msg.sfxMode === 'standard' || msg.sfxMode === 'extended'
             ? msg.sfxMode
-            : 'extended';
+            : 'standard';
         currentVoiceClarity = Boolean(msg.voiceClarity);
         currentWetMix =
           typeof msg.wetMix === 'number' && Number.isFinite(msg.wetMix)

@@ -1,8 +1,9 @@
 //! Warm Studio Charcoal + Amber theme and RTL/LTR layout helpers for `iced`.
 
 use crate::settings::UiLang;
+use iced::alignment::Horizontal;
 use iced::widget::{button, container, progress_bar, slider, text};
-use iced::{Border, Color, Element, Font, Padding, Theme};
+use iced::{Border, Color, Element, Font, Length, Padding, Theme};
 
 pub const BG_BASE: Color = Color::from_rgb(0.078, 0.075, 0.067); // #141311
 pub const BG_CARD: Color = Color::from_rgb(0.114, 0.106, 0.094); // #1d1b18
@@ -36,29 +37,65 @@ pub fn studio_theme() -> Theme {
     )
 }
 
-/// Text widget always using `Shaping::Advanced` for crisp Arabic RTL + English LTR shaping.
+/// Wraps lines containing RTL characters with LRM + RLI..PDI (`\u{200E}\u{2067}...\u{2069}`).
+///
+/// This works around a `cosmic-text` 0.12 + `iced` 0.13 bug where paragraphs whose base
+/// direction is RTL set `start_x = line_width`, shifting Arabic glyphs outside widget bounds
+/// and leaving `softbuffer` damage ghosts. LRM forces `start_x = 0.0` (matching `iced`'s
+/// layout box), while RLI..PDI preserves true Arabic RTL ligatures and BiDi reading order.
+pub fn shape_safe(s: impl Into<String>) -> String {
+    let raw = s.into();
+    let has_rtl = raw
+        .chars()
+        .any(|c| ('\u{0590}'..='\u{08FF}').contains(&c) || ('\u{FB1D}'..='\u{FEFC}').contains(&c));
+    if !has_rtl {
+        return raw;
+    }
+    raw.split('\n')
+        .map(|line| {
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!("\u{200E}\u{2067}{line}\u{2069}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Text widget always using `Shaping::Advanced` + `shape_safe` for crisp Arabic RTL + English LTR shaping.
 pub fn txt<'a>(s: impl Into<String>) -> text::Text<'a> {
-    text(s.into())
+    text(shape_safe(s))
         .font(FONT_REGULAR)
         .shaping(text::Shaping::Advanced)
 }
 
-/// Semibold text widget with `Shaping::Advanced`.
+/// Semibold text widget with `Shaping::Advanced` + `shape_safe`.
 pub fn txt_bold<'a>(s: impl Into<String>) -> text::Text<'a> {
-    text(s.into())
+    text(shape_safe(s))
         .font(FONT_SEMIBOLD)
         .shaping(text::Shaping::Advanced)
 }
 
-/// Direction-aware label that fills available width so `cosmic-text` never shifts RTL glyphs out of bounds.
-/// Label helper (keeps `Length::Shrink` + `Horizontal::Left` so `cosmic-text` never double-offsets RTL glyphs).
-pub fn lbl<'a>(_lang: UiLang, s: impl Into<String>) -> text::Text<'a> {
-    txt(s)
+/// Centers a `Text` widget inside its parent button or container without triggering
+/// `cosmic-text`'s RTL alignment offset bug.
+pub fn centered_text<'a, M: 'a>(t: text::Text<'a>) -> Element<'a, M> {
+    container(t)
+        .width(Length::Fill)
+        .align_x(Horizontal::Center)
+        .into()
 }
 
-/// Semibold label helper (keeps `Length::Shrink` + `Horizontal::Left` for RTL safety).
-pub fn lbl_bold<'a>(_lang: UiLang, s: impl Into<String>) -> text::Text<'a> {
-    txt_bold(s)
+/// Aligns a standalone heading or paragraph flush-right (Arabic) or flush-left (English).
+pub fn dir_heading<'a, M: 'a>(lang: UiLang, t: text::Text<'a>) -> Element<'a, M> {
+    container(t)
+        .width(Length::Fill)
+        .align_x(if lang == UiLang::Ar {
+            Horizontal::Right
+        } else {
+            Horizontal::Left
+        })
+        .into()
 }
 
 
@@ -256,4 +293,20 @@ pub fn studio_slider_style(_theme: &Theme, _status: slider::Status) -> slider::S
 
 pub fn card_pad() -> Padding {
     Padding::from([12, 14])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shape_safe_leaves_ltr_untouched_and_isolates_rtl_lines() {
+        assert_eq!(shape_safe("EN"), "EN");
+        assert_eq!(shape_safe("ClearSpeech Local"), "ClearSpeech Local");
+        assert_eq!(shape_safe("عربي"), "\u{200E}\u{2067}عربي\u{2069}");
+        assert_eq!(
+            shape_safe("سطر أول\nسطر ثاني"),
+            "\u{200E}\u{2067}سطر أول\u{2069}\n\u{200E}\u{2067}سطر ثاني\u{2069}"
+        );
+    }
 }

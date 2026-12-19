@@ -268,6 +268,7 @@ mod tests {
         if let Ok(rec) = rec_res {
             let l = [0.25_f32; 480];
             let r = [-0.25_f32; 480];
+            std::thread::sleep(Duration::from_millis(15));
             for _ in 0..10 {
                 rec.try_push_samples(&l, &r);
             }

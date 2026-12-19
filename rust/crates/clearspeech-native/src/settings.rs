@@ -55,7 +55,7 @@ impl Default for UserSettings {
             model: ModelId::DpdfNetHr,
             preset: "auto".to_string(),
             music_strength: MusicStrength::Balanced,
-            sfx_mode: SfxProtectionMode::Extended,
+            sfx_mode: SfxProtectionMode::Standard,
             voice_clarity: false,
             smart_scenes: true,
             wet_mix: 1.0,
@@ -110,8 +110,8 @@ impl UserSettings {
         if let Some(s) = map.get("sfxMode").and_then(Value::as_str) {
             out.sfx_mode = match s {
                 "off" => SfxProtectionMode::Off,
-                "standard" => SfxProtectionMode::Standard,
-                _ => SfxProtectionMode::Extended,
+                "extended" => SfxProtectionMode::Extended,
+                _ => SfxProtectionMode::Standard,
             };
         }
         if let Some(b) = map.get("voiceClarity").and_then(Value::as_bool) {

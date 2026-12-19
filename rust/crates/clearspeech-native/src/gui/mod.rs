@@ -8,7 +8,7 @@ use crate::app_router::{list_active_app_streams, set_app_stream_routed, AppStrea
 use crate::audio::{AudioBackend, AudioDevice};
 use crate::gui::i18n::{content_profile_label, engine_meta, strings};
 use crate::gui::theme::{
-    badge_style, card_pad, card_style, dir_row, lbl, lbl_bold, meter_bar_style,
+    badge_style, card_pad, card_style, centered_text, dir_heading, dir_row, meter_bar_style,
     primary_btn_style, raised_style, seg_btn_style, studio_slider_style, studio_theme,
     tab_btn_style, txt, txt_bold, ACCENT_AMBER, BG_BASE, DANGER_CORAL, OK_EMERALD, SFX_GOLD,
     TEXT_PRIMARY, TEXT_SECONDARY,
@@ -109,6 +109,8 @@ enum Message {
     ToggleLang,
     ToggleMiniMode,
     ToggleCapture,
+    CaptureStartFinished(Result<(), String>),
+    CaptureStopFinished,
     ToggleBypass,
     ToggleRecording,
     SelectPreset(&'static str),
@@ -156,6 +158,9 @@ struct DesktopApp {
 
     // Cached snapshot of AppState for rendering
     running: bool,
+    capture_busy: bool,
+    active_output_sink: String,
+    routed_app_count: usize,
     model: ModelId,
     bypass: bool,
     wet_mix: f32,
@@ -241,10 +246,18 @@ pub fn run_desktop_app(
     });
 
     let init_size = if settings.mini_mode {
-        Size::new(400.0, 200.0)
+        Size::new(390.0, 184.0)
     } else {
-        Size::new(960.0, 700.0)
+        Size::new(840.0, 680.0)
     };
+
+    #[cfg(target_os = "linux")]
+    let platform_specific = window::settings::PlatformSpecific {
+        application_id: "clearspeech-local".to_string(),
+        ..Default::default()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let platform_specific = window::settings::PlatformSpecific::default();
 
     let shared_for_boot = Arc::clone(&shared);
     let res = iced::application(
@@ -259,9 +272,10 @@ pub fn run_desktop_app(
     .default_font(theme::FONT_REGULAR)
     .window(window::Settings {
         size: init_size,
-        min_size: Some(Size::new(380.0, 180.0)),
+        min_size: Some(Size::new(560.0, 480.0)),
         icon: load_app_icon(),
         exit_on_close_request: false,
+        platform_specific,
         ..Default::default()
     })
     .run_with(move || DesktopApp::new(shared_for_boot, settings));
@@ -283,13 +297,16 @@ impl DesktopApp {
             settings,
             scope: ScopeSnapshot::default(),
             running: false,
+            capture_busy: false,
+            active_output_sink: String::new(),
+            routed_app_count: 0,
             model: ModelId::DpdfNetHr,
             bypass: false,
             wet_mix: 1.0,
             output_gain_db: 0.0,
             smart_scenes: true,
             music_strength: MusicStrength::Balanced,
-            sfx_mode: SfxProtectionMode::Extended,
+            sfx_mode: SfxProtectionMode::Standard,
             voice_clarity: false,
             active_preset: "auto".to_string(),
             active_state: AudioSceneState::WarmupSync,
@@ -381,6 +398,8 @@ impl DesktopApp {
     fn sync_from_shared(&mut self) {
         if let Ok(st) = self.shared.state.try_lock() {
             self.running = st.running;
+            self.active_output_sink = st.active_output_sink.clone();
+            self.routed_app_count = st.routed_app_count;
             self.model = st.model;
             self.bypass = st.bypass;
             self.wet_mix = st.wet_mix;
@@ -448,22 +467,38 @@ impl DesktopApp {
         }
     }
 
-    fn toggle_capture(&mut self) {
+    fn start_or_stop_capture_task(&mut self) -> Task<Message> {
+        if self.capture_busy {
+            return Task::none();
+        }
+        self.capture_busy = true;
+        self.error_msg.clear();
+
         if self.running {
             self.stop_recording_if_active();
-            if let Ok(mut b) = self.shared.backend.lock() {
-                b.stop();
-            }
-            if let Ok(mut st) = self.shared.state.lock() {
-                st.running = false;
-            }
-            self.sync_from_shared();
-            return;
+            let shared = Arc::clone(&self.shared);
+            return Task::perform(
+                async move {
+                    let _ = run_blocking(move || {
+                        if let Ok(mut b) = shared.backend.lock() {
+                            b.stop();
+                        }
+                        if let Ok(mut st) = shared.state.lock() {
+                            st.running = false;
+                            st.active_output_sink.clear();
+                            st.routed_app_count = 0;
+                        }
+                    })
+                    .await;
+                },
+                |()| Message::CaptureStopFinished,
+            );
         }
 
-        let Some(ref ort) = self.shared.ort else {
+        let Some(ort) = self.shared.ort.clone() else {
+            self.capture_busy = false;
             self.error_msg = "ONNX Runtime unavailable".to_string();
-            return;
+            return Task::none();
         };
         let (model, guard, ms, sm, vc) = if let Ok(mut st) = self.shared.state.lock() {
             st.error.clear();
@@ -475,54 +510,46 @@ impl DesktopApp {
                 st.voice_clarity,
             )
         } else {
-            return;
+            self.capture_busy = false;
+            return Task::none();
         };
 
-        match NativeEngine::new(
-            ort.clone(),
-            self.shared.models_dir.clone(),
-            model,
-            guard,
-        ) {
-            Ok(mut eng) => {
-                eng.set_music_strength(ms);
-                eng.set_sfx_mode(sm);
-                eng.set_voice_clarity(vc);
-                let cap_opt = if self.capture_dev.is_empty() {
-                    None
-                } else {
-                    Some(self.capture_dev.as_str())
-                };
-                let out_opt = if self.output_dev.is_empty() {
-                    None
-                } else {
-                    Some(self.output_dev.as_str())
-                };
-                if let Ok(mut b) = self.shared.backend.lock() {
-                    match b.start(cap_opt, out_opt, Arc::clone(&self.shared.state), eng) {
-                        Ok(()) => {
-                            if let Ok(mut st) = self.shared.state.lock() {
-                                st.running = true;
-                                st.error.clear();
-                            }
-                        }
-                        Err(e) => {
-                            if let Ok(mut st) = self.shared.state.lock() {
-                                st.running = false;
-                                st.error = e;
-                            }
-                        }
+        let shared = Arc::clone(&self.shared);
+        let capture_dev = self.capture_dev.clone();
+        let output_dev = self.output_dev.clone();
+        Task::perform(
+            async move {
+                run_blocking(move || {
+                    let mut eng = NativeEngine::new(ort, shared.models_dir.clone(), model, guard)?;
+                    eng.set_music_strength(ms);
+                    eng.set_sfx_mode(sm);
+                    eng.set_voice_clarity(vc);
+                    let cap_opt = if capture_dev.is_empty() {
+                        None
+                    } else {
+                        Some(capture_dev.as_str())
+                    };
+                    let out_opt = if output_dev.is_empty() {
+                        None
+                    } else {
+                        Some(output_dev.as_str())
+                    };
+                    let mut b = shared
+                        .backend
+                        .lock()
+                        .map_err(|_| "audio backend mutex poisoned".to_string())?;
+                    b.start(cap_opt, out_opt, Arc::clone(&shared.state), eng)?;
+                    if let Ok(mut st) = shared.state.lock() {
+                        st.running = true;
+                        st.error.clear();
                     }
-                }
-            }
-            Err(e) => {
-                if let Ok(mut st) = self.shared.state.lock() {
-                    st.running = false;
-                    st.error = e;
-                }
-            }
-        }
-        self.sync_from_shared();
+                    Ok(())
+                })
+                .await
+                .unwrap_or_else(|| Err("capture worker thread exited".to_string()))
+            },
+            Message::CaptureStartFinished,
+        )
     }
 
     fn stop_recording_if_active(&mut self) {
@@ -663,16 +690,32 @@ impl DesktopApp {
                 self.persist_settings();
                 if let Some(wid) = self.window_id {
                     let sz = if self.mini_mode {
-                        Size::new(400.0, 200.0)
+                        Size::new(390.0, 184.0)
                     } else {
-                        Size::new(960.0, 700.0)
+                        Size::new(840.0, 680.0)
                     };
                     return window::resize(wid, sz);
                 }
                 Task::none()
             }
-            Message::ToggleCapture => {
-                self.toggle_capture();
+            Message::ToggleCapture => self.start_or_stop_capture_task(),
+            Message::CaptureStartFinished(res) => {
+                self.capture_busy = false;
+                if let Err(e) = res {
+                    if let Ok(mut st) = self.shared.state.lock() {
+                        st.running = false;
+                        st.error = e.clone();
+                    }
+                    self.error_msg = e;
+                }
+                self.refresh_devices_and_apps();
+                self.sync_from_shared();
+                Task::none()
+            }
+            Message::CaptureStopFinished => {
+                self.capture_busy = false;
+                self.refresh_devices_and_apps();
+                self.sync_from_shared();
                 Task::none()
             }
             Message::ToggleBypass => {
@@ -922,7 +965,12 @@ impl DesktopApp {
                 Task::none()
             }
             Message::ToggleAppRoute(stream_id, target_route) => {
-                match set_app_stream_routed(stream_id, target_route) {
+                let restore = if self.active_output_sink.is_empty() {
+                    None
+                } else {
+                    Some(self.active_output_sink.as_str())
+                };
+                match set_app_stream_routed(stream_id, target_route, restore) {
                     Ok(()) => self.refresh_devices_and_apps(),
                     Err(e) => self.app_router_err = Some(e),
                 }
@@ -1109,17 +1157,26 @@ impl DesktopApp {
             .height(Length::Fill);
         if !self.error_msg.is_empty() {
             root_col = root_col.push(
-                container(lbl(self.lang, &self.error_msg).size(12).color(DANGER_CORAL))
-                    .padding([8, 12])
-                    .width(Length::Fill)
-                    .style(badge_style(DANGER_CORAL)),
+                container(dir_heading(
+                    self.lang,
+                    txt(&self.error_msg).size(12).color(DANGER_CORAL),
+                ))
+                .padding([8, 12])
+                .width(Length::Fill)
+                .style(badge_style(DANGER_CORAL)),
             );
         }
         root_col = root_col.push(scrollable(body).width(Length::Fill).height(Length::Fill));
 
-        container(root_col)
+        let centered_console = container(root_col)
+            .max_width(860.0)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        container(centered_console)
             .width(Length::Fill)
             .height(Length::Fill)
+            .align_x(Horizontal::Center)
             .style(|_| container::Style {
                 background: Some(BG_BASE.into()),
                 ..Default::default()
@@ -1128,7 +1185,17 @@ impl DesktopApp {
     }
 
     fn view_mini_mode(&self, t: &'static i18n::GuiText) -> Element<'_, Message> {
-        let start_label = if self.running { t.stop_btn } else { t.start_btn };
+        let start_label = if self.capture_busy {
+            if self.running {
+                t.stopping_btn
+            } else {
+                t.starting_btn
+            }
+        } else if self.running {
+            t.stop_btn
+        } else {
+            t.start_btn
+        };
         let bypass_label = if self.bypass { t.bypass_on } else { t.bypass_off };
         let db_str = if self.running && !self.bypass && self.music_reduction_db > 0.2 {
             format!("-{:.1} dB", self.music_reduction_db)
@@ -1157,16 +1224,16 @@ impl DesktopApp {
             dir_row(
                 self.lang,
                 vec![
-                    button(
-                        container(txt_bold(start_label).size(13))
-                            .width(Length::Fill)
-                            .align_x(Horizontal::Center),
-                    )
-                    .padding([10, 14])
-                    .width(Length::Fill)
-                    .style(primary_btn_style(self.running))
-                    .on_press(Message::ToggleCapture)
-                    .into(),
+                    button(centered_text(txt_bold(start_label).size(13)))
+                        .padding([10, 14])
+                        .width(Length::Fill)
+                        .style(primary_btn_style(self.running))
+                        .on_press_maybe(if self.capture_busy {
+                            None
+                        } else {
+                            Some(Message::ToggleCapture)
+                        })
+                        .into(),
                     button(txt_bold(bypass_label).size(12))
                         .padding([10, 12])
                         .style(seg_btn_style(self.bypass))
@@ -1178,19 +1245,19 @@ impl DesktopApp {
             dir_row(
                 self.lang,
                 vec![
-                    button(txt(t.preset_auto).size(11))
+                    button(centered_text(txt(t.preset_auto).size(11)))
                         .padding([5, 8])
                         .width(Length::Fill)
                         .style(seg_btn_style(self.active_preset == "auto"))
                         .on_press(Message::SelectPreset("auto"))
                         .into(),
-                    button(txt(t.preset_cinema).size(11))
+                    button(centered_text(txt(t.preset_cinema).size(11)))
                         .padding([5, 8])
                         .width(Length::Fill)
                         .style(seg_btn_style(self.active_preset == "cinema_sfx"))
                         .on_press(Message::SelectPreset("cinema_sfx"))
                         .into(),
-                    button(txt(t.preset_strong).size(11))
+                    button(centered_text(txt(t.preset_strong).size(11)))
                         .padding([5, 8])
                         .width(Length::Fill)
                         .style(seg_btn_style(self.active_preset == "strong"))
@@ -1214,7 +1281,17 @@ impl DesktopApp {
     }
 
     fn view_live_tab(&self, t: &'static i18n::GuiText) -> Element<'_, Message> {
-        let start_label = if self.running { t.stop_btn } else { t.start_btn };
+        let start_label = if self.capture_busy {
+            if self.running {
+                t.stopping_btn
+            } else {
+                t.starting_btn
+            }
+        } else if self.running {
+            t.stop_btn
+        } else {
+            t.start_btn
+        };
         let bypass_label = if self.bypass { t.bypass_on } else { t.bypass_off };
         let rec_label = if self.recording {
             format!("{} ({:.1}s)", t.rec_stop, self.recording_secs)
@@ -1222,24 +1299,50 @@ impl DesktopApp {
             t.rec_start.to_string()
         };
 
+        let routing_strip = if self.running && !self.active_output_sink.is_empty() {
+            Some(
+                container(dir_heading(
+                    self.lang,
+                    txt(format!(
+                        "{} {} ({} {})",
+                        t.routing_active_prefix,
+                        self.active_output_sink,
+                        self.routed_app_count,
+                        t.apps_routed_suffix
+                    ))
+                    .size(11)
+                    .color(OK_EMERALD),
+                ))
+                .padding([5, 10])
+                .width(Length::Fill)
+                .style(badge_style(OK_EMERALD)),
+            )
+        } else {
+            None
+        };
+
         let actions = container(
             column![
                 dir_row(
                     self.lang,
                     vec![
-                        button(txt_bold(start_label).size(14))
+                        button(centered_text(txt_bold(start_label).size(14)))
                             .padding([11, 16])
                             .width(Length::FillPortion(2))
                             .style(primary_btn_style(self.running))
-                            .on_press(Message::ToggleCapture)
+                            .on_press_maybe(if self.capture_busy {
+                                None
+                            } else {
+                                Some(Message::ToggleCapture)
+                            })
                             .into(),
-                        button(txt_bold(bypass_label).size(13))
+                        button(centered_text(txt_bold(bypass_label).size(13)))
                             .padding([11, 14])
                             .width(Length::FillPortion(1))
                             .style(seg_btn_style(self.bypass))
                             .on_press(Message::ToggleBypass)
                             .into(),
-                        button(txt_bold(rec_label).size(13))
+                        button(centered_text(txt_bold(rec_label).size(13)))
                             .padding([11, 14])
                             .width(Length::FillPortion(1))
                             .style(seg_btn_style(self.recording))
@@ -1249,6 +1352,7 @@ impl DesktopApp {
                     8,
                 ),
             ]
+            .push_maybe(routing_strip)
             .push_maybe(self.last_recording_path.as_ref().map(|p| {
                 dir_row(
                     self.lang,
@@ -1320,7 +1424,7 @@ impl DesktopApp {
                 ),
                 Canvas::new(DualEngineScope { snap: &self.scope })
                     .width(Length::Fill)
-                    .height(Length::Fixed(88.0)),
+                    .height(Length::Fixed(108.0)),
                 dir_row(
                     self.lang,
                     vec![
@@ -1397,31 +1501,32 @@ impl DesktopApp {
 
         let presets_card = container(
             column![
-                lbl_bold(self.lang, t.presets_heading)
-                    .size(13)
-                    .color(TEXT_SECONDARY),
+                dir_heading(
+                    self.lang,
+                    txt_bold(t.presets_heading).size(13).color(TEXT_SECONDARY),
+                ),
                 dir_row(
                     self.lang,
                     vec![
-                        button(txt_bold(t.preset_auto).size(12))
+                        button(centered_text(txt_bold(t.preset_auto).size(12)))
                             .padding([8, 10])
                             .width(Length::Fill)
                             .style(seg_btn_style(self.active_preset == "auto"))
                             .on_press(Message::SelectPreset("auto"))
                             .into(),
-                        button(txt_bold(t.preset_cinema).size(12))
+                        button(centered_text(txt_bold(t.preset_cinema).size(12)))
                             .padding([8, 10])
                             .width(Length::Fill)
                             .style(seg_btn_style(self.active_preset == "cinema_sfx"))
                             .on_press(Message::SelectPreset("cinema_sfx"))
                             .into(),
-                        button(txt_bold(t.preset_strong).size(12))
+                        button(centered_text(txt_bold(t.preset_strong).size(12)))
                             .padding([8, 10])
                             .width(Length::Fill)
                             .style(seg_btn_style(self.active_preset == "strong"))
                             .on_press(Message::SelectPreset("strong"))
                             .into(),
-                        button(txt_bold(t.preset_gentle).size(12))
+                        button(centered_text(txt_bold(t.preset_gentle).size(12)))
                             .padding([8, 10])
                             .width(Length::Fill)
                             .style(seg_btn_style(self.active_preset == "gentle"))
@@ -1434,25 +1539,26 @@ impl DesktopApp {
                     self.lang,
                     vec![
                         column![
-                            lbl(self.lang, t.strength_heading)
-                                .size(12)
-                                .color(TEXT_SECONDARY),
+                            dir_heading(
+                                self.lang,
+                                txt(t.strength_heading).size(12).color(TEXT_SECONDARY),
+                            ),
                             dir_row(
                                 self.lang,
                                 vec![
-                                    button(txt(t.strength_gentle).size(12))
+                                    button(centered_text(txt(t.strength_gentle).size(12)))
                                         .padding([7, 8])
                                         .width(Length::Fill)
                                         .style(seg_btn_style(self.music_strength == MusicStrength::Gentle))
                                         .on_press(Message::SetMusicStrength(MusicStrength::Gentle))
                                         .into(),
-                                    button(txt(t.strength_balanced).size(12))
+                                    button(centered_text(txt(t.strength_balanced).size(12)))
                                         .padding([7, 8])
                                         .width(Length::Fill)
                                         .style(seg_btn_style(self.music_strength == MusicStrength::Balanced))
                                         .on_press(Message::SetMusicStrength(MusicStrength::Balanced))
                                         .into(),
-                                    button(txt(t.strength_ultra).size(12))
+                                    button(centered_text(txt(t.strength_ultra).size(12)))
                                         .padding([7, 8])
                                         .width(Length::Fill)
                                         .style(seg_btn_style(self.music_strength == MusicStrength::Ultra))
@@ -1466,25 +1572,26 @@ impl DesktopApp {
                         .width(Length::Fill)
                         .into(),
                         column![
-                            lbl(self.lang, t.sfx_mode_heading)
-                                .size(12)
-                                .color(TEXT_SECONDARY),
+                            dir_heading(
+                                self.lang,
+                                txt(t.sfx_mode_heading).size(12).color(TEXT_SECONDARY),
+                            ),
                             dir_row(
                                 self.lang,
                                 vec![
-                                    button(txt(t.sfx_off).size(12))
+                                    button(centered_text(txt(t.sfx_off).size(12)))
                                         .padding([7, 8])
                                         .width(Length::Fill)
                                         .style(seg_btn_style(self.sfx_mode == SfxProtectionMode::Off))
                                         .on_press(Message::SetSfxMode(SfxProtectionMode::Off))
                                         .into(),
-                                    button(txt(t.sfx_standard).size(12))
+                                    button(centered_text(txt(t.sfx_standard).size(12)))
                                         .padding([7, 8])
                                         .width(Length::Fill)
                                         .style(seg_btn_style(self.sfx_mode == SfxProtectionMode::Standard))
                                         .on_press(Message::SetSfxMode(SfxProtectionMode::Standard))
                                         .into(),
-                                    button(txt(t.sfx_extended).size(12))
+                                    button(centered_text(txt(t.sfx_extended).size(12)))
                                         .padding([7, 8])
                                         .width(Length::Fill)
                                         .style(seg_btn_style(self.sfx_mode == SfxProtectionMode::Extended))
@@ -1503,13 +1610,13 @@ impl DesktopApp {
                 dir_row(
                     self.lang,
                     vec![
-                        button(txt_bold(t.voice_clarity).size(12))
+                        button(centered_text(txt_bold(t.voice_clarity).size(12)))
                             .padding([8, 12])
                             .width(Length::Fill)
                             .style(seg_btn_style(self.voice_clarity))
                             .on_press(Message::ToggleVoiceClarity)
                             .into(),
-                        button(txt_bold(t.smart_scenes).size(12))
+                        button(centered_text(txt_bold(t.smart_scenes).size(12)))
                             .padding([8, 12])
                             .width(Length::Fill)
                             .style(seg_btn_style(self.smart_scenes))
@@ -1525,10 +1632,11 @@ impl DesktopApp {
                             dir_row(
                                 self.lang,
                                 vec![
-                                    lbl(self.lang, t.wet_mix)
+                                    txt(t.wet_mix)
                                         .size(12)
                                         .color(TEXT_SECONDARY)
                                         .into(),
+                                    Space::with_width(Length::Fill).into(),
                                     txt(format!("{}%", (self.wet_mix * 100.0).round() as i32))
                                         .size(12)
                                         .color(ACCENT_AMBER)
@@ -1547,10 +1655,11 @@ impl DesktopApp {
                             dir_row(
                                 self.lang,
                                 vec![
-                                    lbl(self.lang, t.output_gain)
+                                    txt(t.output_gain)
                                         .size(12)
                                         .color(TEXT_SECONDARY)
                                         .into(),
+                                    Space::with_width(Length::Fill).into(),
                                     txt(format!("{:+.1} dB", self.output_gain_db))
                                         .size(12)
                                         .color(ACCENT_AMBER)
@@ -1668,8 +1777,8 @@ impl DesktopApp {
                     ],
                     8,
                 ),
-                txt(badge).size(11).color(ACCENT_AMBER),
-                txt(desc).size(12).color(TEXT_SECONDARY),
+                dir_heading(self.lang, txt(badge).size(11).color(ACCENT_AMBER)),
+                dir_heading(self.lang, txt(desc).size(12).color(TEXT_SECONDARY)),
             ]
             .spacing(4);
             if let Some(be) = bench_elem {
@@ -1689,8 +1798,14 @@ impl DesktopApp {
     fn view_preclean_tab(&self, t: &'static i18n::GuiText) -> Element<'_, Message> {
         let drop_card = container(
             column![
-                txt_bold(t.preclean_title).size(14).color(TEXT_PRIMARY),
-                txt(t.preclean_drop_hint).size(12).color(TEXT_SECONDARY),
+                dir_heading(
+                    self.lang,
+                    txt_bold(t.preclean_title).size(14).color(TEXT_PRIMARY),
+                ),
+                dir_heading(
+                    self.lang,
+                    txt(t.preclean_drop_hint).size(12).color(TEXT_SECONDARY),
+                ),
                 dir_row(
                     self.lang,
                     vec![
@@ -1822,14 +1937,17 @@ impl DesktopApp {
                 ],
                 8,
             ),
-            txt(t.output_dev_label).size(12).color(TEXT_SECONDARY),
+            dir_heading(self.lang, txt(t.output_dev_label).size(12).color(TEXT_SECONDARY)),
             pick_list(dev_choices.clone(), sel_out, Message::SelectOutputDevice)
                 .width(Length::Fill),
         ]
         .spacing(8);
         if cfg!(target_os = "windows") {
             dev_col = dev_col
-                .push(txt(t.capture_dev_label).size(12).color(TEXT_SECONDARY))
+                .push(dir_heading(
+                    self.lang,
+                    txt(t.capture_dev_label).size(12).color(TEXT_SECONDARY),
+                ))
                 .push(pick_list(dev_choices, sel_cap, Message::SelectCaptureDevice).width(Length::Fill));
         }
         let dev_card = container(dev_col)
@@ -1839,15 +1957,27 @@ impl DesktopApp {
 
         // Per-App Audio Router
         let mut router_col = column![
-            txt_bold(t.per_app_title).size(14).color(TEXT_PRIMARY),
+            dir_heading(
+                self.lang,
+                txt_bold(t.per_app_title).size(14).color(TEXT_PRIMARY),
+            ),
         ]
         .spacing(8);
         if !cfg!(target_os = "linux") {
-            router_col = router_col.push(txt(t.per_app_win_note).size(12).color(TEXT_SECONDARY));
+            router_col = router_col.push(dir_heading(
+                self.lang,
+                txt(t.per_app_win_note).size(12).color(TEXT_SECONDARY),
+            ));
         } else if let Some(ref err) = self.app_router_err {
-            router_col = router_col.push(txt(err).size(12).color(DANGER_CORAL));
+            router_col = router_col.push(dir_heading(
+                self.lang,
+                txt(err).size(12).color(DANGER_CORAL),
+            ));
         } else if self.app_streams.is_empty() {
-            router_col = router_col.push(txt(t.per_app_empty).size(12).color(TEXT_SECONDARY));
+            router_col = router_col.push(dir_heading(
+                self.lang,
+                txt(t.per_app_empty).size(12).color(TEXT_SECONDARY),
+            ));
         } else {
             for s in &self.app_streams {
                 let btn_label = if s.routed_to_clearspeech {
@@ -1895,7 +2025,10 @@ impl DesktopApp {
 
         // Telemetry + Scene History
         let mut tele_col = column![
-            lbl_bold(self.lang, t.telemetry_title).size(14).color(TEXT_PRIMARY),
+            dir_heading(
+                self.lang,
+                txt_bold(t.telemetry_title).size(14).color(TEXT_PRIMARY),
+            ),
             dir_row(
                 self.lang,
                 vec![
@@ -1973,7 +2106,10 @@ impl DesktopApp {
 
         let shortcuts_card = container(
             column![
-                lbl_bold(self.lang, t.shortcuts_title).size(13).color(TEXT_PRIMARY),
+                dir_heading(
+                    self.lang,
+                    txt_bold(t.shortcuts_title).size(13).color(TEXT_PRIMARY),
+                ),
                 txt("Ctrl+Space: Start/Stop  •  Ctrl+B: Bypass  •  Alt+Shift+M: Cycle Presets  •  Ctrl+R: Record WAV  •  Ctrl+Shift+M: Mini Mode  •  Ctrl+1..4: Tabs")
                     .size(11)
                     .color(TEXT_SECONDARY),

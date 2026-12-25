@@ -329,9 +329,9 @@ async function run() {
     report.checks.dryWetMix50 = true;
 
     await popup.click('#preset-gentle');
-    await waitForStats(popup, (s) => Math.abs(s.wetMix - 0.72) < 0.01 && s.smartScenes === true, 'preset-gentle');
+    await waitForStats(popup, (s) => Math.abs(s.wetMix - 0.85) < 0.01 && s.smartScenes === true, 'preset-gentle');
     await popup.click('#preset-cinema');
-    await waitForStats(popup, (s) => Math.abs(s.wetMix - 0.92) < 0.01 && s.smartScenes === true && s.voiceClarity === true, 'preset-cinema');
+    await waitForStats(popup, (s) => Math.abs(s.wetMix - 1.0) < 0.01 && s.smartScenes === true && s.voiceClarity === true, 'preset-cinema');
     await popup.click('#preset-strong');
     await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === false, 'preset-strong');
     await popup.click('#preset-auto');

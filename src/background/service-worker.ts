@@ -15,10 +15,12 @@ import {
 import type { MusicStrength } from '../dsp/audio-options';
 import type { SfxProtectionMode } from '../dsp/sfx-arbiter';
 import { ALL_MODEL_IDS } from '../worker/model-catalog';
+import { checkForUpdates } from '../shared/update-checker';
 import type { ExecutionBackend, ModelId } from '../worker/engines/types';
 
 let state: ExtensionState = createInitialState('dpdfnet_hr', 'desktop');
 let offscreenCreating: Promise<void> | null = null;
+let pendingUpdateVersion: string | null = null;
 const OFFSCREEN_URL = 'offscreen.html';
 const VALID_MODELS = new Set<ModelId>(ALL_MODEL_IDS);
 
@@ -112,6 +114,19 @@ async function loadPersistedPrefs(): Promise<void> {
 
 const prefsReady = loadPersistedPrefs();
 
+async function runBackgroundUpdateCheck(): Promise<void> {
+  try {
+    const currentVersion = chrome.runtime.getManifest?.().version ?? '0.0.0';
+    const res = await checkForUpdates(currentVersion, { force: false });
+    pendingUpdateVersion = res.updateAvailable && !res.dismissed ? res.latestVersion : null;
+    await updateToolbarBadge();
+  } catch {
+    // Silent offline fallback
+  }
+}
+
+void prefsReady.then(() => runBackgroundUpdateCheck());
+
 async function ensureOffscreen(): Promise<void> {
   const contexts = await chrome.runtime.getContexts({
     contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
@@ -160,13 +175,22 @@ async function updateToolbarBadge(): Promise<void> {
     }
   }
   const badge = computeToolbarBadge(state, activeHost);
-  const key = `${badge.text}|${badge.color}`;
+  const showUpdateBadge = !state.active && !badge.text && Boolean(pendingUpdateVersion);
+  const finalText = showUpdateBadge ? '↑' : badge.text;
+  const finalColor = showUpdateBadge ? '#e8a849' : badge.color;
+  const key = `${finalText}|${finalColor}|${pendingUpdateVersion ?? ''}`;
   if (key === lastBadgeKey) return;
   lastBadgeKey = key;
   try {
-    await chrome.action.setBadgeText({ text: badge.text });
-    if (badge.text && chrome.action.setBadgeBackgroundColor) {
-      await chrome.action.setBadgeBackgroundColor({ color: badge.color });
+    await chrome.action.setBadgeText({ text: finalText });
+    if (finalText && chrome.action.setBadgeBackgroundColor) {
+      await chrome.action.setBadgeBackgroundColor({ color: finalColor });
+    }
+    if (chrome.action.setTitle) {
+      const title = showUpdateBadge
+        ? `ClearSpeech Local — تحديث جديد متاح v${pendingUpdateVersion}`
+        : 'ClearSpeech Local — كلام واضح';
+      await chrome.action.setTitle({ title });
     }
   } catch {
     // Ignore badge errors in unsupported contexts
@@ -884,6 +908,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         state.error = String(msg.error);
       }
       broadcastState();
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'UPDATE_STATUS_SYNC') {
+      pendingUpdateVersion =
+        msg.updateAvailable === true &&
+        msg.dismissed !== true &&
+        typeof msg.latestVersion === 'string' &&
+        msg.latestVersion.length > 0
+          ? msg.latestVersion
+          : null;
+      lastBadgeKey = '';
+      await updateToolbarBadge();
       sendResponse({ ok: true });
       return;
     }

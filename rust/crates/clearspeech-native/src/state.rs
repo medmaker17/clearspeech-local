@@ -86,6 +86,10 @@ pub struct AppState {
     pub active_output_sink: String,
     /// Number of active app streams automatically routed into `clearspeech_in`.
     pub routed_app_count: usize,
+    /// Cached latest release check result.
+    pub update_info: Option<crate::updater::UpdateCheckResult>,
+    /// Update version dismissed by the user.
+    pub dismissed_update_version: String,
 }
 
 impl Default for AppState {
@@ -139,6 +143,8 @@ impl AppState {
             error: String::new(),
             active_output_sink: String::new(),
             routed_app_count: 0,
+            update_info: None,
+            dismissed_update_version: String::new(),
         }
     }
 
@@ -294,6 +300,21 @@ impl AppState {
             "sceneTelemetry": scene_json,
             "guardTelemetry": legacy_guard,
             "error": self.error,
+            "update": self.update_info.as_ref().map(|u| {
+                let dismissed = u.update_available
+                    && !self.dismissed_update_version.is_empty()
+                    && !crate::updater::is_newer_version(
+                        &self.dismissed_update_version,
+                        &u.latest_version,
+                    );
+                json!({
+                    "currentVersion": u.current_version,
+                    "latestVersion": u.latest_version,
+                    "releaseUrl": u.release_url,
+                    "updateAvailable": u.update_available,
+                    "dismissed": dismissed,
+                })
+            }),
         })
     }
 }

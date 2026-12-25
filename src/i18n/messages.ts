@@ -107,6 +107,19 @@ export interface LocaleMessages {
   presetCinema: string;
   presetStrong: string;
   presetGentle: string;
+  presetDescAuto: string;
+  presetDescStrong: string;
+  presetDescCinema: string;
+  presetDescGentle: string;
+  presetDescCustom: string;
+  updateAvailablePrefix: string;
+  updateCurrentPrefix: string;
+  updateDownloadBtn: string;
+  updateDismissAria: string;
+  updateCheckBtn: string;
+  updateChecking: string;
+  updateUpToDate: string;
+  updateOffline: string;
   musicStrengthHeading: string;
   strengthGentle: string;
   strengthBalanced: string;
@@ -224,11 +237,24 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     profileSfxRich: 'غني بالمؤثرات',
     profileMusicHeavy: 'موسيقى كثيفة',
     profileBalanced: 'متوازن',
-    presetsHeading: 'أوضاع سريعة',
+    presetsHeading: 'وضع العزل',
     presetAuto: 'تلقائي',
-    presetCinema: 'سينما ومؤثرات',
-    presetStrong: 'عزل قوي',
-    presetGentle: 'حماية قصوى',
+    presetCinema: 'حماية المؤثرات',
+    presetStrong: 'نزع موسيقى 100%',
+    presetGentle: 'لطيف',
+    presetDescAuto: 'توازن ذكي: يعزل الموسيقى تلقائياً، يحمي المؤثرات اللحظية، ويمرّر الحوار الصافي.',
+    presetDescStrong: 'أقصى نزع للموسيقى حتى لو ضحّى ببعض المؤثرات الصوتية، مع تعزيز وضوح الكلام.',
+    presetDescCinema: 'يحمي المؤثرات القصيرة والطويلة (مطر، رياح، انفجارات، تصفيق) مع عزل الموسيقى.',
+    presetDescGentle: 'عزل خفيف يحافظ على أكبر قدر من طبيعية الصوت والمشهد المحيط.',
+    presetDescCustom: 'وضع مخصّص وفق إعداداتك اليدوية في الإعدادات المتقدمة.',
+    updateAvailablePrefix: 'يتوفر تحديث جديد',
+    updateCurrentPrefix: 'نسختك',
+    updateDownloadBtn: 'قبول وتحديث ↗',
+    updateDismissAria: 'تجاهل إشعار هذا التحديث',
+    updateCheckBtn: 'تحقق من التحديثات',
+    updateChecking: 'جارٍ التحقق…',
+    updateUpToDate: 'أنت على أحدث إصدار',
+    updateOffline: 'تعذّر الاتصال بـ GitHub',
     musicStrengthHeading: 'قوة عزل الموسيقى',
     strengthGentle: 'لطيف',
     strengthBalanced: 'متوازن',
@@ -380,11 +406,24 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     profileSfxRich: 'SFX-Rich',
     profileMusicHeavy: 'Music-Heavy',
     profileBalanced: 'Balanced',
-    presetsHeading: 'Quick Presets',
+    presetsHeading: 'Isolation Mode',
     presetAuto: 'Auto',
-    presetCinema: 'Cinema & SFX',
-    presetStrong: 'Strong Isolation',
-    presetGentle: 'Max Protection',
+    presetCinema: 'SFX Protection',
+    presetStrong: '100% Music Off',
+    presetGentle: 'Gentle',
+    presetDescAuto: 'Smart balance: isolates music automatically, keeps sharp SFX, passes clean speech.',
+    presetDescStrong: 'Maximum music removal (may sacrifice some SFX) with +2 dB dialogue clarity boost.',
+    presetDescCinema: 'Protects short & long ambient SFX (rain, wind, explosions, claps) while cutting music.',
+    presetDescGentle: 'Light reduction keeping maximum vocal and ambient naturalness.',
+    presetDescCustom: 'Custom configuration from your manual advanced controls.',
+    updateAvailablePrefix: 'Update available:',
+    updateCurrentPrefix: 'current',
+    updateDownloadBtn: 'Accept & Update ↗',
+    updateDismissAria: 'Dismiss update notice',
+    updateCheckBtn: 'Check for updates',
+    updateChecking: 'Checking…',
+    updateUpToDate: 'Up to date',
+    updateOffline: 'Offline — could not check',
     musicStrengthHeading: 'Music Removal Strength',
     strengthGentle: 'Gentle',
     strengthBalanced: 'Balanced',

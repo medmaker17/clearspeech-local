@@ -193,6 +193,7 @@ export class DelayCompensatedMixer {
   private duckSumWSq = 0;
   private duckSfxSum = 0;
   private duckCount = 0;
+  private duckHoldHops = 0;
   private duckTarget = 1.0;
   private duckGain = 1.0;
   private clarityMix = 0.0;
@@ -221,6 +222,7 @@ export class DelayCompensatedMixer {
   setMusicStrength(strength: MusicStrength): void {
     this.musicStrength = strength;
     if (strength === 'off') {
+      this.duckHoldHops = 0;
       this.duckTarget = 1.0;
     }
   }
@@ -302,6 +304,7 @@ export class DelayCompensatedMixer {
     this.duckSumWSq = 0;
     this.duckSfxSum = 0;
     this.duckCount = 0;
+    this.duckHoldHops = 0;
     this.duckTarget = 1.0;
     this.duckGain = 1.0;
     this.clarityMix = 0.0;
@@ -362,28 +365,45 @@ export class DelayCompensatedMixer {
       const g = this.currentWetGain * guardGain;
       const gEff = g * (1.0 - sfxRestore);
 
-      // Stage A: Speech-safe music-only residual ducking (10 ms detector + smooth per-sample slew)
+      // Stage A: Speech-safe music-only residual ducking (10 ms HPF-weighted detector + 2-hop hold + smooth per-sample slew)
       const wRawL = wetL ? wetL[i] : this.lastWetL;
       const wRawR = wetR ? wetR[i] : this.lastWetR;
+      let hpfL = wRawL;
+      let hpfR = wRawR;
+      if (this.musicStrength !== 'off' && duckFloor < 1.0 && !this.bypass) {
+        hpfL = this.subBassHpf.stepL(wRawL);
+        hpfR = this.subBassHpf.stepR(wRawR);
+      }
       const dMono = 0.5 * (dL + dR);
       const wMono = 0.5 * (wRawL + wRawR);
+      const wHpMono = 0.5 * (hpfL + hpfR);
       const rMono = dMono - wMono;
       this.duckSumDSq += dMono * dMono;
       this.duckSumRSq += rMono * rMono;
-      this.duckSumWSq += wMono * wMono;
+      this.duckSumWSq += wHpMono * wHpMono;
       this.duckSfxSum += sfxRestore;
       this.duckCount += 1;
       if (this.duckCount >= this.hopSamples) {
         const cnt = this.duckCount;
         const ex = Math.sqrt(this.duckSumDSq / cnt + 1e-12);
         const er = Math.sqrt(this.duckSumRSq / cnt + 1e-12);
-        const ew = Math.sqrt(this.duckSumWSq / cnt + 1e-12);
+        const ewHp = Math.sqrt(this.duckSumWSq / cnt + 1e-12);
         const avgSfx = this.duckSfxSum / cnt;
         const rf = er / (ex + 1e-5);
-        this.duckTarget =
-          duckFloor < 1.0 && avgSfx < 0.05 && er > 0.006 && rf > 0.80 && ew < 0.22 * er
-            ? duckFloor
-            : 1.0;
+        const wantDuck =
+          duckFloor < 1.0 &&
+          avgSfx < 0.05 &&
+          er > 0.006 &&
+          rf > 0.84 &&
+          ewHp < 0.14 * er &&
+          ewHp < 0.028;
+        if (wantDuck) {
+          this.duckHoldHops = Math.min(10, this.duckHoldHops + 1);
+          this.duckTarget = this.duckHoldHops >= 2 ? duckFloor : 1.0;
+        } else {
+          this.duckHoldHops = 0;
+          this.duckTarget = 1.0;
+        }
         this.duckSumDSq = 0;
         this.duckSumRSq = 0;
         this.duckSumWSq = 0;
@@ -416,14 +436,12 @@ export class DelayCompensatedMixer {
         let wL = wRawL * this.duckGain;
         let wR = wRawR * this.duckGain;
 
-        // Stage B: 75 Hz sub-bass music rumble HPF (engages during music ducking, bypassed on speech/SFX)
+        // Stage B: 75 Hz sub-bass music rumble HPF (engages strictly during music ducking, never on active speech/SFX)
         if (this.musicStrength !== 'off' && duckFloor < 1.0) {
-          const hpfL = this.subBassHpf.stepL(wL);
-          const hpfR = this.subBassHpf.stepR(wR);
           const duckFrac = Math.max(0.0, Math.min(1.0, (1.0 - this.duckGain) / (1.0 - duckFloor)));
           const hpfMix = gEff * (1.0 - sfxRestore) * duckFrac;
-          wL = wL * (1.0 - hpfMix) + hpfL * hpfMix;
-          wR = wR * (1.0 - hpfMix) + hpfR * hpfMix;
+          wL = (wRawL * (1.0 - hpfMix) + hpfL * hpfMix) * this.duckGain;
+          wR = (wRawR * (1.0 - hpfMix) + hpfR * hpfMix) * this.duckGain;
         }
 
         let rawL = dL * (1.0 - gEff) + wL * gEff;

@@ -21,6 +21,12 @@ import {
   type ExtensionState,
   type SmartPresetId,
 } from '../background/lifecycle';
+import {
+  checkForUpdates,
+  dismissUpdate,
+  sanitizeReleaseUrl,
+  type UpdateStatus,
+} from '../shared/update-checker';
 import type { ExecutionBackend } from '../worker/engines/types';
 
 type SceneTelemetryExt = SceneTelemetry & {
@@ -51,6 +57,34 @@ let pendingOptionalModel: OptionalModelId | null = null;
 let hasPackagedStemgen = false;
 let storedOptionalIds = new Set<OptionalModelId>();
 let experimentalDrawerOpen = false;
+let updateStatus: UpdateStatus | null = null;
+let checkingUpdate = false;
+
+function getCurrentVersion(): string {
+  try {
+    return chrome.runtime.getManifest().version || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+async function runUpdateCheck(force: boolean): Promise<void> {
+  if (checkingUpdate) return;
+  checkingUpdate = true;
+  render();
+  try {
+    updateStatus = await checkForUpdates(getCurrentVersion(), { force });
+    void sendBg({
+      type: 'UPDATE_STATUS_SYNC',
+      updateAvailable: updateStatus.updateAvailable,
+      dismissed: updateStatus.dismissed,
+      latestVersion: updateStatus.latestVersion,
+    }).catch(() => {});
+  } finally {
+    checkingUpdate = false;
+    render();
+  }
+}
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -313,6 +347,17 @@ function render(): void {
   pCinema.classList.toggle('active', activePreset === 'cinema_sfx');
   pStrong.classList.toggle('active', activePreset === 'strong');
   pGentle.classList.toggle('active', activePreset === 'gentle');
+  const presetDescText =
+    activePreset === 'auto'
+      ? t.presetDescAuto
+      : activePreset === 'strong'
+        ? t.presetDescStrong
+        : activePreset === 'cinema_sfx'
+          ? t.presetDescCinema
+          : activePreset === 'gentle'
+            ? t.presetDescGentle
+            : t.presetDescCustom;
+  setBidiText(el('preset-desc'), presetDescText);
 
   setBidiText(el('strength-heading'), t.musicStrengthHeading);
   const strengthCur = s.musicStrength ?? 'balanced';
@@ -665,6 +710,37 @@ function render(): void {
   }
 
   setBidiText(el('privacy-note'), isMobile ? t.privacyNoteMobile : t.privacyNote);
+
+  const curVer = getCurrentVersion();
+  el('version-badge').textContent = `v${curVer}`;
+  const checkBtn = el<HTMLButtonElement>('check-update-btn');
+  checkBtn.disabled = checkingUpdate;
+  setBidiText(checkBtn, checkingUpdate ? t.updateChecking : t.updateCheckBtn);
+
+  const updStatusEl = el('update-check-status');
+  if (checkingUpdate) {
+    setBidiText(updStatusEl, t.updateChecking);
+  } else if (updateStatus?.status === 'up_to_date') {
+    setBidiText(updStatusEl, t.updateUpToDate);
+  } else if (updateStatus?.status === 'offline') {
+    setBidiText(updStatusEl, t.updateOffline);
+  } else {
+    updStatusEl.textContent = '';
+  }
+
+  const banner = el('update-banner');
+  if (updateStatus?.updateAvailable && !updateStatus.dismissed && updateStatus.latestVersion) {
+    banner.classList.remove('hidden');
+    setBidiText(
+      el('update-banner-title'),
+      `${t.updateAvailablePrefix} v${updateStatus.latestVersion}`
+    );
+    setBidiText(el('update-banner-sub'), `${t.updateCurrentPrefix}: v${curVer}`);
+    setBidiText(el('update-download-btn'), t.updateDownloadBtn);
+    el('update-dismiss-btn').setAttribute('aria-label', t.updateDismissAria);
+  } else {
+    banner.classList.add('hidden');
+  }
 }
 
 async function onSelectModel(id: ModelId): Promise<void> {
@@ -695,6 +771,33 @@ async function init(): Promise<void> {
   currentState = resp.state;
   currentTab = resp.currentTab;
   render();
+  void runUpdateCheck(false);
+
+  el('update-download-btn').addEventListener('click', () => {
+    const url = sanitizeReleaseUrl(updateStatus?.releaseUrl);
+    if (chrome.tabs?.create) {
+      void chrome.tabs.create({ url });
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  });
+
+  el('update-dismiss-btn').addEventListener('click', async () => {
+    if (!updateStatus?.latestVersion) return;
+    await dismissUpdate(updateStatus.latestVersion);
+    updateStatus = { ...updateStatus, dismissed: true };
+    void sendBg({
+      type: 'UPDATE_STATUS_SYNC',
+      updateAvailable: updateStatus.updateAvailable,
+      dismissed: true,
+      latestVersion: updateStatus.latestVersion,
+    }).catch(() => {});
+    render();
+  });
+
+  el('check-update-btn').addEventListener('click', () => {
+    void runUpdateCheck(true);
+  });
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg?.type === 'STATE_UPDATE' && msg.state) {

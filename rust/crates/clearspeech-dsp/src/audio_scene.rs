@@ -293,6 +293,7 @@ pub struct AudioSceneEngine {
     sample_count: usize,
     sum_x_sq: f64,
     sum_r_sq: f64,
+    sum_w_sq: f64,
     sub_count: usize,
     sub_sum_x_sq: f64,
     sub_sum_r_sq: f64,
@@ -363,6 +364,7 @@ impl AudioSceneEngine {
             sample_count: 0,
             sum_x_sq: 0.0,
             sum_r_sq: 0.0,
+            sum_w_sq: 0.0,
             sub_count: 0,
             sub_sum_x_sq: 0.0,
             sub_sum_r_sq: 0.0,
@@ -458,6 +460,7 @@ impl AudioSceneEngine {
         self.sample_count = 0;
         self.sum_x_sq = 0.0;
         self.sum_r_sq = 0.0;
+        self.sum_w_sq = 0.0;
         self.sub_count = 0;
         self.sub_sum_x_sq = 0.0;
         self.sub_sum_r_sq = 0.0;
@@ -612,12 +615,14 @@ impl AudioSceneEngine {
         let wr = sanitize_f32(w_r) as f64;
 
         let x_sq = 0.5 * (dl * dl + dr * dr);
+        let w_sq = 0.5 * (wl * wl + wr * wr);
         let rl = dl - wl;
         let rr = dr - wr;
         let r_sq = 0.5 * (rl * rl + rr * rr);
 
         self.sum_x_sq += x_sq;
         self.sum_r_sq += r_sq;
+        self.sum_w_sq += w_sq;
         self.sub_sum_x_sq += x_sq;
         self.sub_sum_r_sq += r_sq;
 
@@ -714,11 +719,13 @@ impl AudioSceneEngine {
         let n = self.sample_count.max(1);
         let ex = (self.sum_x_sq / (n as f64) + 1e-12).sqrt();
         let er = (self.sum_r_sq / (n as f64) + 1e-12).sqrt();
+        let ew = (self.sum_w_sq / (n as f64) + 1e-12).sqrt();
         self.elapsed_ms = self
             .elapsed_ms
             .saturating_add(((n as u64) * 1000) / (self.sample_rate as u64));
         self.sum_x_sq = 0.0;
         self.sum_r_sq = 0.0;
+        self.sum_w_sq = 0.0;
         self.sample_count = 0;
         let dec_len = self.dec_len;
         self.dec_len = 0;
@@ -928,6 +935,7 @@ impl AudioSceneEngine {
         }
         self.profile_idx = (self.profile_idx + 1) % PROFILE_WIN;
 
+        let has_active_speech = ew > 0.018 && ew > 0.14 * er;
         let next_state = if instant_music && was_pass {
             self.was_music = true;
             self.post_music_hops = 0;
@@ -938,7 +946,9 @@ impl AudioSceneEngine {
             self.was_music = true;
             self.post_music_hops = 0;
             AudioSceneState::SfxMusicNegotiating
-        } else if cont_music || (ex > 0.005 && rf > 0.75 && rr > 0.25 && !is_clean && !sfx_veto) {
+        } else if !has_active_speech
+            && (cont_music || (ex > 0.005 && rf > 0.75 && rr > 0.25 && !is_clean && !sfx_veto))
+        {
             self.was_music = true;
             self.post_music_hops = 0;
             AudioSceneState::MusicOnlySuppress

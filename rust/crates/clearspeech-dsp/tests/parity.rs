@@ -690,3 +690,114 @@ fn anti_crackling_smooth_transitions_hold_in_rust() {
     }
     assert!(max_d2 < 0.025, "delay transition max_d2={max_d2}");
 }
+
+#[test]
+fn speech_safe_ducking_and_loud_speech_plus_music_scene() {
+    use clearspeech_dsp::audio_scene::AudioSceneState;
+    use clearspeech_dsp::MusicStrength;
+
+    let sr = 48_000_usize;
+    let hop = 480_usize;
+    let mut dry_l = vec![0.0_f32; hop];
+    let mut dry_r = vec![0.0_f32; hop];
+    let mut wet_l = vec![0.0_f32; hop];
+    let mut wet_r = vec![0.0_f32; hop];
+    let mut out_l = vec![0.0_f32; hop];
+    let mut out_r = vec![0.0_f32; hop];
+
+    // 1. Soft speech (ew_hp ~ 0.030, er ~ 0.18) must NOT trigger residual ducking
+    let mut speech_mixer = DelayCompensatedMixer::new(0, 1024);
+    speech_mixer.set_sample_rate(sr as u32);
+    speech_mixer.set_audio_scene(Some(AudioSceneEngine::new(sr as u32)));
+    speech_mixer.set_music_strength(MusicStrength::Ultra);
+    speech_mixer.set_wet_mix(1.0);
+
+    let mut out_soft_sq = 0.0_f64;
+    let mut wet_soft_sq = 0.0_f64;
+    for b in 0..50_usize {
+        for i in 0..hop {
+            let t = (b * hop + i) as f64 / sr as f64;
+            let mus = 0.255 * (2.0 * PI * 260.0 * t).sin();
+            let sp = 0.0425 * (2.0 * PI * 440.0 * t).sin();
+            dry_l[i] = (mus + sp) as f32;
+            dry_r[i] = dry_l[i];
+            wet_l[i] = sp as f32;
+            wet_r[i] = sp as f32;
+        }
+        speech_mixer.process_block(
+            &dry_l,
+            &dry_r,
+            Some((&wet_l, &wet_r)),
+            &mut out_l,
+            &mut out_r,
+            None,
+        );
+        if b >= 30 {
+            for i in 0..hop {
+                out_soft_sq += (out_l[i] as f64) * (out_l[i] as f64);
+                wet_soft_sq += (wet_l[i] as f64) * (wet_l[i] as f64);
+            }
+        }
+    }
+    assert!((out_soft_sq / wet_soft_sq).sqrt() > 0.95);
+
+    // 2. Pure music residual (ew_hp ~ 0.008, er ~ 0.18) MUST still duck after 2 hops
+    let mut mus_mixer = DelayCompensatedMixer::new(0, 1024);
+    mus_mixer.set_sample_rate(sr as u32);
+    mus_mixer.set_audio_scene(Some(AudioSceneEngine::new(sr as u32)));
+    mus_mixer.set_music_strength(MusicStrength::Ultra);
+    mus_mixer.set_wet_mix(1.0);
+
+    let mut out_mus_sq = 0.0_f64;
+    let mut wet_mus_sq = 0.0_f64;
+    for b in 0..50_usize {
+        for i in 0..hop {
+            let t = (b * hop + i) as f64 / sr as f64;
+            let mus = 0.255 * (2.0 * PI * 260.0 * t).sin();
+            let res = 0.0113 * (2.0 * PI * 260.0 * t).sin();
+            dry_l[i] = mus as f32;
+            dry_r[i] = mus as f32;
+            wet_l[i] = res as f32;
+            wet_r[i] = res as f32;
+        }
+        mus_mixer.process_block(
+            &dry_l,
+            &dry_r,
+            Some((&wet_l, &wet_r)),
+            &mut out_l,
+            &mut out_r,
+            None,
+        );
+        if b >= 35 {
+            for i in 0..hop {
+                out_mus_sq += (out_l[i] as f64) * (out_l[i] as f64);
+                wet_mus_sq += (wet_l[i] as f64) * (wet_l[i] as f64);
+            }
+        }
+    }
+    assert!((out_mus_sq / wet_mus_sq).sqrt() < 0.5);
+
+    // 3. AudioSceneEngine classifies loud music + active speech as SpeechPlusMusic
+    //    and pure music as MusicOnlySuppress.
+    let mut cls_scene = AudioSceneEngine::new(sr as u32);
+    for b in 0..40_usize {
+        for i in 0..hop {
+            let t = (b * hop + i) as f64 / sr as f64;
+            let mus = 0.255 * (2.0 * PI * 260.0 * t).sin();
+            let sp = 0.085 * (2.0 * PI * 440.0 * t).sin();
+            cls_scene.step_sample((mus + sp) as f32, (mus + sp) as f32, sp as f32, sp as f32);
+        }
+    }
+    assert_eq!(cls_scene.state(), AudioSceneState::SpeechPlusMusic);
+
+    let mut pure_mus_scene = AudioSceneEngine::new(sr as u32);
+    for b in 0..40_usize {
+        for i in 0..hop {
+            let t = (b * hop + i) as f64 / sr as f64;
+            let mus = 0.255 * (2.0 * PI * 260.0 * t).sin();
+            let res = 0.0014 * (2.0 * PI * 260.0 * t).sin();
+            pure_mus_scene.step_sample(mus as f32, mus as f32, res as f32, res as f32);
+        }
+    }
+    assert_eq!(pure_mus_scene.state(), AudioSceneState::MusicOnlySuppress);
+}

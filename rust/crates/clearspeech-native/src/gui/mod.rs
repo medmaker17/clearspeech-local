@@ -22,6 +22,11 @@ use crate::runtime::{
 };
 use crate::settings::{UiLang, UserSettings};
 use crate::state::AppState;
+use crate::updater::{
+    download_and_apply_update, fetch_latest_release, is_newer_version, notify_desktop_update,
+    now_epoch_secs, open_release_url, sanitize_download_url, sanitize_release_url,
+    UpdateCheckResult, UpdateInstallOutcome, CURRENT_VERSION, UPDATE_CACHE_TTL_SECS,
+};
 use clearspeech_dsp::audio_scene::{AudioSceneState, SceneTransition};
 use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
 use clearspeech_dsp::{ModelId, MusicStrength};
@@ -136,6 +141,12 @@ enum Message {
     ToggleAppRoute(u32, bool),
     ToggleLicenses,
     CyclePresetShortcut,
+    CheckForUpdates,
+    UpdateCheckFinished(Result<UpdateCheckResult, String>),
+    AcceptAndInstallUpdate,
+    UpdateInstallFinished(Result<UpdateInstallOutcome, String>),
+    OpenUpdateUrl,
+    DismissUpdate,
     CloseRequested(window::Id),
 }
 
@@ -207,6 +218,11 @@ struct DesktopApp {
     preclean_busy: bool,
     show_licenses: bool,
     licenses_text: String,
+    update_info: Option<UpdateCheckResult>,
+    update_checking: bool,
+    update_installing: bool,
+    update_manual_check: bool,
+    update_status_note: Option<String>,
 }
 
 fn load_app_icon() -> Option<window::Icon> {
@@ -286,6 +302,27 @@ pub fn run_desktop_app(
 impl DesktopApp {
     fn new(shared: Arc<SharedBackend>, settings: UserSettings) -> (Self, Task<Message>) {
         let licenses_text = load_license_notices(shared.doc_dir.as_deref());
+        let cached_update = if !settings.cached_latest_version.is_empty()
+            && is_newer_version(CURRENT_VERSION, &settings.cached_latest_version)
+        {
+            Some(UpdateCheckResult {
+                current_version: CURRENT_VERSION.to_string(),
+                latest_version: settings.cached_latest_version.clone(),
+                release_url: sanitize_release_url(&settings.cached_release_url),
+                update_available: true,
+                checked_at_secs: settings.last_update_check_secs,
+                asset_download_url: sanitize_download_url(&settings.cached_asset_url),
+                checksums_url: sanitize_download_url(&settings.cached_checksums_url),
+            })
+        } else {
+            None
+        };
+        let needs_check = now_epoch_secs().saturating_sub(settings.last_update_check_secs)
+            >= UPDATE_CACHE_TTL_SECS;
+        if let Ok(mut st) = shared.state.lock() {
+            st.dismissed_update_version = settings.dismissed_update_version.clone();
+            st.update_info = cached_update.clone();
+        }
         let mut app = Self {
             shared,
             window_id: None,
@@ -342,11 +379,28 @@ impl DesktopApp {
             preclean_busy: false,
             show_licenses: false,
             licenses_text,
+            update_info: cached_update,
+            update_checking: needs_check,
+            update_installing: false,
+            update_manual_check: false,
+            update_status_note: None,
         };
         app.refresh_devices_and_apps();
         app.refresh_model_availability();
         app.sync_from_shared();
-        let task = window::get_oldest().map(Message::WindowIdResolved);
+        let win_task = window::get_oldest().map(Message::WindowIdResolved);
+        let task = if needs_check {
+            Task::batch([
+                win_task,
+                Task::perform(run_blocking(fetch_latest_release), |opt| {
+                    Message::UpdateCheckFinished(
+                        opt.unwrap_or_else(|| Err("worker closed".to_string())),
+                    )
+                }),
+            ])
+        } else {
+            win_task
+        };
         (app, task)
     }
 
@@ -980,6 +1034,126 @@ impl DesktopApp {
                 self.show_licenses = !self.show_licenses;
                 Task::none()
             }
+            Message::CheckForUpdates => {
+                if self.update_checking {
+                    return Task::none();
+                }
+                self.update_checking = true;
+                self.update_manual_check = true;
+                self.update_status_note = None;
+                Task::perform(run_blocking(fetch_latest_release), |opt| {
+                    Message::UpdateCheckFinished(
+                        opt.unwrap_or_else(|| Err("worker closed".to_string())),
+                    )
+                })
+            }
+            Message::UpdateCheckFinished(res) => {
+                self.update_checking = false;
+                let was_manual = self.update_manual_check;
+                self.update_manual_check = false;
+                match res {
+                    Ok(info) => {
+                        self.settings.last_update_check_secs = info.checked_at_secs;
+                        self.settings.cached_latest_version = info.latest_version.clone();
+                        self.settings.cached_release_url = info.release_url.clone();
+                        self.settings.cached_asset_url =
+                            info.asset_download_url.clone().unwrap_or_default();
+                        self.settings.cached_checksums_url =
+                            info.checksums_url.clone().unwrap_or_default();
+                        self.settings.save_default();
+                        if let Ok(mut st) = self.shared.state.lock() {
+                            st.update_info = Some(info.clone());
+                        }
+                        if info.update_available {
+                            self.update_status_note = None;
+                            let dismissed = !self.settings.dismissed_update_version.is_empty()
+                                && !is_newer_version(
+                                    &self.settings.dismissed_update_version,
+                                    &info.latest_version,
+                                );
+                            if !dismissed && !was_manual {
+                                notify_desktop_update(&info.latest_version, self.lang == UiLang::Ar);
+                            }
+                        } else if was_manual {
+                            self.update_status_note =
+                                Some(strings(self.lang).update_up_to_date.to_string());
+                        }
+                        self.update_info = Some(info);
+                    }
+                    Err(_) => {
+                        if was_manual {
+                            self.update_status_note =
+                                Some(strings(self.lang).update_offline.to_string());
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::AcceptAndInstallUpdate => {
+                if self.update_installing {
+                    return Task::none();
+                }
+                let Some(info) = self.update_info.clone() else {
+                    return Task::none();
+                };
+                if info.asset_download_url.is_none() {
+                    open_release_url(&info.release_url);
+                    return Task::none();
+                }
+                self.update_installing = true;
+                self.update_status_note =
+                    Some(strings(self.lang).update_installing.to_string());
+                Task::perform(
+                    run_blocking(move || download_and_apply_update(&info)),
+                    |opt| {
+                        Message::UpdateInstallFinished(
+                            opt.unwrap_or_else(|| Err("update worker closed".to_string())),
+                        )
+                    },
+                )
+            }
+            Message::UpdateInstallFinished(res) => {
+                self.update_installing = false;
+                let t = strings(self.lang);
+                match res {
+                    Ok(UpdateInstallOutcome::Relaunching(_)) => {
+                        self.update_status_note = Some(t.update_relaunching.to_string());
+                        self.stop_recording_if_active();
+                        if let Ok(mut b) = self.shared.backend.lock() {
+                            b.stop();
+                        }
+                        self.persist_settings();
+                        std::process::exit(0);
+                    }
+                    Ok(UpdateInstallOutcome::DownloadedTo(path)) => {
+                        self.update_status_note =
+                            Some(format!("{} {}", t.update_saved_prefix, path.display()));
+                        if let Some(parent) = path.parent() {
+                            open_folder_in_os(parent);
+                        }
+                    }
+                    Err(err) => {
+                        self.update_status_note = Some(err);
+                    }
+                }
+                Task::none()
+            }
+            Message::OpenUpdateUrl => {
+                if let Some(ref info) = self.update_info {
+                    open_release_url(&info.release_url);
+                }
+                Task::none()
+            }
+            Message::DismissUpdate => {
+                if let Some(ref info) = self.update_info {
+                    self.settings.dismissed_update_version = info.latest_version.clone();
+                    self.settings.save_default();
+                    if let Ok(mut st) = self.shared.state.lock() {
+                        st.dismissed_update_version = info.latest_version.clone();
+                    }
+                }
+                Task::none()
+            }
             Message::CloseRequested(wid) => {
                 self.stop_recording_if_active();
                 if let Ok(mut b) = self.shared.backend.lock() {
@@ -1155,6 +1329,60 @@ impl DesktopApp {
             .padding(12)
             .width(Length::Fill)
             .height(Length::Fill);
+        if let Some(ref info) = self.update_info {
+            let dismissed = !self.settings.dismissed_update_version.is_empty()
+                && !is_newer_version(&self.settings.dismissed_update_version, &info.latest_version);
+            if info.update_available && !dismissed {
+                let banner_msg = format!(
+                    "{} v{}  ({}: v{})",
+                    t.update_banner_prefix,
+                    info.latest_version,
+                    t.update_current_prefix,
+                    info.current_version
+                );
+                let install_label = if self.update_installing {
+                    t.update_installing
+                } else {
+                    t.update_install_btn
+                };
+                let mut install_btn = button(txt_bold(install_label).size(12))
+                    .padding([5, 12])
+                    .style(primary_btn_style(false));
+                if !self.update_installing {
+                    install_btn = install_btn.on_press(Message::AcceptAndInstallUpdate);
+                }
+                let mut banner_col = column![dir_row(
+                    self.lang,
+                    vec![
+                        txt_bold(banner_msg).size(12).color(ACCENT_AMBER).into(),
+                        Space::with_width(Length::Fill).into(),
+                        install_btn.into(),
+                        button(txt(t.update_release_page_btn).size(12))
+                            .padding([5, 10])
+                            .style(seg_btn_style(false))
+                            .on_press(Message::OpenUpdateUrl)
+                            .into(),
+                        button(txt(t.update_dismiss_btn).size(12))
+                            .padding([5, 10])
+                            .style(seg_btn_style(false))
+                            .on_press(Message::DismissUpdate)
+                            .into(),
+                    ],
+                    8,
+                )]
+                .spacing(4);
+                if let Some(ref note) = self.update_status_note {
+                    banner_col = banner_col.push(
+                        dir_heading(self.lang, txt(note).size(11).color(TEXT_SECONDARY)),
+                    );
+                }
+                let banner = container(banner_col)
+                    .padding([8, 12])
+                    .width(Length::Fill)
+                    .style(badge_style(ACCENT_AMBER));
+                root_col = root_col.push(banner);
+            }
+        }
         if !self.error_msg.is_empty() {
             root_col = root_col.push(
                 container(dir_heading(
@@ -1251,17 +1479,17 @@ impl DesktopApp {
                         .style(seg_btn_style(self.active_preset == "auto"))
                         .on_press(Message::SelectPreset("auto"))
                         .into(),
-                    button(centered_text(txt(t.preset_cinema).size(11)))
-                        .padding([5, 8])
-                        .width(Length::Fill)
-                        .style(seg_btn_style(self.active_preset == "cinema_sfx"))
-                        .on_press(Message::SelectPreset("cinema_sfx"))
-                        .into(),
                     button(centered_text(txt(t.preset_strong).size(11)))
                         .padding([5, 8])
                         .width(Length::Fill)
                         .style(seg_btn_style(self.active_preset == "strong"))
                         .on_press(Message::SelectPreset("strong"))
+                        .into(),
+                    button(centered_text(txt(t.preset_cinema).size(11)))
+                        .padding([5, 8])
+                        .width(Length::Fill)
+                        .style(seg_btn_style(self.active_preset == "cinema_sfx"))
+                        .on_press(Message::SelectPreset("cinema_sfx"))
                         .into(),
                 ],
                 6,
@@ -1499,6 +1727,13 @@ impl DesktopApp {
         .width(Length::Fill)
         .style(card_style);
 
+        let preset_desc = match self.active_preset.as_str() {
+            "auto" => t.preset_desc_auto,
+            "strong" => t.preset_desc_strong,
+            "cinema_sfx" => t.preset_desc_cinema,
+            "gentle" => t.preset_desc_gentle,
+            _ => t.preset_desc_custom,
+        };
         let presets_card = container(
             column![
                 dir_heading(
@@ -1514,17 +1749,17 @@ impl DesktopApp {
                             .style(seg_btn_style(self.active_preset == "auto"))
                             .on_press(Message::SelectPreset("auto"))
                             .into(),
-                        button(centered_text(txt_bold(t.preset_cinema).size(12)))
-                            .padding([8, 10])
-                            .width(Length::Fill)
-                            .style(seg_btn_style(self.active_preset == "cinema_sfx"))
-                            .on_press(Message::SelectPreset("cinema_sfx"))
-                            .into(),
                         button(centered_text(txt_bold(t.preset_strong).size(12)))
                             .padding([8, 10])
                             .width(Length::Fill)
                             .style(seg_btn_style(self.active_preset == "strong"))
                             .on_press(Message::SelectPreset("strong"))
+                            .into(),
+                        button(centered_text(txt_bold(t.preset_cinema).size(12)))
+                            .padding([8, 10])
+                            .width(Length::Fill)
+                            .style(seg_btn_style(self.active_preset == "cinema_sfx"))
+                            .on_press(Message::SelectPreset("cinema_sfx"))
                             .into(),
                         button(centered_text(txt_bold(t.preset_gentle).size(12)))
                             .padding([8, 10])
@@ -1534,6 +1769,10 @@ impl DesktopApp {
                             .into(),
                     ],
                     8,
+                ),
+                dir_heading(
+                    self.lang,
+                    txt(preset_desc).size(12).color(TEXT_SECONDARY),
                 ),
                 dir_row(
                     self.lang,
@@ -2147,7 +2386,55 @@ impl DesktopApp {
             .width(Length::Fill)
             .style(card_style);
 
-        column![dev_card, router_card, tele_card, shortcuts_card, lic_card]
+        let update_btn_label = if self.update_checking {
+            t.update_checking
+        } else {
+            t.update_check_btn
+        };
+        let update_status_text = if self.update_checking {
+            t.update_checking.to_string()
+        } else if let Some(ref info) = self.update_info {
+            if info.update_available {
+                format!("{} v{}", t.update_banner_prefix, info.latest_version)
+            } else {
+                self.update_status_note
+                    .clone()
+                    .unwrap_or_else(|| t.update_up_to_date.to_string())
+            }
+        } else {
+            self.update_status_note.clone().unwrap_or_default()
+        };
+        let update_card = container(
+            dir_row(
+                self.lang,
+                vec![
+                    txt_bold(format!("{} — v{}", t.version_heading, CURRENT_VERSION))
+                        .size(13)
+                        .color(TEXT_PRIMARY)
+                        .into(),
+                    Space::with_width(Length::Fill).into(),
+                    txt(update_status_text)
+                        .size(12)
+                        .color(TEXT_SECONDARY)
+                        .into(),
+                    button(txt_bold(update_btn_label).size(12))
+                        .padding([6, 12])
+                        .style(seg_btn_style(false))
+                        .on_press_maybe(if self.update_checking {
+                            None
+                        } else {
+                            Some(Message::CheckForUpdates)
+                        })
+                        .into(),
+                ],
+                8,
+            ),
+        )
+        .padding(card_pad())
+        .width(Length::Fill)
+        .style(card_style);
+
+        column![dev_card, router_card, tele_card, update_card, shortcuts_card, lic_card]
             .spacing(10)
             .into()
     }

@@ -22,6 +22,17 @@
       </div>
     </header>
 
+    <section id="update-banner" class="update-banner hidden" role="status">
+      <div class="update-banner-text">
+        <strong id="update-banner-title"></strong>
+        <span id="update-banner-sub" class="mono"></span>
+      </div>
+      <div class="update-banner-actions">
+        <button id="update-download-btn" type="button" class="btn-update-dl"></button>
+        <button id="update-dismiss-btn" type="button" class="btn-update-dismiss" aria-label="Dismiss">×</button>
+      </div>
+    </section>
+
     <section class="card hero-card">
       <div id="tab-info" class="tab-info hidden">
         <span id="tab-info-label" class="tab-info-label"></span>
@@ -60,6 +71,19 @@
           <span id="prepare-label"></span>
         </button>
       </div>
+    </section>
+
+    <section id="presets-card" class="card presets-card">
+      <div class="preset-card-head">
+        <span id="presets-heading" class="section-title"></span>
+      </div>
+      <div class="preset-grid" role="group">
+        <button id="preset-auto" type="button" class="seg-btn active"></button>
+        <button id="preset-strong" type="button" class="seg-btn"></button>
+        <button id="preset-cinema" type="button" class="seg-btn"></button>
+        <button id="preset-gentle" type="button" class="seg-btn"></button>
+      </div>
+      <p id="preset-desc" class="preset-desc"></p>
     </section>
 
     <section id="dual-engine-strip" class="card strip-card">
@@ -126,15 +150,6 @@
       <div class="advanced-body">
         <div class="adv-section">
           <div class="preset-row">
-            <span id="presets-heading" class="section-title"></span>
-            <div class="segmented" role="group">
-              <button id="preset-auto" type="button" class="seg-btn active"></button>
-              <button id="preset-cinema" type="button" class="seg-btn"></button>
-              <button id="preset-strong" type="button" class="seg-btn"></button>
-              <button id="preset-gentle" type="button" class="seg-btn"></button>
-            </div>
-          </div>
-          <div class="preset-row" style="margin-top: 8px;">
             <span id="strength-heading" class="section-title"></span>
             <div class="segmented" role="group">
               <button id="strength-gentle" type="button" class="seg-btn"></button>
@@ -276,6 +291,11 @@
 
     <footer class="footer">
       <p id="privacy-note"></p>
+      <div class="footer-version-row">
+        <span id="version-badge" class="mono"></span>
+        <span id="update-check-status" class="update-status-inline"></span>
+        <button id="check-update-btn" type="button" class="btn-link-subtle"></button>
+      </div>
     </footer>
   </main>
   <script type="module" src="popup.js"></script>

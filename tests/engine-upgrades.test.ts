@@ -123,4 +123,96 @@ describe('Engine upgrades: DelayCompensatedMixer & Smart Presets', () => {
     expect(gentle.wetMix).toBeCloseTo(0.85, 2);
     expect(gentle.sfxMode).toBe('standard');
   });
+
+  it('does not duck active soft speech and classifies loud speech+music accurately', () => {
+    const hop = 480;
+    const dryL = new Float32Array(hop);
+    const dryR = new Float32Array(hop);
+    const wetL = new Float32Array(hop);
+    const wetR = new Float32Array(hop);
+    const outL = new Float32Array(hop);
+    const outR = new Float32Array(hop);
+
+    // 1. Soft speech (ew_hp ~ 0.030, er ~ 0.18) must NOT trigger residual ducking
+    const speechScene = new AudioSceneEngine(SR);
+    const speechMixer = new DelayCompensatedMixer(0, 1024, SR);
+    speechMixer.setAudioScene(speechScene);
+    speechMixer.setMusicStrength('ultra');
+    speechMixer.setWetMix(1.0);
+
+    let outSoftSq = 0;
+    let wetSoftSq = 0;
+    for (let b = 0; b < 50; b++) {
+      for (let i = 0; i < hop; i++) {
+        const t = (b * hop + i) / SR;
+        const mus = 0.255 * Math.sin(2 * Math.PI * 260 * t); // RMS ~ 0.18
+        const sp = 0.0425 * Math.sin(2 * Math.PI * 440 * t); // RMS ~ 0.030
+        dryL[i] = mus + sp;
+        dryR[i] = mus + sp;
+        wetL[i] = sp;
+        wetR[i] = sp;
+      }
+      speechMixer.processBlock(dryL, dryR, wetL, wetR, outL, outR);
+      if (b >= 30) {
+        for (let i = 0; i < hop; i++) {
+          outSoftSq += outL[i] * outL[i];
+          wetSoftSq += wetL[i] * wetL[i];
+        }
+      }
+    }
+    expect(Math.sqrt(outSoftSq / wetSoftSq)).toBeGreaterThan(0.95);
+
+    // 2. Pure music residual (ew_hp ~ 0.008, er ~ 0.18) MUST still duck after 2 hops
+    const musScene = new AudioSceneEngine(SR);
+    const musMixer = new DelayCompensatedMixer(0, 1024, SR);
+    musMixer.setAudioScene(musScene);
+    musMixer.setMusicStrength('ultra');
+    musMixer.setWetMix(1.0);
+
+    let outMusSq = 0;
+    let wetMusSq = 0;
+    for (let b = 0; b < 50; b++) {
+      for (let i = 0; i < hop; i++) {
+        const t = (b * hop + i) / SR;
+        const mus = 0.255 * Math.sin(2 * Math.PI * 260 * t); // RMS ~ 0.18
+        const res = 0.0113 * Math.sin(2 * Math.PI * 260 * t); // RMS ~ 0.008
+        dryL[i] = mus;
+        dryR[i] = mus;
+        wetL[i] = res;
+        wetR[i] = res;
+      }
+      musMixer.processBlock(dryL, dryR, wetL, wetR, outL, outR);
+      if (b >= 35) {
+        for (let i = 0; i < hop; i++) {
+          outMusSq += outL[i] * outL[i];
+          wetMusSq += wetL[i] * wetL[i];
+        }
+      }
+    }
+    expect(Math.sqrt(outMusSq / wetMusSq)).toBeLessThan(0.5);
+
+    // 3. AudioSceneEngine classifies loud music + active speech as speech_plus_music
+    //    and pure music as music_only_suppress.
+    const clsScene = new AudioSceneEngine(SR);
+    for (let b = 0; b < 40; b++) {
+      for (let i = 0; i < hop; i++) {
+        const t = (b * hop + i) / SR;
+        const mus = 0.255 * Math.sin(2 * Math.PI * 260 * t);
+        const sp = 0.085 * Math.sin(2 * Math.PI * 440 * t); // RMS ~ 0.06
+        clsScene.stepSample(mus + sp, mus + sp, sp, sp);
+      }
+    }
+    expect(clsScene.getState()).toBe('speech_plus_music');
+
+    const pureMusScene = new AudioSceneEngine(SR);
+    for (let b = 0; b < 40; b++) {
+      for (let i = 0; i < hop; i++) {
+        const t = (b * hop + i) / SR;
+        const mus = 0.255 * Math.sin(2 * Math.PI * 260 * t);
+        const res = 0.0014 * Math.sin(2 * Math.PI * 260 * t); // RMS ~ 0.001
+        pureMusScene.stepSample(mus, mus, res, res);
+      }
+    }
+    expect(pureMusScene.getState()).toBe('music_only_suppress');
+  });
 });

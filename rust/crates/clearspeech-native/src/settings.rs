@@ -46,6 +46,12 @@ pub struct UserSettings {
     pub capture_dev: String,
     pub output_dev: String,
     pub mini_mode: bool,
+    pub last_update_check_secs: u64,
+    pub cached_latest_version: String,
+    pub cached_release_url: String,
+    pub cached_asset_url: String,
+    pub cached_checksums_url: String,
+    pub dismissed_update_version: String,
 }
 
 impl Default for UserSettings {
@@ -63,6 +69,12 @@ impl Default for UserSettings {
             capture_dev: String::new(),
             output_dev: String::new(),
             mini_mode: false,
+            last_update_check_secs: 0,
+            cached_latest_version: String::new(),
+            cached_release_url: String::new(),
+            cached_asset_url: String::new(),
+            cached_checksums_url: String::new(),
+            dismissed_update_version: String::new(),
         }
     }
 }
@@ -82,6 +94,12 @@ impl UserSettings {
             "captureDev": self.capture_dev,
             "outputDev": self.output_dev,
             "miniMode": self.mini_mode,
+            "lastUpdateCheckSecs": self.last_update_check_secs,
+            "cachedLatestVersion": self.cached_latest_version,
+            "cachedReleaseUrl": self.cached_release_url,
+            "cachedAssetUrl": self.cached_asset_url,
+            "cachedChecksumsUrl": self.cached_checksums_url,
+            "dismissedUpdateVersion": self.dismissed_update_version,
         });
         serde_json::to_string_pretty(&v).unwrap_or_default()
     }
@@ -138,6 +156,24 @@ impl UserSettings {
         }
         if let Some(b) = map.get("miniMode").and_then(Value::as_bool) {
             out.mini_mode = b;
+        }
+        if let Some(n) = map.get("lastUpdateCheckSecs").and_then(Value::as_u64) {
+            out.last_update_check_secs = n;
+        }
+        if let Some(s) = map.get("cachedLatestVersion").and_then(Value::as_str) {
+            out.cached_latest_version = s.to_string();
+        }
+        if let Some(s) = map.get("cachedReleaseUrl").and_then(Value::as_str) {
+            out.cached_release_url = s.to_string();
+        }
+        if let Some(s) = map.get("cachedAssetUrl").and_then(Value::as_str) {
+            out.cached_asset_url = s.to_string();
+        }
+        if let Some(s) = map.get("cachedChecksumsUrl").and_then(Value::as_str) {
+            out.cached_checksums_url = s.to_string();
+        }
+        if let Some(s) = map.get("dismissedUpdateVersion").and_then(Value::as_str) {
+            out.dismissed_update_version = s.to_string();
         }
         out
     }
@@ -239,6 +275,12 @@ mod tests {
             capture_dev: "cap".to_string(),
             output_dev: "out".to_string(),
             mini_mode: true,
+            last_update_check_secs: 1_700_000_000,
+            cached_latest_version: "0.3.1".to_string(),
+            cached_release_url: "https://github.com/medmaker17/clearspeech-local/releases/tag/v0.3.1".to_string(),
+            cached_asset_url: "https://github.com/medmaker17/clearspeech-local/releases/download/v0.3.1/ClearSpeech-Local-0.3.1-x86_64.AppImage".to_string(),
+            cached_checksums_url: "https://github.com/medmaker17/clearspeech-local/releases/download/v0.3.1/SHA256SUMS-v0.3.1.txt".to_string(),
+            dismissed_update_version: "0.3.1".to_string(),
         };
         let raw = s.to_json_string();
         let decoded = UserSettings::from_json_str(&raw);

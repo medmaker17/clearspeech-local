@@ -44,7 +44,7 @@ impl AutoLeveler {
         self.sum_sq = 0.0;
     }
 
-    /// Returns the current linear makeup gain in `[0.75, 1.50]`.
+    /// Returns the current linear makeup gain in `[0.95, 1.50]`.
     #[inline]
     pub fn current_gain(&self) -> f64 {
         self.current_gain
@@ -97,13 +97,13 @@ impl AutoLeveler {
                     let alpha = if rms > self.rms_env { 0.008 } else { 0.0015 };
                     self.rms_env = (1.0 - alpha) * self.rms_env + alpha * rms;
                 }
-                self.target_gain = (0.095 / self.rms_env.max(1e-4)).clamp(0.75, 1.50);
+                self.target_gain = (0.095 / self.rms_env.max(1e-4)).clamp(0.95, 1.50);
             } else {
-                self.target_gain = 1.0;
+                self.target_gain = 0.92 * self.target_gain + 0.08;
             }
         }
 
-        let target = if track_active { self.target_gain } else { 1.0 };
+        let target = self.target_gain;
         if target > self.current_gain {
             self.current_gain = target.min(self.current_gain * self.max_slew_ratio);
         } else if target < self.current_gain {

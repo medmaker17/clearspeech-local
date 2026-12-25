@@ -421,6 +421,94 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                 );
             }
         }
+        "/api/update-check" | "/api/update-dismiss" => {
+            if req.method != "POST" {
+                send_response(
+                    stream,
+                    405,
+                    "Method Not Allowed",
+                    "text/plain; charset=utf-8",
+                    &[("Allow", "POST")],
+                    b"Method Not Allowed",
+                );
+                return;
+            }
+            if !is_allowed_host(&req.headers, &ctx.expected_host)
+                || !is_allowed_origin(&req.headers, &ctx.expected_host, true)
+            {
+                send_text(stream, 403, "Forbidden", "Forbidden");
+                return;
+            }
+            let tok = req
+                .headers
+                .get("x-clearspeech-token")
+                .map_or("", String::as_str);
+            if !constant_time_eq(tok, &ctx.session_token) {
+                send_text(stream, 401, "Unauthorized", "Unauthorized");
+                return;
+            }
+            if path == "/api/update-check" {
+                match crate::updater::fetch_latest_release() {
+                    Ok(info) => {
+                        let mut s = crate::settings::UserSettings::load_default();
+                        s.last_update_check_secs = info.checked_at_secs;
+                        s.cached_latest_version = info.latest_version.clone();
+                        s.cached_release_url = info.release_url.clone();
+                        s.cached_asset_url = info.asset_download_url.clone().unwrap_or_default();
+                        s.cached_checksums_url = info.checksums_url.clone().unwrap_or_default();
+                        s.save_default();
+                        let dismissed = info.update_available
+                            && !s.dismissed_update_version.is_empty()
+                            && !crate::updater::is_newer_version(
+                                &s.dismissed_update_version,
+                                &info.latest_version,
+                            );
+                        if let Ok(mut st) = ctx.state.lock() {
+                            st.dismissed_update_version = s.dismissed_update_version.clone();
+                            st.update_info = Some(info.clone());
+                        }
+                        send_json(
+                            stream,
+                            200,
+                            "OK",
+                            &json!({
+                                "ok": true,
+                                "update": {
+                                    "currentVersion": info.current_version,
+                                    "latestVersion": info.latest_version,
+                                    "releaseUrl": info.release_url,
+                                    "updateAvailable": info.update_available,
+                                    "dismissed": dismissed,
+                                }
+                            }),
+                        );
+                    }
+                    Err(_) => {
+                        send_json(stream, 200, "OK", &json!({ "ok": false, "offline": true }));
+                    }
+                }
+            } else {
+                let latest = if let Ok(mut st) = ctx.state.lock() {
+                    let ver = st
+                        .update_info
+                        .as_ref()
+                        .map(|u| u.latest_version.clone())
+                        .unwrap_or_default();
+                    if !ver.is_empty() {
+                        st.dismissed_update_version = ver.clone();
+                    }
+                    ver
+                } else {
+                    String::new()
+                };
+                if !latest.is_empty() {
+                    let mut s = crate::settings::UserSettings::load_default();
+                    s.dismissed_update_version = latest;
+                    s.save_default();
+                }
+                send_json(stream, 200, "OK", &json!({ "ok": true }));
+            }
+        }
         "/api/start" | "/api/stop" | "/api/control" => {
             if req.method != "POST" {
                 send_response(
@@ -722,41 +810,7 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
 
                 if let Ok(mut st) = ctx.state.lock() {
                     if let Some(p) = new_preset {
-                        match p {
-                            "auto" => {
-                                st.smart_scenes = true;
-                                st.clean_speech_guard = true;
-                                st.wet_mix = 1.0;
-                                st.music_strength = MusicStrength::Balanced;
-                                st.sfx_mode = SfxProtectionMode::Extended;
-                                st.voice_clarity = false;
-                            }
-                            "cinema_sfx" => {
-                                st.smart_scenes = true;
-                                st.clean_speech_guard = true;
-                                st.wet_mix = 1.0;
-                                st.music_strength = MusicStrength::Balanced;
-                                st.sfx_mode = SfxProtectionMode::Extended;
-                                st.voice_clarity = true;
-                            }
-                            "strong" => {
-                                st.smart_scenes = false;
-                                st.clean_speech_guard = false;
-                                st.wet_mix = 1.0;
-                                st.music_strength = MusicStrength::Ultra;
-                                st.sfx_mode = SfxProtectionMode::Off;
-                                st.voice_clarity = true;
-                            }
-                            "gentle" => {
-                                st.smart_scenes = true;
-                                st.clean_speech_guard = true;
-                                st.wet_mix = 0.72;
-                                st.music_strength = MusicStrength::Gentle;
-                                st.sfx_mode = SfxProtectionMode::Standard;
-                                st.voice_clarity = false;
-                            }
-                            _ => {}
-                        }
+                        st.apply_preset(p);
                     }
                     if let Some(m) = new_model {
                         st.model = m;

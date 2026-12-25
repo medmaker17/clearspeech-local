@@ -11,6 +11,7 @@ mod runtime;
 mod settings;
 mod state;
 mod ui_html;
+mod updater;
 mod wav;
 #[cfg(all(target_os = "windows", feature = "embed-windows-bundle"))]
 mod windows_bundle;

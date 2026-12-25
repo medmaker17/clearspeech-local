@@ -372,12 +372,34 @@ const CONTROL_PAGE_TEMPLATE: &str = r#"<!DOCTYPE html>
     <span id="scenePill" class="status-tag">متوقف</span>
   </header>
 
+  <section id="updateBanner" class="card" style="display:none;background:rgba(226,160,63,0.12);border-color:rgba(226,160,63,0.42);flex-direction:row;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px">
+    <div style="display:flex;flex-direction:column;gap:2px;font-size:13px">
+      <strong id="updateBannerTitle" style="color:var(--accent)"></strong>
+      <span id="updateBannerSub" class="mono" style="font-size:12px;color:var(--text-secondary)"></span>
+    </div>
+    <div style="display:flex;gap:6px;align-items:center">
+      <a id="updateDownloadLink" class="clean-dl" target="_blank" rel="noopener noreferrer">تنزيل التحديث ↗</a>
+      <button id="updateDismissBtn" type="button" class="btn-sec" style="min-height:36px;padding:4px 10px" aria-label="تجاهل">×</button>
+    </div>
+  </section>
+
   <section class="card">
     <div class="row">
       <button id="toggleBtn" class="btn-primary">ابدأ المعالجة</button>
       <button id="bypassBtn" class="btn-sec">تجاوز فوري: مغلق</button>
     </div>
     <p id="err" class="err"></p>
+  </section>
+
+  <section class="card">
+    <label class="field-label" style="margin-bottom:0">وضع العزل</label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <button id="presetAuto" type="button" class="seg-btn active">تلقائي</button>
+      <button id="presetStrong" type="button" class="seg-btn">نزع موسيقى 100%</button>
+      <button id="presetCinema" type="button" class="seg-btn">حماية المؤثرات</button>
+      <button id="presetGentle" type="button" class="seg-btn">لطيف</button>
+    </div>
+    <p id="presetDesc" class="note" style="font-size:12px">توازن ذكي: يعزل الموسيقى تلقائياً، يحمي المؤثرات اللحظية، ويمرّر الحوار الصافي.</p>
   </section>
 
   <section class="card">
@@ -440,15 +462,6 @@ const CONTROL_PAGE_TEMPLATE: &str = r#"<!DOCTYPE html>
       </svg>
     </summary>
     <div class="adv-body">
-      <div>
-        <label class="field-label">أوضاع سريعة</label>
-        <div class="seg">
-          <button id="presetAuto" type="button" class="seg-btn active">تلقائي</button>
-          <button id="presetCinema" type="button" class="seg-btn">سينما ومؤثرات</button>
-          <button id="presetStrong" type="button" class="seg-btn">عزل قوي</button>
-          <button id="presetGentle" type="button" class="seg-btn">حماية قصوى</button>
-        </div>
-      </div>
       <div>
         <label class="field-label">قوة عزل الموسيقى</label>
         <div class="seg">
@@ -600,10 +613,33 @@ async function refresh() {
   const vcBtn = document.getElementById('voiceClarityBtn');
   vcBtn.className = vc ? 'btn-sec on' : 'btn-sec';
   vcBtn.textContent = 'وضوح الصوت (+2 dB @ 2.8 kHz): ' + (vc ? 'مفعّل' : 'متوقف');
-  document.getElementById('presetAuto').classList.toggle('active', smartOn && ms === 'balanced' && !vc && Math.abs(r.wetMix - 1.0) <= 0.02);
-  document.getElementById('presetCinema').classList.toggle('active', smartOn && ms === 'balanced' && vc && Math.abs(r.wetMix - 1.0) <= 0.02);
-  document.getElementById('presetStrong').classList.toggle('active', !smartOn && ms === 'ultra');
-  document.getElementById('presetGentle').classList.toggle('active', smartOn && ms === 'gentle' && Math.abs(r.wetMix - 0.72) <= 0.03);
+  const isAuto = smartOn && ms === 'balanced' && !vc && Math.abs(r.wetMix - 1.0) <= 0.02;
+  const isCinema = smartOn && ms === 'balanced' && vc && Math.abs(r.wetMix - 1.0) <= 0.02;
+  const isStrong = !smartOn && ms === 'ultra';
+  const isGentle = smartOn && ms === 'gentle' && Math.abs(r.wetMix - 0.85) <= 0.03;
+  document.getElementById('presetAuto').classList.toggle('active', isAuto);
+  document.getElementById('presetCinema').classList.toggle('active', isCinema);
+  document.getElementById('presetStrong').classList.toggle('active', isStrong);
+  document.getElementById('presetGentle').classList.toggle('active', isGentle);
+  const pd = document.getElementById('presetDesc');
+  pd.textContent = isAuto
+    ? 'توازن ذكي: يعزل الموسيقى تلقائياً، يحمي المؤثرات اللحظية، ويمرّر الحوار الصافي.'
+    : isStrong
+      ? 'أقصى نزع للموسيقى حتى لو ضحّى ببعض المؤثرات الصوتية، مع تعزيز وضوح الكلام.'
+      : isCinema
+        ? 'يحمي المؤثرات القصيرة والطويلة (مطر، رياح، انفجارات، تصفيق) مع عزل الموسيقى.'
+        : isGentle
+          ? 'عزل خفيف يحافظ على أكبر قدر من طبيعية الصوت والمشهد المحيط.'
+          : 'وضع مخصّص وفق إعداداتك اليدوية في الإعدادات المتقدمة.';
+  const ub = document.getElementById('updateBanner');
+  if (r.update && r.update.updateAvailable && !r.update.dismissed) {
+    ub.style.display = 'flex';
+    document.getElementById('updateBannerTitle').textContent = 'يتوفر تحديث جديد v' + r.update.latestVersion;
+    document.getElementById('updateBannerSub').textContent = 'نسختك: v' + r.update.currentVersion;
+    document.getElementById('updateDownloadLink').href = r.update.releaseUrl;
+  } else {
+    ub.style.display = 'none';
+  }
 
   const metaEl = document.getElementById('sceneMeta');
   if (r.running && r.sceneTelemetry) {
@@ -780,7 +816,11 @@ document.getElementById('licensesBtn').onclick = async () => {
   box.textContent = res.ok ? await res.text() : 'Unable to load licenses';
   box.style.display = 'block';
 };
-loadDevs(); setInterval(refresh, 500); refresh();
+document.getElementById('updateDismissBtn').onclick = async () => {
+  await apiFetch('/api/update-dismiss', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+  refresh();
+};
+loadDevs(); apiFetch('/api/update-check', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' }).catch(()=>{}).finally(refresh); setInterval(refresh, 500); refresh();
 </script>
 </body>
 </html>

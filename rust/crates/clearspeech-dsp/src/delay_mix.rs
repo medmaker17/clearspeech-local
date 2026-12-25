@@ -240,6 +240,7 @@ pub struct DelayCompensatedMixer {
     duck_sum_w_sq: f64,
     duck_sfx_sum: f64,
     duck_count: usize,
+    duck_hold_hops: usize,
     duck_target: f64,
     duck_gain: f64,
     clarity_mix: f64,
@@ -280,6 +281,7 @@ impl DelayCompensatedMixer {
             duck_sum_w_sq: 0.0,
             duck_sfx_sum: 0.0,
             duck_count: 0,
+            duck_hold_hops: 0,
             duck_target: 1.0,
             duck_gain: 1.0,
             clarity_mix: 0.0,
@@ -309,6 +311,7 @@ impl DelayCompensatedMixer {
     pub fn set_music_strength(&mut self, strength: MusicStrength) {
         self.music_strength = strength;
         if strength == MusicStrength::Off {
+            self.duck_hold_hops = 0;
             self.duck_target = 1.0;
         }
     }
@@ -434,6 +437,7 @@ impl DelayCompensatedMixer {
         self.duck_sum_w_sq = 0.0;
         self.duck_sfx_sum = 0.0;
         self.duck_count = 0;
+        self.duck_hold_hops = 0;
         self.duck_target = 1.0;
         self.duck_gain = 1.0;
         self.clarity_mix = 0.0;
@@ -521,27 +525,49 @@ impl DelayCompensatedMixer {
                 (self.last_wet_l as f64, self.last_wet_r as f64)
             };
 
+            let (hpf_l, hpf_r) =
+                if self.music_strength != MusicStrength::Off && duck_floor < 1.0 && !self.bypass {
+                    (
+                        self.sub_bass_hpf.step_l(w_raw_l),
+                        self.sub_bass_hpf.step_r(w_raw_r),
+                    )
+                } else {
+                    (w_raw_l, w_raw_r)
+                };
+
             let d_mono = 0.5 * (dl as f64 + dr as f64);
             let w_mono = 0.5 * (w_raw_l + w_raw_r);
+            let w_hp_mono = 0.5 * (hpf_l + hpf_r);
             let r_mono = d_mono - w_mono;
             self.duck_sum_d_sq += d_mono * d_mono;
             self.duck_sum_r_sq += r_mono * r_mono;
-            self.duck_sum_w_sq += w_mono * w_mono;
+            self.duck_sum_w_sq += w_hp_mono * w_hp_mono;
             self.duck_sfx_sum += sfx_restore;
             self.duck_count += 1;
             if self.duck_count >= self.hop_samples {
                 let cnt = self.duck_count as f64;
                 let ex = (self.duck_sum_d_sq / cnt + 1e-12).sqrt();
                 let er = (self.duck_sum_r_sq / cnt + 1e-12).sqrt();
-                let ew = (self.duck_sum_w_sq / cnt + 1e-12).sqrt();
+                let ew_hp = (self.duck_sum_w_sq / cnt + 1e-12).sqrt();
                 let avg_sfx = self.duck_sfx_sum / cnt;
                 let rf = er / (ex + 1e-5);
-                self.duck_target =
-                    if duck_floor < 1.0 && avg_sfx < 0.05 && er > 0.006 && rf > 0.80 && ew < 0.22 * er {
+                let want_duck = duck_floor < 1.0
+                    && avg_sfx < 0.05
+                    && er > 0.006
+                    && rf > 0.84
+                    && ew_hp < 0.14 * er
+                    && ew_hp < 0.028;
+                if want_duck {
+                    self.duck_hold_hops = (self.duck_hold_hops + 1).min(10);
+                    self.duck_target = if self.duck_hold_hops >= 2 {
                         duck_floor
                     } else {
                         1.0
                     };
+                } else {
+                    self.duck_hold_hops = 0;
+                    self.duck_target = 1.0;
+                }
                 self.duck_sum_d_sq = 0.0;
                 self.duck_sum_r_sq = 0.0;
                 self.duck_sum_w_sq = 0.0;
@@ -587,16 +613,18 @@ impl DelayCompensatedMixer {
                     (dl, dr)
                 }
             } else {
-                let mut w_l = w_raw_l * self.duck_gain;
-                let mut w_r = w_raw_r * self.duck_gain;
-                if self.music_strength != MusicStrength::Off && duck_floor < 1.0 {
-                    let hpf_l = self.sub_bass_hpf.step_l(w_l);
-                    let hpf_r = self.sub_bass_hpf.step_r(w_r);
-                    let duck_frac = ((1.0 - self.duck_gain) / (1.0 - duck_floor)).clamp(0.0, 1.0);
-                    let hpf_mix = g_eff * (1.0 - sfx_restore) * duck_frac;
-                    w_l = w_l * (1.0 - hpf_mix) + hpf_l * hpf_mix;
-                    w_r = w_r * (1.0 - hpf_mix) + hpf_r * hpf_mix;
-                }
+                let (w_l, w_r) =
+                    if self.music_strength != MusicStrength::Off && duck_floor < 1.0 {
+                        let duck_frac =
+                            ((1.0 - self.duck_gain) / (1.0 - duck_floor)).clamp(0.0, 1.0);
+                        let hpf_mix = g_eff * (1.0 - sfx_restore) * duck_frac;
+                        (
+                            (w_raw_l * (1.0 - hpf_mix) + hpf_l * hpf_mix) * self.duck_gain,
+                            (w_raw_r * (1.0 - hpf_mix) + hpf_r * hpf_mix) * self.duck_gain,
+                        )
+                    } else {
+                        (w_raw_l * self.duck_gain, w_raw_r * self.duck_gain)
+                    };
 
                 let dl64 = dl as f64;
                 let dr64 = dr as f64;

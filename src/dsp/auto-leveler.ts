@@ -3,7 +3,7 @@
  *
  * Tracks 10 ms hop-averaged active speech RMS (`rms > 0.015`, attack `0.008`,
  * release `0.0015`), steers toward target RMS `0.095`, clamps gain to
- * `[0.75, 1.50]`, and limits slew to `<= 3 dB/s`.
+ * `[0.95, 1.50]`, and limits slew to `<= 3 dB/s`.
  *
  * CRITICAL INVARIANT:
  * Smoothly C1-blends toward unity (`1.0`) across `gEff in [0.0, 0.15]` so
@@ -76,13 +76,13 @@ export class AutoLeveler {
           this.rmsEnv = (1.0 - alpha) * this.rmsEnv + alpha * rms;
         }
         const rawTarget = 0.095 / Math.max(1e-4, this.rmsEnv);
-        this.targetGain = Math.max(0.75, Math.min(1.50, rawTarget));
+        this.targetGain = Math.max(0.95, Math.min(1.50, rawTarget));
       } else {
-        this.targetGain = 1.0;
+        this.targetGain = 0.92 * this.targetGain + 0.08;
       }
     }
 
-    const target = trackActive ? this.targetGain : 1.0;
+    const target = this.targetGain;
     if (target > this.currentGain) {
       this.currentGain = Math.min(target, maxUp);
     } else if (target < this.currentGain) {

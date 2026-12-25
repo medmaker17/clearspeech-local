@@ -656,6 +656,7 @@ export class AudioSceneEngine {
       this.cleanHold = 0;
     }
 
+    const hasActiveSpeech = ew > 0.018 && ew > 0.14 * er;
     let nextState: AudioSceneStateId;
     if (sfxVeto) {
       nextState = 'sfx_veto_restore';
@@ -667,7 +668,7 @@ export class AudioSceneEngine {
       this.wasMusic = true;
       this.postMusicHops = 0;
       nextState = 'music_onset_fast_attack';
-    } else if (contMusic || (ex > 0.005 && rf > 0.75 && rr > 0.25 && !isClean)) {
+    } else if (!hasActiveSpeech && (contMusic || (ex > 0.005 && rf > 0.75 && rr > 0.25 && !isClean))) {
       this.wasMusic = true;
       this.postMusicHops = 0;
       nextState = 'music_only_suppress';

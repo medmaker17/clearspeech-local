@@ -879,6 +879,62 @@ def main() -> None:
                 yg_ratio <= yng_ratio * 1.05 + 0.05
             ), f"{gate_name} post-filter increased hop boundary ratio: {yg_ratio:.3f} > {yng_ratio * 1.05 + 0.05:.3f}"
 
+        # 9. Loud-music speech-clarity regression gate on real mix_snr_0_48000.wav
+        mix0_path = REAL_AUDIO_DIR / "mix_snr_0_48000.wav"
+        for ms_mode in ("balanced", "ultra"):
+            mix0_out = tmp / f"mix0_{ms_mode}_out.wav"
+            st_mix0 = run_native_wav(
+                bin_path,
+                "dpdfnet_hr",
+                mix0_path,
+                mix0_out,
+                no_guard=False,
+                scene_stats=True,
+                music_strength=ms_mode,
+                sfx_mode="standard",
+            )
+            _, est0 = read_wav_f32(mix0_out)
+            r0 = dlg[:-2400].mean(axis=1)
+            e0 = est0[2400 : len(dlg)].mean(axis=1)
+            frame0 = 2400
+            nf0 = len(r0) // frame0
+            rf0 = r0[: nf0 * frame0].reshape(nf0, frame0)
+            ef0 = e0[: nf0 * frame0].reshape(nf0, frame0)
+            rr0 = np.sqrt(np.mean(rf0 ** 2, axis=1) + 1e-12)
+            er0 = np.sqrt(np.mean(ef0 ** 2, axis=1) + 1e-12)
+            act0 = rr0 > np.max(rr0) * 0.08
+            soft0 = (rr0 > np.max(rr0) * 0.06) & (rr0 < np.max(rr0) * 0.25)
+            rdb0 = 20.0 * np.log10((er0[act0] + 1e-12) / (rr0[act0] + 1e-12))
+            med0 = float(np.median(rdb0))
+            d6_0 = float(np.mean((rdb0 - med0) < -6.0) * 100.0)
+            soft_db0 = float(
+                np.median(20.0 * np.log10((er0[soft0] + 1e-12) / (rr0[soft0] + 1e-12)))
+            )
+            sp_mask0 = np.repeat(act0, frame0)
+            r_sp0 = r0[: nf0 * frame0][sp_mask0]
+            e_sp0 = e0[: nf0 * frame0][sp_mask0]
+            alpha0 = np.dot(e_sp0, r_sp0) / (np.dot(r_sp0, r_sp0) + 1e-12)
+            sdr0 = float(
+                10.0
+                * np.log10(
+                    (np.sum((alpha0 * r_sp0) ** 2) + 1e-12)
+                    / (np.sum((e_sp0 - alpha0 * r_sp0) ** 2) + 1e-12)
+                )
+            )
+            pause_mask0 = np.abs(r0) < 0.005
+            p_in0 = float(np.mean(mus_real[: len(r0)].mean(axis=1)[pause_mask0] ** 2) + 1e-12)
+            p_out0 = float(np.mean(e0[pause_mask0] ** 2) + 1e-12)
+            p_atten0 = float(10.0 * np.log10(p_in0 / p_out0))
+            sp_mus_cnt0 = int(st_mix0["stateCounts"].get("speech_plus_music", 0))
+            print(
+                f"  [LOUD-MUSIC] mix_0dB [{ms_mode:8s}] SI-SDR={sdr0:.2f} dB (min 10.4) soft={soft_db0:+.2f} dB (min -6.5) d6={d6_0:.1f}% (max 19.5%) pause={p_atten0:.2f} dB (min 18.0) sp+mus={sp_mus_cnt0}"
+            )
+            assert sdr0 >= 10.4, f"mix_0dB [{ms_mode}] SI-SDR={sdr0:.2f} < 10.4 dB"
+            assert soft_db0 >= -6.5, f"mix_0dB [{ms_mode}] soft={soft_db0:.2f} < -6.5 dB"
+            assert d6_0 <= 19.5, f"mix_0dB [{ms_mode}] d6={d6_0:.1f}% > 19.5%"
+            assert p_atten0 >= 18.0, f"mix_0dB [{ms_mode}] pause={p_atten0:.2f} < 18.0 dB"
+            assert sp_mus_cnt0 >= 50, f"mix_0dB [{ms_mode}] speech_plus_music={sp_mus_cnt0} < 50"
+
     print("[ALL PARITY & QUALITY GATES PASSED]")
 
 

@@ -1,8 +1,7 @@
 //! Persistent desktop user preferences (`settings.json`).
 
 use crate::runtime::parse_model_id;
-use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
-use clearspeech_dsp::{ModelId, MusicStrength};
+use clearspeech_dsp::ModelId;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,12 +35,6 @@ impl UiLang {
 pub struct UserSettings {
     pub language: UiLang,
     pub model: ModelId,
-    pub preset: String,
-    pub music_strength: MusicStrength,
-    pub sfx_mode: SfxProtectionMode,
-    pub voice_clarity: bool,
-    pub smart_scenes: bool,
-    pub wet_mix: f32,
     pub output_gain_db: f32,
     pub capture_dev: String,
     pub output_dev: String,
@@ -59,12 +52,6 @@ impl Default for UserSettings {
         Self {
             language: UiLang::Ar,
             model: ModelId::DpdfNetHr,
-            preset: "auto".to_string(),
-            music_strength: MusicStrength::Balanced,
-            sfx_mode: SfxProtectionMode::Standard,
-            voice_clarity: false,
-            smart_scenes: true,
-            wet_mix: 1.0,
             output_gain_db: 0.0,
             capture_dev: String::new(),
             output_dev: String::new(),
@@ -84,12 +71,6 @@ impl UserSettings {
         let v = json!({
             "language": self.language.as_str(),
             "model": self.model.as_str(),
-            "preset": self.preset,
-            "musicStrength": self.music_strength.as_str(),
-            "sfxMode": self.sfx_mode.as_str(),
-            "voiceClarity": self.voice_clarity,
-            "smartScenes": self.smart_scenes,
-            "wetMix": self.wet_mix,
             "outputGainDb": self.output_gain_db,
             "captureDev": self.capture_dev,
             "outputDev": self.output_dev,
@@ -117,32 +98,7 @@ impl UserSettings {
                 out.model = m;
             }
         }
-        if let Some(s) = map.get("preset").and_then(Value::as_str) {
-            out.preset = s.to_string();
-        }
-        if let Some(s) = map.get("musicStrength").and_then(Value::as_str) {
-            if let Some(ms) = MusicStrength::parse(s) {
-                out.music_strength = ms;
-            }
-        }
-        if let Some(s) = map.get("sfxMode").and_then(Value::as_str) {
-            out.sfx_mode = match s {
-                "off" => SfxProtectionMode::Off,
-                "extended" => SfxProtectionMode::Extended,
-                _ => SfxProtectionMode::Standard,
-            };
-        }
-        if let Some(b) = map.get("voiceClarity").and_then(Value::as_bool) {
-            out.voice_clarity = b;
-        }
-        if let Some(b) = map.get("smartScenes").and_then(Value::as_bool) {
-            out.smart_scenes = b;
-        }
-        if let Some(w) = map.get("wetMix").and_then(Value::as_f64) {
-            if w.is_finite() {
-                out.wet_mix = (w as f32).clamp(0.0, 1.0);
-            }
-        }
+        // Isolation is automatic. Ignore any pre-upgrade preset and manual audio overrides.
         if let Some(g) = map.get("outputGainDb").and_then(Value::as_f64) {
             if g.is_finite() {
                 out.output_gain_db = (g as f32).clamp(-6.0, 6.0);
@@ -261,16 +217,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_isolation_overrides_do_not_survive_an_upgrade() {
+        let settings = UserSettings::from_json_str(
+            r#"{"preset":"strong","musicStrength":"ultra","sfxMode":"off","smartScenes":false,
+                "wetMix":0.85,"voiceClarity":true,"language":"en","outputGainDb":2.5}"#,
+        );
+        assert_eq!(settings, UserSettings {
+            language: UiLang::En,
+            output_gain_db: 2.5,
+            ..UserSettings::default()
+        });
+        let saved = settings.to_json_string();
+        assert!(!saved.contains("preset"));
+        assert!(!saved.contains("musicStrength"));
+    }
+
+    #[test]
     fn settings_roundtrip_preserves_fields() {
         let s = UserSettings {
             language: UiLang::En,
             model: ModelId::FastEnhancerS,
-            preset: "cinema_sfx".to_string(),
-            music_strength: MusicStrength::Ultra,
-            sfx_mode: SfxProtectionMode::Standard,
-            voice_clarity: true,
-            smart_scenes: false,
-            wet_mix: 0.85,
             output_gain_db: 2.5,
             capture_dev: "cap".to_string(),
             output_dev: "out".to_string(),

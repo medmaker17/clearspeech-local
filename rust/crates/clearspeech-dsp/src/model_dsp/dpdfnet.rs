@@ -5,6 +5,7 @@ use crate::dual_mono::DualMonoTracker;
 use crate::fft960::{Fft960, FFT_LEN_960, FREQ_BINS_960};
 use crate::onnx_meta::DpdfNetMeta;
 use crate::sanitize::{sanitize_f32, sanitize_slice};
+use crate::spatial::SpatialGuide;
 use crate::window::vorbis_window_960;
 use crate::{ModelId, MusicStrength, NeuralSession};
 
@@ -245,6 +246,22 @@ impl DpdfNetDsp {
             self.ch_r.copy_from(&self.ch_l);
         }
 
+        // Read the same delayed input frames used by the neural post-filter,
+        // before either channel overwrites its ring slot.
+        let mut spatial = SpatialGuide::default();
+        if decision.run_right
+            && self.music_strength == MusicStrength::Balanced
+            && self.ch_l.frames_processed >= SPEC_RING_LEN as u64
+            && self.ch_r.frames_processed >= SPEC_RING_LEN as u64
+        {
+            let left = self.ch_l.spec_ring_pos * SPEC_STRIDE;
+            let right = self.ch_r.spec_ring_pos * SPEC_STRIDE;
+            spatial.analyze(
+                &self.ch_l.spec_ring[left..left + SPEC_STRIDE],
+                &self.ch_r.spec_ring[right..right + SPEC_STRIDE],
+            );
+        }
+
         run_dpdf_channel(
             session,
             &self.init_state,
@@ -258,6 +275,7 @@ impl DpdfNetDsp {
             &mut self.time_frame,
             &mut self.scaled_hop,
             self.music_strength,
+            &spatial,
             &mut self.ch_l,
             &in_l[..HOP_SIZE],
             &mut out_l[..HOP_SIZE],
@@ -277,6 +295,7 @@ impl DpdfNetDsp {
                 &mut self.time_frame,
                 &mut self.scaled_hop,
                 self.music_strength,
+                &spatial,
                 &mut self.ch_r,
                 &in_r[..HOP_SIZE],
                 &mut out_r[..HOP_SIZE],
@@ -303,6 +322,7 @@ fn run_dpdf_channel<S: NeuralSession>(
     time_frame: &mut [f32; FFT_LEN_960],
     scaled_hop: &mut [f32; HOP_SIZE],
     music_strength: MusicStrength,
+    spatial: &SpatialGuide,
     ch: &mut DpdfChannelState,
     hop_in: &[f32],
     hop_out: &mut [f32],
@@ -527,7 +547,7 @@ fn run_dpdf_channel<S: NeuralSession>(
             }
             let do_lift = sp > 0.05 && frame_gate > 0.15;
             let lift_amt = if do_lift {
-                0.15 * sp * frame_gate
+                0.15 * sp * frame_gate * (1.0 + 0.25 * spatial.confidence())
             } else {
                 0.0
             };
@@ -552,6 +572,7 @@ fn run_dpdf_channel<S: NeuralSession>(
                 spec_out[k * 2] = (spec_out[k * 2] as f64 * smooth_m) as f32;
                 spec_out[k * 2 + 1] = (spec_out[k * 2 + 1] as f64 * smooth_m) as f32;
             }
+            spatial.refine(spec_del, spec_out, &p_out_bins, &g_bin, sp, frame_gate);
         }
     }
     ch.frames_processed += 1;

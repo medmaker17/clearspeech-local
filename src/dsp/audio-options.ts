@@ -1,4 +1,17 @@
+// Legacy site and global overrides are deliberately never applied to a new graph.
+export const AUTO_AUDIO = {
+  wetMix: 1,
+  smartScenes: true,
+  musicStrength: 'balanced',
+  sfxMode: 'standard',
+  voiceClarity: false,
+} as const;
+
 export type MusicStrength = 'off' | 'gentle' | 'balanced' | 'ultra';
+
+export function isEnhancedAutoModel(modelId: string | undefined): boolean {
+  return modelId === 'dpdfnet_hr' || modelId === 'dpdfnet8_hr';
+}
 
 export interface MusicPostFilterParams {
   pfStrength: number;

@@ -3,7 +3,7 @@
  * Live MV3 Load-unpacked E2E verification on Brave / Brave Origin:
  *  - Configurable browser path via BRAVE_PATH or --brave-path=<path>
  *  - Opens real popup.html UI window and clicks real DOM controls (#primary-btn,
- *    model cards, #nc-accept-btn, #bypass-btn, #wet-slider, #lang-btn)
+ *    model cards, #nc-accept-btn, #bypass-btn, #lang-btn)
  *  - Verifies REAL output audio RMS (inputRms, outputRms, diffRms), Bypass
  *    audio pass-through (diffRms < 1e-4 with preserved delay), engine switching,
  *    same-origin SPA + full navigation, cross-origin auto-stop, and
@@ -319,32 +319,14 @@ async function run() {
       'resume after un-bypass'
     );
 
-    // Dry/Wet slider via DOM input + Smart Presets
-    await popup.evaluate(() => {
-      const el = document.getElementById('wet-slider');
-      el.value = '50';
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await waitForStats(popup, (s) => s.wetMix === 0.5, 'wetMix 50%');
-    report.checks.dryWetMix50 = true;
-
-    await popup.click('#preset-gentle');
-    await waitForStats(popup, (s) => Math.abs(s.wetMix - 0.85) < 0.01 && s.smartScenes === true, 'preset-gentle');
-    await popup.click('#preset-cinema');
-    await waitForStats(popup, (s) => Math.abs(s.wetMix - 1.0) < 0.01 && s.smartScenes === true && s.voiceClarity === true, 'preset-cinema');
-    await popup.click('#preset-strong');
-    await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === false, 'preset-strong');
-    await popup.click('#preset-auto');
-    await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === true && s.voiceClarity === false, 'preset-auto');
-    await popup.click('#strength-ultra');
-    await waitForStats(popup, (s) => s.musicStrength === 'ultra', 'strength-ultra');
-    await popup.click('#sfx-extended');
-    await waitForStats(popup, (s) => s.sfxMode === 'extended', 'sfx-extended');
-    await popup.click('#voice-clarity-btn');
-    await waitForStats(popup, (s) => s.voiceClarity === true, 'voice-clarity-on');
-    await popup.click('#preset-auto');
-    await waitForStats(popup, (s) => s.wetMix === 1.0 && s.smartScenes === true && s.musicStrength === 'balanced', 'preset-auto-reset');
-    report.checks.smartPresetsVerified = true;
+    // Only automatic isolation is exposed, including advanced settings.
+    await waitForStats(popup, (s) =>
+      s.activePreset === 'auto' && s.smartScenes && s.wetMix === 1 &&
+      s.musicStrength === 'balanced' && s.sfxMode === 'standard' && !s.voiceClarity,
+      'automatic isolation');
+    assert.ok(await popup.locator('#auto-title').innerText());
+    assert.equal(await popup.locator('[id^="preset-"], [id^="strength-"], #scene-toggle-btn, #wet-slider').count(), 0);
+    report.checks.autoIsolationVerified = true;
 
     // 5b. WebGPU (Experimental): benchmarks WebGPU vs WASM SIMD and auto-selects whichever is faster
     assert.equal(await popup.isDisabled('#backend-webgpu'), false);

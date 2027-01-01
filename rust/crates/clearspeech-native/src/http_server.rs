@@ -7,8 +7,6 @@ use crate::runtime::{
 };
 use crate::state::AppState;
 use crate::ui_html::render_control_page;
-use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
-use clearspeech_dsp::MusicStrength;
 use clearspeech_ort::OrtRuntime;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -708,131 +706,18 @@ fn handle_request(ctx: &ServerContext, req: &ParsedRequest, stream: &mut TcpStre
                     }
                 };
 
-                let new_guard = match obj
-                    .get("smartScenes")
-                    .or_else(|| obj.get("cleanSpeechGuard"))
-                {
-                    None => None,
-                    Some(Value::Bool(b)) => Some(*b),
-                    _ => {
-                        send_text(
-                            stream,
-                            400,
-                            "Bad Request",
-                            "smartScenes/cleanSpeechGuard must be boolean",
-                        );
-                        return;
-                    }
-                };
-
-                let new_wet = match obj.get("wetMix") {
-                    None => None,
-                    Some(val) => {
-                        let Some(f) = val.as_f64() else {
-                            send_text(stream, 400, "Bad Request", "wetMix must be finite number");
-                            return;
-                        };
-                        let f32_val = f as f32;
-                        if !f.is_finite()
-                            || !f32_val.is_finite()
-                            || !(0.0_f32..=1.0_f32).contains(&f32_val)
-                        {
-                            send_text(
-                                stream,
-                                400,
-                                "Bad Request",
-                                "wetMix must be finite in [0, 1]",
-                            );
-                            return;
-                        }
-                        Some(f32_val)
-                    }
-                };
-
-                let new_music_strength = match obj.get("musicStrength") {
-                    None => None,
-                    Some(Value::String(s)) => match s.as_str() {
-                        "off" => Some(MusicStrength::Off),
-                        "gentle" => Some(MusicStrength::Gentle),
-                        "balanced" => Some(MusicStrength::Balanced),
-                        "ultra" => Some(MusicStrength::Ultra),
-                        _ => {
-                            send_text(stream, 400, "Bad Request", "Invalid musicStrength");
-                            return;
-                        }
-                    },
-                    _ => {
-                        send_text(stream, 400, "Bad Request", "musicStrength must be a string");
-                        return;
-                    }
-                };
-
-                let new_sfx_mode = match obj.get("sfxMode") {
-                    None => None,
-                    Some(Value::String(s)) => match s.as_str() {
-                        "off" => Some(SfxProtectionMode::Off),
-                        "standard" => Some(SfxProtectionMode::Standard),
-                        "extended" => Some(SfxProtectionMode::Extended),
-                        _ => {
-                            send_text(stream, 400, "Bad Request", "Invalid sfxMode");
-                            return;
-                        }
-                    },
-                    _ => {
-                        send_text(stream, 400, "Bad Request", "sfxMode must be a string");
-                        return;
-                    }
-                };
-
-                let new_voice_clarity = match obj.get("voiceClarity") {
-                    None => None,
-                    Some(Value::Bool(b)) => Some(*b),
-                    _ => {
-                        send_text(stream, 400, "Bad Request", "voiceClarity must be boolean");
-                        return;
-                    }
-                };
-
-                let new_preset = match obj.get("preset") {
-                    None => None,
-                    Some(Value::String(s)) => match s.as_str() {
-                        "auto" | "cinema_sfx" | "strong" | "gentle" => Some(s.as_str()),
-                        _ => {
-                            send_text(stream, 400, "Bad Request", "Invalid preset");
-                            return;
-                        }
-                    },
-                    _ => {
-                        send_text(stream, 400, "Bad Request", "preset must be a string");
-                        return;
-                    }
-                };
+                // Reject obsolete controls before applying any part of a request.
+                if obj.keys().any(|key| !matches!(key.as_str(), "model" | "bypass")) {
+                    send_text(stream, 400, "Bad Request", "Unsupported control");
+                    return;
+                }
 
                 if let Ok(mut st) = ctx.state.lock() {
-                    if let Some(p) = new_preset {
-                        st.apply_preset(p);
-                    }
                     if let Some(m) = new_model {
                         st.model = m;
                     }
                     if let Some(b) = new_bypass {
                         st.bypass = b;
-                    }
-                    if let Some(g) = new_guard {
-                        st.smart_scenes = g;
-                        st.clean_speech_guard = g;
-                    }
-                    if let Some(w) = new_wet {
-                        st.wet_mix = w;
-                    }
-                    if let Some(ms) = new_music_strength {
-                        st.music_strength = ms;
-                    }
-                    if let Some(sm) = new_sfx_mode {
-                        st.sfx_mode = sm;
-                    }
-                    if let Some(vc) = new_voice_clarity {
-                        st.voice_clarity = vc;
                     }
                 }
                 send_json(stream, 200, "OK", &json!({ "ok": true }));
@@ -1425,7 +1310,7 @@ mod tests {
         assert!(head.contains("Content-Security-Policy:"));
 
         // Valid POST /api/control
-        let ctrl_body = r#"{"bypass":true,"wetMix":0.5,"model":"gtcrn","cleanSpeechGuard":false}"#;
+        let ctrl_body = r#"{"bypass":true,"model":"gtcrn"}"#;
         let req_ctrl = format!(
             "POST /api/control HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nX-ClearSpeech-Token: {tok}\r\nContent-Length: {}\r\n\r\n{ctrl_body}",
             ctrl_body.len()
@@ -1441,17 +1326,25 @@ mod tests {
         assert_eq!(code, 200);
         let parsed: Value = serde_json::from_str(&state_body).map_err(|e| e.to_string())?;
         assert_eq!(parsed["bypass"], true);
-        assert_eq!(parsed["wetMix"], 0.5);
+        assert_eq!(parsed["wetMix"], 1.0);
         assert_eq!(parsed["model"], "gtcrn");
-        assert_eq!(parsed["cleanSpeechGuard"], false);
-        assert_eq!(parsed["smartScenes"], false);
+        assert_eq!(parsed["cleanSpeechGuard"], true);
+        assert_eq!(parsed["smartScenes"], true);
+        assert_eq!(parsed["musicStrength"], "balanced");
+        assert_eq!(parsed["sfxMode"], "standard");
         assert_eq!(parsed["activeState"], "manual_bypass");
         assert!(parsed.get("activeStateAr").is_some());
         assert!(parsed.get("peakLimiterActive").is_some());
         assert!(parsed.get("dualMonoActive").is_some());
 
-        // Reject NaN / Inf / out-of-range wetMix, unknown model, malformed JSON
+        // Legacy controls must not re-enable a second isolation mode.
         for bad_json in [
+            r#"{"preset":"strong"}"#,
+            r#"{"smartScenes":false,"bypass":false}"#,
+            r#"{"musicStrength":"ultra"}"#,
+            r#"{"sfxMode":"off"}"#,
+            r#"{"voiceClarity":true}"#,
+            r#"{"wetMix":0.85}"#,
             r#"{"wetMix": 1e999}"#,
             r#"{"wetMix": "NaN"}"#,
             r#"{"wetMix": -0.1}"#,

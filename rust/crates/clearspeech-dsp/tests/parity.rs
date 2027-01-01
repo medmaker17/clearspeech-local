@@ -801,3 +801,199 @@ fn speech_safe_ducking_and_loud_speech_plus_music_scene() {
     }
     assert_eq!(pure_mus_scene.state(), AudioSceneState::MusicOnlySuppress);
 }
+
+#[test]
+fn spatial_guide_matches_typescript_complex_bins() {
+    let cases = parse_json(include_str!("fixtures/spatial_golden.json"));
+    let mut guide = clearspeech_dsp::spatial::SpatialGuide::default();
+    for case in cases.as_arr() {
+        let side = case.get("side").as_f64() as f32;
+        let pan = case.get("pan").as_f64() as f32;
+        let mut left = [0.0; FREQ_BINS_960 * 2];
+        let mut right = [0.0; FREQ_BINS_960 * 2];
+        left[10..12].copy_from_slice(&[1.0, -0.5]);
+        right[10..12].copy_from_slice(&[pan, -0.5 * pan]);
+        left[40..42].copy_from_slice(&[0.25, side]);
+        right[40..42].copy_from_slice(&[0.25 * pan, -side]);
+        guide.analyze(&left, &right);
+        assert!((guide.confidence() - case.get("confidence").as_f64()).abs() < 1e-12);
+
+        let mut power = [0.0; FREQ_BINS_960];
+        power[5] = case.get("low").as_f64();
+        power[20] = 0.5;
+        let mut wet = [0.0; FREQ_BINS_960 * 2];
+        wet[10..12].copy_from_slice(&[0.2, -0.1]);
+        wet[40..42].copy_from_slice(&[0.15, 0.05]);
+        guide.refine(&left, &mut wet, &power, &[0.2; FREQ_BINS_960], 0.85, 0.75);
+        let expected = case.get("wet").to_f32_vec();
+        assert_eq!([wet[10], wet[11], wet[40], wet[41]], expected.as_slice());
+    }
+}
+
+#[test]
+fn enhanced_auto_pause_and_stereo_matches_ts_golden_and_partitions() {
+    use clearspeech_dsp::auto_leveler::AutoLeveler;
+    use clearspeech_dsp::MusicStrength;
+
+    let g = load_golden();
+    let ea = g.get("enhancedAuto");
+    let total = ea.get("total").as_f64() as usize;
+    let stride = ea.get("stride").as_f64() as usize;
+    let ref_l = ea.get("sampledL").to_f32_vec();
+    let ref_r = ea.get("sampledR").to_f32_vec();
+    let sr = 48_000_u32;
+
+    let mut dry_l = vec![0.0_f32; total];
+    let mut dry_r = vec![0.0_f32; total];
+    let mut wet_l = vec![0.0_f32; total];
+    let mut wet_r = vec![0.0_f32; total];
+    for i in 0..total {
+        let t = i as f64 / sr as f64;
+        if t < 0.10 {
+            continue;
+        }
+        let m_mid = 0.16 * (2.0 * PI * 190.0 * t).sin() + 0.10 * (2.0 * PI * 330.0 * t).sin();
+        let m_side =
+            0.12 * (2.0 * PI * 277.0 * t + 0.7).sin() + 0.08 * (2.0 * PI * 415.0 * t).cos();
+        let m_l = m_mid + m_side;
+        let m_r = m_mid - m_side;
+        let sp = 0.12 * (2.0 * PI * 220.0 * t).sin() + 0.06 * (2.0 * PI * 520.0 * t).sin();
+        if t < 0.45 {
+            dry_l[i] = (sp + m_l) as f32;
+            dry_r[i] = (sp + m_r) as f32;
+            wet_l[i] = (sp + 0.12 * m_l) as f32;
+            wet_r[i] = (sp + 0.12 * m_r) as f32;
+        } else if t < 0.85 {
+            dry_l[i] = m_l as f32;
+            dry_r[i] = m_r as f32;
+            wet_l[i] = (0.015 * m_l) as f32;
+            wet_r[i] = (0.015 * m_r) as f32;
+        } else if t < 1.05 {
+            dry_l[i] = (0.35 * sp + m_l) as f32;
+            dry_r[i] = (0.35 * sp + m_r) as f32;
+            wet_l[i] = (0.35 * sp + 0.05 * m_l) as f32;
+            wet_r[i] = (0.35 * sp + 0.05 * m_r) as f32;
+        } else if t < 1.25 {
+            dry_l[i] = (sp + m_l) as f32;
+            dry_r[i] = (-sp + m_r) as f32;
+            wet_l[i] = (sp + 0.05 * m_l) as f32;
+            wet_r[i] = (-sp + 0.05 * m_r) as f32;
+        } else {
+            dry_l[i] = (sp + m_l) as f32;
+            dry_r[i] = m_r as f32;
+            wet_l[i] = (sp + 0.02 * m_l) as f32;
+            wet_r[i] = (0.02 * m_r) as f32;
+        }
+    }
+
+    let run_part = |block_size: usize| -> (Vec<f32>, Vec<f32>) {
+        let mut mx = DelayCompensatedMixer::new(0, 4096);
+        mx.set_sample_rate(sr);
+        let mut sc = AudioSceneEngine::new(sr);
+        sc.set_enabled(true);
+        mx.set_audio_scene(Some(sc));
+        mx.set_auto_leveler(Some(AutoLeveler::new(sr)));
+        mx.set_music_strength(MusicStrength::Balanced);
+        mx.set_wet_mix(1.0);
+        mx.set_enhanced_auto_dsp(true);
+        let mut out_l = vec![0.0_f32; total];
+        let mut out_r = vec![0.0_f32; total];
+        let mut pos = 0;
+        while pos < total {
+            let end = (pos + block_size).min(total);
+            mx.process_block(
+                &dry_l[pos..end],
+                &dry_r[pos..end],
+                Some((&wet_l[pos..end], &wet_r[pos..end])),
+                &mut out_l[pos..end],
+                &mut out_r[pos..end],
+                None,
+            );
+            pos = end;
+        }
+        (out_l, out_r)
+    };
+
+    let (o480_l, o480_r) = run_part(480);
+    let (o128_l, o128_r) = run_part(128);
+    assert!(max_abs_diff_f32(&o480_l, &o128_l) <= 1e-6);
+    assert!(max_abs_diff_f32(&o480_r, &o128_r) <= 1e-6);
+
+    let sampled_l: Vec<f32> = (0..total).step_by(stride).map(|i| o480_l[i]).collect();
+    let sampled_r: Vec<f32> = (0..total).step_by(stride).map(|i| o480_r[i]).collect();
+    let diff_l = max_abs_diff_f32(&sampled_l, &ref_l);
+    let diff_r = max_abs_diff_f32(&sampled_r, &ref_r);
+    assert!(
+        diff_l <= 2e-5 && diff_r <= 2e-5,
+        "enhancedAuto Rust/TS golden diff_l={diff_l:.3e} diff_r={diff_r:.3e}"
+    );
+}
+
+#[test]
+fn enhanced_auto_positive_veto_leveler_hold_and_legacy_invariants() {
+    use clearspeech_dsp::auto_leveler::AutoLeveler;
+    use clearspeech_dsp::MusicStrength;
+
+    let sr = 48_000_u32;
+    let hop = 480_usize;
+
+    // 1. Legacy invariance: enhanced_auto_dsp=false, Ultra, and standalone CleanSpeechGuard
+    let run_mixer = |enhanced: bool, strength: MusicStrength, guard_only: bool| -> Vec<f32> {
+        let mut mx = DelayCompensatedMixer::new(0, 4096);
+        mx.set_sample_rate(sr);
+        if guard_only {
+            mx.set_clean_speech_guard(Some(CleanSpeechGuard::new(sr)));
+        } else {
+            let mut sc = AudioSceneEngine::new(sr);
+            sc.set_enabled(true);
+            mx.set_audio_scene(Some(sc));
+        }
+        mx.set_auto_leveler(Some(AutoLeveler::new(sr)));
+        mx.set_music_strength(strength);
+        mx.set_enhanced_auto_dsp(enhanced);
+        let mut out = vec![0.0_f32; hop * 20];
+        let mut d_l = [0.0_f32; 480];
+        let mut d_r = [0.0_f32; 480];
+        let mut w_l = [0.0_f32; 480];
+        let mut w_r = [0.0_f32; 480];
+        let mut o_l = [0.0_f32; 480];
+        let mut o_r = [0.0_f32; 480];
+        for h in 0..20 {
+            for i in 0..hop {
+                let t = (h * hop + i) as f64 / sr as f64;
+                d_l[i] = (0.25 * (2.0 * PI * 220.0 * t).sin()) as f32;
+                d_r[i] = (0.25 * (2.0 * PI * 220.0 * t + 0.5).sin()) as f32;
+                w_l[i] = (0.004 * (2.0 * PI * 220.0 * t).sin()) as f32;
+                w_r[i] = w_l[i];
+            }
+            mx.process_block(&d_l, &d_r, Some((&w_l, &w_r)), &mut o_l, &mut o_r, None);
+            out[h * hop..(h + 1) * hop].copy_from_slice(&o_l);
+        }
+        out
+    };
+
+    assert_eq!(
+        run_mixer(true, MusicStrength::Ultra, false),
+        run_mixer(false, MusicStrength::Ultra, false)
+    );
+    assert_eq!(
+        run_mixer(true, MusicStrength::Balanced, true),
+        run_mixer(false, MusicStrength::Balanced, true)
+    );
+
+    // 2. Explicit leveler hold pins target_gain and discards partial sums while g_eff==0 keeps exact dry
+    let mut lv = AutoLeveler::new(sr);
+    for _ in 0..sr {
+        let _ = lv.process_sample_with_mode(0.04, 0.04, 1.0, true, false);
+    }
+    let g_before = lv.current_gain();
+    assert!(g_before > 1.05);
+    for _ in 0..(sr / 2) {
+        let _ = lv.process_sample_with_mode(0.001, 0.001, 1.0, true, true);
+    }
+    assert!((lv.current_gain() - g_before).abs() < 1e-12);
+    let (dl, dr, lim) = lv.process_sample_with_mode(0.12345_f32, -0.54321_f32, 0.0, false, true);
+    assert_eq!(dl, 0.12345_f32);
+    assert_eq!(dr, -0.54321_f32);
+    assert!(!lim);
+}

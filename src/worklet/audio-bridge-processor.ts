@@ -1,8 +1,7 @@
-import type { MusicStrength } from '../dsp/audio-options';
+import { AUTO_AUDIO } from '../dsp/audio-options';
 import { AudioSceneEngine } from '../dsp/audio-scene';
 import { AutoLeveler } from '../dsp/auto-leveler';
 import { DelayCompensatedMixer, type BlockAudioMetrics } from '../dsp/delay-mix';
-import type { SfxProtectionMode } from '../dsp/sfx-arbiter';
 
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
@@ -119,20 +118,18 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
       algorithmicDelaySamples?: number;
       bypass?: boolean;
       wetMix?: number;
-      smartScenes?: boolean;
-      musicStrength?: MusicStrength;
-      sfxMode?: SfxProtectionMode;
-      voiceClarity?: boolean;
+      enhancedAutoDsp?: boolean;
     };
-    this.audioScene.setEnabled(po.smartScenes ?? true);
-    this.audioScene.setSfxMode(po.sfxMode ?? 'standard');
-    this.mixer.setMusicStrength(po.musicStrength ?? 'balanced');
-    this.mixer.setVoiceClarity(po.voiceClarity ?? false);
+    this.audioScene.setEnabled(AUTO_AUDIO.smartScenes);
+    this.audioScene.setSfxMode(AUTO_AUDIO.sfxMode);
+    this.mixer.setMusicStrength(AUTO_AUDIO.musicStrength);
+    this.mixer.setVoiceClarity(AUTO_AUDIO.voiceClarity);
     this.configure(
       po.hopSize ?? 128,
       po.algorithmicDelaySamples ?? 128,
       po.bypass ?? false,
-      po.wetMix ?? 1.0
+      po.wetMix ?? AUTO_AUDIO.wetMix,
+      po.enhancedAutoDsp === true
     );
 
     this.port.onmessage = (ev: MessageEvent) => {
@@ -142,50 +139,27 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
         this.attachWorkerPort(msg.port as MessagePort);
       } else if (msg.type === 'SET_BYPASS') {
         this.mixer.setBypass(Boolean(msg.bypass));
-      } else if (msg.type === 'SET_WET_MIX') {
-        this.mixer.setWetMix(Number(msg.wetMix));
-      } else if (msg.type === 'SET_SMART_SCENES') {
-        this.audioScene.setEnabled(Boolean(msg.enabled));
-      } else if (msg.type === 'SET_AUDIO_OPTIONS') {
-        if (
-          msg.musicStrength === 'off' ||
-          msg.musicStrength === 'gentle' ||
-          msg.musicStrength === 'balanced' ||
-          msg.musicStrength === 'ultra'
-        ) {
-          this.mixer.setMusicStrength(msg.musicStrength);
-        }
-        if (
-          msg.sfxMode === 'off' ||
-          msg.sfxMode === 'standard' ||
-          msg.sfxMode === 'extended'
-        ) {
-          this.audioScene.setSfxMode(msg.sfxMode);
-        }
-        if (typeof msg.voiceClarity === 'boolean') {
-          this.mixer.setVoiceClarity(msg.voiceClarity);
-        }
       } else if (msg.type === 'CONFIGURE') {
-        if (typeof msg.smartScenes === 'boolean') {
-          this.audioScene.setEnabled(msg.smartScenes);
-        }
-        if (msg.musicStrength) {
-          this.mixer.setMusicStrength(msg.musicStrength as MusicStrength);
-        }
-        if (msg.sfxMode) {
-          this.audioScene.setSfxMode(msg.sfxMode as SfxProtectionMode);
-        }
-        if (typeof msg.voiceClarity === 'boolean') {
-          this.mixer.setVoiceClarity(msg.voiceClarity);
-        }
-        this.configure(msg.hopSize, msg.algorithmicDelaySamples, msg.bypass, msg.wetMix);
+        this.configure(
+          msg.hopSize,
+          msg.algorithmicDelaySamples,
+          msg.bypass,
+          msg.wetMix ?? AUTO_AUDIO.wetMix,
+          msg.enhancedAutoDsp === true
+        );
       } else if (msg.type === 'RESET') {
         this.resetQueues();
       }
     };
   }
 
-  private configure(hopSize: number, algorithmicDelaySamples: number, bypass: boolean, wetMix: number): void {
+  private configure(
+    hopSize: number,
+    algorithmicDelaySamples: number,
+    bypass: boolean,
+    wetMix: number,
+    enhancedAutoDsp = false
+  ): void {
     this.hopSize = hopSize;
     this.algorithmicDelaySamples = algorithmicDelaySamples;
     // Time-based jitter buffer: >=30 ms for small hops (<=256), 4 hops (40 ms) for 480, 3 hops for 512, 2 hops for >512
@@ -201,6 +175,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
     this.inAccumR = new Float32Array(hopSize);
     this.mixer.setBypass(bypass);
     this.mixer.setWetMix(wetMix);
+    this.mixer.setEnhancedAutoDsp(enhancedAutoDsp);
     this.resetQueues();
   }
 
@@ -240,6 +215,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
         this.wetQueue.clear();
         this.wetHeadSample = null;
         this.mixer.setUnderrunFade(true);
+        this.mixer.resetEnhancedState();
         return;
       }
       if (msg.type !== 'HOP_OUT') return;
@@ -252,6 +228,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
         const targetSamples = this.targetQueueHops * this.hopSize;
         const excess = Math.max(0, this.wetQueue.length - targetSamples);
         this.wetQueue.drop(excess);
+        this.mixer.resetEnhancedState();
         if (this.wetHeadSample !== null) {
           this.wetHeadSample += excess;
           const queueAndHopDelay = Math.max(this.hopSize, this.inputSampleCursor - this.wetHeadSample);
@@ -334,6 +311,7 @@ class AudioBridgeProcessor extends AudioWorkletProcessor {
         this.warmedUp = false;
         this.delayCalibrated = false;
         this.mixer.setUnderrunFade(true);
+        this.mixer.resetEnhancedState();
         if (this.wetQueue.length === 0) {
           this.wetHeadSample = null;
         }

@@ -16,11 +16,7 @@ import {
   type AudioSceneStateId,
   type SceneTelemetry,
 } from '../dsp/audio-scene';
-import {
-  resolveActivePreset,
-  type ExtensionState,
-  type SmartPresetId,
-} from '../background/lifecycle';
+import type { ExtensionState } from '../background/lifecycle';
 import {
   checkForUpdates,
   dismissUpdate,
@@ -333,78 +329,11 @@ function render(): void {
   // Advanced Settings Summary
   setBidiText(el('advanced-summary-text'), t.advancedSettings);
 
-  setBidiText(el('presets-heading'), t.presetsHeading);
-  const pAuto = el<HTMLButtonElement>('preset-auto');
-  const pCinema = el<HTMLButtonElement>('preset-cinema');
-  const pStrong = el<HTMLButtonElement>('preset-strong');
-  const pGentle = el<HTMLButtonElement>('preset-gentle');
-  setBidiText(pAuto, t.presetAuto);
-  setBidiText(pCinema, t.presetCinema);
-  setBidiText(pStrong, t.presetStrong);
-  setBidiText(pGentle, t.presetGentle);
-  const activePreset = resolveActivePreset(s);
-  pAuto.classList.toggle('active', activePreset === 'auto');
-  pCinema.classList.toggle('active', activePreset === 'cinema_sfx');
-  pStrong.classList.toggle('active', activePreset === 'strong');
-  pGentle.classList.toggle('active', activePreset === 'gentle');
-  const presetDescText =
-    activePreset === 'auto'
-      ? t.presetDescAuto
-      : activePreset === 'strong'
-        ? t.presetDescStrong
-        : activePreset === 'cinema_sfx'
-          ? t.presetDescCinema
-          : activePreset === 'gentle'
-            ? t.presetDescGentle
-            : t.presetDescCustom;
-  setBidiText(el('preset-desc'), presetDescText);
-
-  setBidiText(el('strength-heading'), t.musicStrengthHeading);
-  const strengthCur = s.musicStrength ?? 'balanced';
-  for (const [btnId, val, label] of [
-    ['strength-gentle', 'gentle', t.strengthGentle],
-    ['strength-balanced', 'balanced', t.strengthBalanced],
-    ['strength-ultra', 'ultra', t.strengthUltra],
-  ] as const) {
-    const btn = el<HTMLButtonElement>(btnId);
-    setBidiText(btn, label);
-    btn.classList.toggle('active', strengthCur === val);
-  }
-
-  setBidiText(el('sfx-mode-heading'), t.sfxModeHeading);
-  const sfxCur = s.sfxMode ?? 'standard';
-  for (const [btnId, val, label] of [
-    ['sfx-off', 'off', t.sfxOff],
-    ['sfx-standard', 'standard', t.sfxStandard],
-    ['sfx-extended', 'extended', t.sfxExtended],
-  ] as const) {
-    const btn = el<HTMLButtonElement>(btnId);
-    setBidiText(btn, label);
-    btn.classList.toggle('active', sfxCur === val);
-  }
-
-  const vcBtn = el<HTMLButtonElement>('voice-clarity-btn');
-  const vcOn = Boolean(s.voiceClarity);
-  vcBtn.classList.toggle('active', vcOn);
-  vcBtn.setAttribute('aria-pressed', String(vcOn));
-  setBidiText(el('voice-clarity-label'), t.voiceClarityLabel);
-  setBidiText(el('voice-clarity-hint'), t.voiceClarityHint);
-
-  setBidiText(el('mix-label'), t.mixLabel);
-  setBidiText(el('mix-orig'), t.originalPct);
-  setBidiText(el('mix-proc'), t.processedPct);
-  const pct = Math.round(s.wetMix * 100);
-  el<HTMLInputElement>('wet-slider').value = String(pct);
-  el('mix-readout').textContent = `${pct}%`;
+  setBidiText(el('auto-title'), t.autoTitle);
+  setBidiText(el('auto-description'), t.autoDescription);
 
   // Live Smart Scene Card
   setBidiText(el('scene-heading'), t.sceneHeading);
-  const smartBtn = el<HTMLButtonElement>('scene-toggle-btn');
-  const smartOn = s.smartScenes !== false;
-  smartBtn.classList.toggle('active', smartOn);
-  smartBtn.setAttribute('aria-pressed', String(smartOn));
-  setBidiText(el('smart-scenes-label'), t.smartScenesLabel);
-
   const sceneLabels: Record<string, string> =
     s.language === 'ar'
       ? { ...SCENE_LABELS_AR, ...EXTRA_SCENE_LABELS_AR }
@@ -461,7 +390,7 @@ function render(): void {
         : `Wet: ${Math.round(sc.wetGain * 100)}% — Clean ctx: ${Math.round(sc.cleanContext * 100)}% — Repair: ${Math.round(sc.repair * 100)}%`
     );
   } else {
-    setBidiText(sceneMeta, smartOn ? t.sceneIdleNote : t.sceneDisabledNote);
+    setBidiText(sceneMeta, t.sceneIdleNote);
   }
 
   const chipLim = el('chip-limiter');
@@ -852,65 +781,6 @@ async function init(): Promise<void> {
     const host = extractHost(currentTab?.url);
     if (!host) return;
     const r = await sendBg({ type: 'FORGET_SITE', hostname: host });
-    if (r.state) currentState = r.state;
-    render();
-  });
-
-  for (const [btnId, preset] of [
-    ['preset-auto', 'auto'],
-    ['preset-cinema', 'cinema_sfx'],
-    ['preset-strong', 'strong'],
-    ['preset-gentle', 'gentle'],
-  ] as [string, SmartPresetId][]) {
-    el(btnId).addEventListener('click', async () => {
-      const r = await sendBg({ type: 'SET_PRESET', preset });
-      if (r.state) currentState = r.state;
-      render();
-    });
-  }
-
-  for (const [btnId, strength] of [
-    ['strength-gentle', 'gentle'],
-    ['strength-balanced', 'balanced'],
-    ['strength-ultra', 'ultra'],
-  ] as const) {
-    el(btnId).addEventListener('click', async () => {
-      const r = await sendBg({ type: 'SET_MUSIC_STRENGTH', musicStrength: strength });
-      if (r.state) currentState = r.state;
-      render();
-    });
-  }
-
-  for (const [btnId, mode] of [
-    ['sfx-off', 'off'],
-    ['sfx-standard', 'standard'],
-    ['sfx-extended', 'extended'],
-  ] as const) {
-    el(btnId).addEventListener('click', async () => {
-      const r = await sendBg({ type: 'SET_SFX_MODE', sfxMode: mode });
-      if (r.state) currentState = r.state;
-      render();
-    });
-  }
-
-  el('voice-clarity-btn').addEventListener('click', async () => {
-    if (!currentState) return;
-    const r = await sendBg({ type: 'SET_VOICE_CLARITY', enabled: !currentState.voiceClarity });
-    if (r.state) currentState = r.state;
-    render();
-  });
-
-  el('scene-toggle-btn').addEventListener('click', async () => {
-    if (!currentState) return;
-    const cur = currentState.smartScenes !== false;
-    const r = await sendBg({ type: 'SET_SMART_SCENES', enabled: !cur });
-    if (r.state) currentState = r.state;
-    render();
-  });
-
-  el<HTMLInputElement>('wet-slider').addEventListener('input', async (ev) => {
-    const val = Number((ev.target as HTMLInputElement).value) / 100;
-    const r = await sendBg({ type: 'SET_WET_MIX', wetMix: val });
     if (r.state) currentState = r.state;
     render();
   });

@@ -25,9 +25,6 @@ export interface LocaleMessages {
   capturingOtherTab: string;
   bypassLabel: string;
   bypassHint: string;
-  mixLabel: string;
-  originalPct: string;
-  processedPct: string;
   engineHeading: string;
   bundledGroupLabel: string;
   optionalGroupLabel: string;
@@ -76,11 +73,8 @@ export interface LocaleMessages {
   errCspBlocked: string;
   stopCrossOrigin: string;
   sceneHeading: string;
-  smartScenesLabel: string;
-  smartScenesHint: string;
   sceneHistoryHeading: string;
   sceneIdleNote: string;
-  sceneDisabledNote: string;
   chipLimiterQuiet: string;
   chipLimiterActive: string;
   chipChannelMono: string;
@@ -102,16 +96,8 @@ export interface LocaleMessages {
   profileSfxRich: string;
   profileMusicHeavy: string;
   profileBalanced: string;
-  presetsHeading: string;
-  presetAuto: string;
-  presetCinema: string;
-  presetStrong: string;
-  presetGentle: string;
-  presetDescAuto: string;
-  presetDescStrong: string;
-  presetDescCinema: string;
-  presetDescGentle: string;
-  presetDescCustom: string;
+  autoTitle: string;
+  autoDescription: string;
   updateAvailablePrefix: string;
   updateCurrentPrefix: string;
   updateDownloadBtn: string;
@@ -120,16 +106,6 @@ export interface LocaleMessages {
   updateChecking: string;
   updateUpToDate: string;
   updateOffline: string;
-  musicStrengthHeading: string;
-  strengthGentle: string;
-  strengthBalanced: string;
-  strengthUltra: string;
-  sfxModeHeading: string;
-  sfxOff: string;
-  sfxStandard: string;
-  sfxExtended: string;
-  voiceClarityLabel: string;
-  voiceClarityHint: string;
   longSfxBadge: string;
   engines: Record<ModelId, EngineText>;
 }
@@ -152,9 +128,6 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     capturingOtherTab: 'يعمل حالياً على تبويب آخر:',
     bypassLabel: 'تجاوز فوري للصوت الأصلي',
     bypassHint: 'يحافظ التجاوز على نفس تأخير التعويض لمنع أي قفزة أو طقطقة أثناء المقارنة.',
-    mixLabel: 'مزج الأصلي / المعالَج',
-    originalPct: 'أصلي',
-    processedPct: 'معالَج',
     engineHeading: 'اختيار المحرك العصبي',
     bundledGroupLabel: 'المحرك الأساسي الموصى به',
     optionalGroupLabel: 'فاصل موسيقي غير تجاري (CC BY-NC-SA 4.0)',
@@ -211,11 +184,8 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     errCspBlocked: 'منعت سياسة أمان الصفحة (CSP) تشغيل مسار الصوت المعزول على هذا الموقع.',
     stopCrossOrigin: 'توقف الالتقاط تلقائياً بعد الانتقال إلى موقع مختلف.',
     sceneHeading: 'الحالة الذكية الحية (18 حالة)',
-    smartScenesLabel: 'الحالات الذكية التلقائية',
-    smartScenesHint: 'يعبر الكلام والغناء النظيف تلقائياً وتعود الحماية فوراً عند رجوع الموسيقى.',
     sceneHistoryHeading: 'آخر التحولات:',
     sceneIdleNote: 'جاهز للتحليل التلقائي للمشهد الصوتي عند بدء التشغيل',
-    sceneDisabledNote: 'الوضع الذكي متوقف — العزل الثابت يعمل باستمرار',
     chipLimiterQuiet: 'حماية التشويش: هادئ',
     chipLimiterActive: 'حماية التشويش: نشط',
     chipChannelMono: 'القنوات: مونو موفّر',
@@ -237,16 +207,8 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     profileSfxRich: 'غني بالمؤثرات',
     profileMusicHeavy: 'موسيقى كثيفة',
     profileBalanced: 'متوازن',
-    presetsHeading: 'وضع العزل',
-    presetAuto: 'تلقائي',
-    presetCinema: 'حماية المؤثرات',
-    presetStrong: 'نزع موسيقى 100%',
-    presetGentle: 'لطيف',
-    presetDescAuto: 'توازن ذكي: يعزل الموسيقى تلقائياً، يحمي المؤثرات اللحظية، ويمرّر الحوار الصافي.',
-    presetDescStrong: 'أقصى نزع للموسيقى حتى لو ضحّى ببعض المؤثرات الصوتية، مع تعزيز وضوح الكلام.',
-    presetDescCinema: 'يحمي المؤثرات القصيرة والطويلة (مطر، رياح، انفجارات، تصفيق) مع عزل الموسيقى.',
-    presetDescGentle: 'عزل خفيف يحافظ على أكبر قدر من طبيعية الصوت والمشهد المحيط.',
-    presetDescCustom: 'وضع مخصّص وفق إعداداتك اليدوية في الإعدادات المتقدمة.',
+    autoTitle: 'عزل تلقائي',
+    autoDescription: 'يتكيّف العزل مع المشهد لتخفيف الموسيقى والحفاظ على الحوار والمؤثرات.',
     updateAvailablePrefix: 'يتوفر تحديث جديد',
     updateCurrentPrefix: 'نسختك',
     updateDownloadBtn: 'قبول وتحديث ↗',
@@ -255,16 +217,6 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     updateChecking: 'جارٍ التحقق…',
     updateUpToDate: 'أنت على أحدث إصدار',
     updateOffline: 'تعذّر الاتصال بـ GitHub',
-    musicStrengthHeading: 'قوة عزل الموسيقى',
-    strengthGentle: 'لطيف',
-    strengthBalanced: 'متوازن',
-    strengthUltra: 'أقصى عزل',
-    sfxModeHeading: 'حماية المؤثرات الطويلة',
-    sfxOff: 'إيقاف',
-    sfxStandard: 'قياسي',
-    sfxExtended: 'ممتد ∞',
-    voiceClarityLabel: 'وضوح الصوت (+2 dB @ 2.8 kHz)',
-    voiceClarityHint: 'يبرز وضوح الحوار ويحذف الهمهمة تحت 75 Hz بدون تشويش.',
     longSfxBadge: 'مؤثر ممتد محمي',
     engines: {
       stemgen_rt: {
@@ -321,9 +273,6 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     capturingOtherTab: 'Currently active on another tab:',
     bypassLabel: 'Instant Bypass (Original Audio)',
     bypassHint: 'Bypass preserves the exact delay-compensation line for glitch-free A/B comparison.',
-    mixLabel: 'Original / Processed Mix',
-    originalPct: 'Original',
-    processedPct: 'Processed',
     engineHeading: 'Neural Engine',
     bundledGroupLabel: 'Primary Recommended Engine',
     optionalGroupLabel: 'Non-Commercial Separator (CC BY-NC-SA 4.0)',
@@ -380,11 +329,8 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     errCspBlocked: 'Page Content Security Policy (CSP) blocked isolated audio processing on this site.',
     stopCrossOrigin: 'Capture stopped automatically after navigating to a different site.',
     sceneHeading: 'Live Smart Scene (18 States)',
-    smartScenesLabel: 'Auto Smart Scene Modes',
-    smartScenesHint: 'Clean speech & acapella singing pass untouched and music suppression snaps back instantly.',
     sceneHistoryHeading: 'Recent transitions:',
     sceneIdleNote: 'Ready for automatic audio scene detection when capture starts',
-    sceneDisabledNote: 'Smart scenes paused — constant neural separation active',
     chipLimiterQuiet: 'Peak Limiter: Quiet',
     chipLimiterActive: 'Peak Limiter: Active',
     chipChannelMono: 'Channels: Dual-Mono Saver',
@@ -406,16 +352,8 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     profileSfxRich: 'SFX-Rich',
     profileMusicHeavy: 'Music-Heavy',
     profileBalanced: 'Balanced',
-    presetsHeading: 'Isolation Mode',
-    presetAuto: 'Auto',
-    presetCinema: 'SFX Protection',
-    presetStrong: '100% Music Off',
-    presetGentle: 'Gentle',
-    presetDescAuto: 'Smart balance: isolates music automatically, keeps sharp SFX, passes clean speech.',
-    presetDescStrong: 'Maximum music removal (may sacrifice some SFX) with +2 dB dialogue clarity boost.',
-    presetDescCinema: 'Protects short & long ambient SFX (rain, wind, explosions, claps) while cutting music.',
-    presetDescGentle: 'Light reduction keeping maximum vocal and ambient naturalness.',
-    presetDescCustom: 'Custom configuration from your manual advanced controls.',
+    autoTitle: 'Automatic isolation',
+    autoDescription: 'Adapts to each scene to reduce music while preserving dialogue and sound effects.',
     updateAvailablePrefix: 'Update available:',
     updateCurrentPrefix: 'current',
     updateDownloadBtn: 'Accept & Update ↗',
@@ -424,16 +362,6 @@ export const MESSAGES: Record<Lang, LocaleMessages> = {
     updateChecking: 'Checking…',
     updateUpToDate: 'Up to date',
     updateOffline: 'Offline — could not check',
-    musicStrengthHeading: 'Music Removal Strength',
-    strengthGentle: 'Gentle',
-    strengthBalanced: 'Balanced',
-    strengthUltra: 'Ultra',
-    sfxModeHeading: 'Long-SFX Protection',
-    sfxOff: 'Off',
-    sfxStandard: 'Standard',
-    sfxExtended: 'Extended ∞',
-    voiceClarityLabel: 'Voice Clarity (+2 dB @ 2.8 kHz)',
-    voiceClarityHint: 'Boosts dialogue presence and removes sub-75 Hz music rumble.',
     longSfxBadge: 'Long SFX Protected',
     engines: {
       stemgen_rt: {

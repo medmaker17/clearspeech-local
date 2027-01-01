@@ -2,9 +2,15 @@
 
 إضافة متصفح مفتوحة المصدر لسطح المكتب (**Chrome** و**Edge** و**Brave** — **Manifest V3**) وتطبيق سطح مكتب أصلي بـ **Rust**، تعمل **محلياً 100% على جهازك** لإزالة موسيقى الخلفية من صوت الفيديو مع **حماية الكلام والمؤثرات الصوتية** عبر محركين متعاونين تلقائياً.
 
-> **ما الجديد في `v0.3.1`:**
+> **ما الجديد في `v0.3.2`:**
+> - **عزل تلقائي واحد (`Auto`) بدون أزرار أوضاع معقّدة:** يعمل التطبيق والإضافة بوضع عزل تلقائي واحد يتكيّف مع الكلام والموسيقى والمؤثرات (وتُتجاهل تفضيلات أوضاع العزل القديمة تلقائياً عند الترقية، مع الإبقاء على زر التجاوز للمقارنة).
+> - **تقليل بقايا الموسيقى بين الكلمات وحول الصوت المتمركز (`DPDFNet-2 HR` و`DPDFNet-8 HR`):**
+>   - **تحكّم محسّن في التوقفات (`Pause Gate` + تثبيت `AutoLeveler`):** تخميد ستيريو إضافي **`+11.70` إلى `+11.91 dB`** في الفجوات المضبوطة مقارنةً بـ `v0.3.1` بدون زيادة في تقلّب الصوت (`pumping p95` ثابت `0.00 dB` فرق) مع فتح سريع (`2 ms`) لحماية الكلمات الهادئة.
+>   - **تضييق تسرّب الستيريو الجانبي للصوت المتمركز (`Wet Side Projection`):** تقليل نسبة الطاقة الجانبية إلى الوسطى (`Side/Mid`) بمقدار **`-2.53 dB`** على المزيج الحقيقي `-5 dB` (`-2.24 dB` مقارنةً بـ Auto قبل التعديل) و**`-3.19` إلى `-5.78 dB`** على موسيقى الستيريو الواسع الاصطناعية `-5 dB` مع تحسّن `SI-SDR` بمتوسط **`+0.46 dB`** (`+0.51` و`+0.41 dB`) والحفاظ على الأصوات الموزّعة يميناً/يساراً (`pan` و`two-voice`) بتطابق Rust/WASM أقل من `3.4e-6`.
+>   - *ملاحظة:* تحسينات `DPDFNet` المذكورة أعلاه تنطبق على إضافة المتصفح وتطبيق سطح المكتب الأصلي فقط؛ أما حزمة Android APK فتضم محركَي `FastEnhancer` و`GTCRN` فقط ولا تشمل هذه التحسينات.
+>
+> **ما كان جديداً في `v0.3.1`:**
 > - **إصلاح غبش وكتم الصوت مع الموسيقى العالية:** فلتر ما بعد عزل واعٍ بالكلام (`STFT Post-Filter`) يميّز نغمات الكلام والحروف الساكنة عن الـ `sub-bass` وموسيقى الخلفية، مع خفض آمن للكلام وضبط `AutoLeveler` (`[0.95, 1.50]`) — تحسين **`+0.70` إلى `+1.28 dB`** في `SI-SDR` و**`+1.81` إلى `+8.69 dB`** في وضوح المقاطع الهادئة بتطابق كامل بين Rust وTypeScript.
-> - **أزرار أوضاع العزل الأربعة مباشرةً في الشاشة الرئيسية:** `تلقائي` / `نزع موسيقى 100%` / `حماية المؤثرات` / `لطيف` مع وصف مباشر لكل وضع.
 > - **نظام إشعارات وتحديثات تلقائي وموثّق (`SHA-256`):**
 >   - **التطبيق الأصلي (Rust):** فحص تلقائي لـ GitHub Releases كل 12 ساعة + إشعار سطح مكتب + زر **«قبول وتحديث الآن»** ينزّل النسخة الرسمية ويتحقق من `SHA-256` ويعيد تشغيل التطبيق تلقائياً (AppImage / Windows).
 >   - **إضافة المتصفح:** شارة `↑` كهرمانية على أيقونة الإضافة + شريط **«قبول وتحديث ↗»** داخل النافذة بدون أي صلاحيات إضافية.
@@ -13,35 +19,35 @@
 > - **تطبيق سطح مكتب أصلي خفيف بالكامل بـ Rust (`iced` + `tiny-skia` + `Readex Pro`):** نافذة أصلية (~`26 MB` RAM) لـ Linux (`AppImage`) وWindows (`.exe`) تضم جميع ميزات الإضافة بالإضافة إلى **راسم موجة حي ثنائي المحرك**، و**مسجّل `WAV` نظيف حي**، و**توجيه التطبيقات الفردي على Linux**، و**سحب وإفلات `0 ms`**، و**قياس سرعة المحركات**، و**الوضع المصغّر (`Mini Mode`)**.
 > - **حماية المؤثرات الصوتية الطويلة (`SfxArbiter` v2.5):** الحفاظ على المؤثرات الممتدة (المطر، الرياح، أمواج البحر، النار، الحشود، الرعد `4.5s`) بأقل من `0.91 dB` فقدان في الاختبارات.
 > - **عزل موسيقى أقوى بدون خشخشة:** مرشح طيفي داخل STFT في `DPDFNet` وخفض ناعم لبقايا الموسيقى + مرشح `75 Hz` لهدير الموسيقى (`58.99 dB` في الوضع المتوازن و`68.96 dB` في `Ultra`).
-> - **4 أوضاع ذكية + تحكم دقيق + وضوح الصوت:** أوضاع `تلقائي` / `سينما ومؤثرات` / `عزل قوي` / `حماية قصوى`، ومستويات قوة العزل (`لطيف`/`متوازن`/`أقصى عزل`)، وخيار **وضوح الصوت** (`+2 dB @ 2.8 kHz`)، وزر تبديل الوضع داخل الفيديو واختصار `Alt+Shift+M`.
 
 > **توضيح مهم للحدود والتوقعات:**
 > - هذه الإضافة مخصّصة لتقليل موسيقى الخلفية تحت **الحوار والكلام المنطوق** في الفيديوهات، وليست أداة كاريوكي لإزالة غناء المغني.
-> - لا توجد نتيجة مثالية على كل المقاطع: قد يبقى أثر للموسيقى الكثيفة أو تتأثر بعض الترددات الكلامية حسب طبيعة المقطع والمحرك المختار.
+> - لا توجد نتيجة مثالية على كل المقاطع: قد يبقى أثر للموسيقى الكثيفة أو تتأثر بعض الترددات الكلامية حسب طبيعة المقطع والمحرك المختار، كما أن قياسات التقييم مبنية على مقاطع مرجعية قصيرة (12 ثانية) وتنويعات اصطناعية ولا تغني عن الاستماع على مقاطعك الفعلية.
+> - **حدود الاختبار على العتاد:** لم يُختبر التقاط صوت نظام **Windows** (`WASAPI`) على جهاز Windows فعلي، ولم تُختبر إضافات أو تطبيق **Android** على هاتف Android فعلي، ولم تُختبر حزم **Firefox** داخل محرك Gecko فعلي. كما أن تطبيق Android APK يضم `FastEnhancer` و`GTCRN` فقط (بدون `DPDFNet`).
 
 ---
 
 ## التثبيت السريع للمستخدم (Brave / Chrome / Edge) — بدون Node أو Python
 
-1. افتح صفحة الإصدارات: **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** وحمّل ملف **`clearspeech-local-v0.3.1.zip`** *(يضم جميع المحركات المتساهلة الـ 6 جاهزة فوراً بدون أي استيراد يدوي: `FastEnhancer-S/T/M`, `DPDFNet-2/8 HR`, `GTCRN`، مع نظام المحركين لحماية الكلام والمؤثرات الصوتية)*.
-   - *(اختياري للاستخدام غير التجاري فقط: حمّل **`clearspeech-local-all-models-nc-v0.3.1.zip`** إذا أردت **`StemgenRT`** مضمّناً مباشرةً؛ لاحظ أن أوزانه تخضع لترخيص `CC BY-NC-SA 4.0` غير تجاري).*
+1. افتح صفحة الإصدارات: **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** وحمّل ملف **`clearspeech-local-v0.3.2.zip`** *(يضم جميع المحركات المتساهلة الـ 6 جاهزة فوراً بدون أي استيراد يدوي: `FastEnhancer-S/T/M`, `DPDFNet-2/8 HR`, `GTCRN`، مع نظام المحركين لحماية الكلام والمؤثرات الصوتية)*.
+   - *(اختياري للاستخدام غير التجاري فقط: حمّل **`clearspeech-local-all-models-nc-v0.3.2.zip`** إذا أردت **`StemgenRT`** مضمّناً مباشرةً؛ لاحظ أن أوزانه تخضع لترخيص `CC BY-NC-SA 4.0` غير تجاري).*
 2. فكّ الضغط عن الملف (سينتج مجلد باسم `clearspeech-local`).
 3. افتح `brave://extensions` في **Brave** (أو `chrome://extensions` في Chrome، أو `edge://extensions` في Edge) ← فعّل **Developer mode** ← اضغط **Load unpacked** واختر مجلد `clearspeech-local`.
 4. افتح أي فيديو، اضغط أيقونة الإضافة في شريط الأدوات، ثم اضغط **«ابدأ على هذا التبويب»**.
 
 ### Firefox للكمبيوتر (MV3 — حزمة تطوير غير موقّعة أو توقيع Mozilla AMO الرسمي)
 
-1. حزمة **`clearspeech-local-firefox-desktop-v0.3.1-unsigned-dev.zip`** هي **حزمة تطوير غير موقّعة** للتجربة المؤقتة فقط عبر `about:debugging#/runtime/this-firefox` ← **Load Temporary Add-on** (اختيار `manifest.json` بعد فك الضغط)، **وليست** جاهزة للتثبيت الدائم في Firefox العادي.
+1. حزمة **`clearspeech-local-firefox-desktop-v0.3.2-unsigned-dev.zip`** هي **حزمة تطوير غير موقّعة** للتجربة المؤقتة فقط عبر `about:debugging#/runtime/this-firefox` ← **Load Temporary Add-on** (اختيار `manifest.json` بعد فك الضغط)، **وليست** جاهزة للتثبيت الدائم في Firefox العادي.
 2. لإنشاء `.xpi` موقّعاً رسمياً من Mozilla عبر `web-ext` والتحقق الصارم من توقيعه (`META-INF/mozilla.rsa`):
    ```bash
    WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... npm run sign:firefox
-   npm run verify:firefox -- release/clearspeech-local-firefox-desktop-v0.3.1-signed.xpi
+   npm run verify:firefox -- release/clearspeech-local-firefox-desktop-v0.3.2-signed.xpi
    ```
 3. *(تنبيه أمانة الاختبار: لم تتوفر بيانات اعتماد AMO لتوقيع `.xpi` رسمياً، كما لم يتوفر ثنائي Firefox على جهاز الاختبار لتشغيلها حياً داخل محرك Gecko).*
 
 > **ملاحظة حول النماذج والترخيص:**
-> - الحزمة الجاهزة (`clearspeech-local-v0.3.1.zip`) تضم **6 محركات عصبية متساهلة جاهزة فوراً** (`FastEnhancer-S/T/M` و`GTCRN` بترخيص `MIT`، و`DPDFNet-2 HR` و`DPDFNet-8 HR` بترخيص `Apache-2.0`) وتعمل محلياً بالكامل بدون إنترنت أو استيراد يدوي.
-> - المحرك السابع **`StemgenRT`** (`CC BY-NC-SA 4.0` غير تجاري) متاح اختيارياً عبر الاستيراد المحلي في `IndexedDB` أو عبر حزمة `clearspeech-local-all-models-nc-v0.3.1.zip`.
+> - الحزمة الجاهزة (`clearspeech-local-v0.3.2.zip`) تضم **6 محركات عصبية متساهلة جاهزة فوراً** (`FastEnhancer-S/T/M` و`GTCRN` بترخيص `MIT`، و`DPDFNet-2 HR` و`DPDFNet-8 HR` بترخيص `Apache-2.0`) وتعمل محلياً بالكامل بدون إنترنت أو استيراد يدوي.
+> - المحرك السابع **`StemgenRT`** (`CC BY-NC-SA 4.0` غير تجاري) متاح اختيارياً عبر الاستيراد المحلي في `IndexedDB` أو عبر حزمة `clearspeech-local-all-models-nc-v0.3.2.zip`.
 
 ---
 
@@ -63,7 +69,7 @@
 
 ### خطوات تثبيت إصدار الجوال (بدون Node أو Python)
 
-1. حمّل من **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** ملف **`clearspeech-local-mobile-chromium-v0.3.1.crx`** (لـ **Edge Canary** / **Lemur**)، أو **`.zip`** (للاستيراد المباشر في **Lemur**)، أو **`clearspeech-local-mobile-firefox-v0.3.1-unsigned-dev.zip`** (حزمة تطوير غير موقّعة لـ Firefox عبر `web-ext`).
+1. حمّل من **[GitHub Releases](https://github.com/medmaker17/clearspeech-local/releases/latest)** ملف **`clearspeech-local-mobile-chromium-v0.3.2.crx`** (لـ **Edge Canary** / **Lemur**)، أو **`.zip`** (للاستيراد المباشر في **Lemur**)، أو **`clearspeech-local-mobile-firefox-v0.3.2-unsigned-dev.zip`** (حزمة تطوير غير موقّعة لـ Firefox عبر `web-ext`).
 2. **على Edge Canary (Android):**
    - افتح `edge://flags` ← فعّل **Android extensions v3** ثم أعد التشغيل.
    - افتح **Settings** ← **About Microsoft Edge** ← اضغط رقم الإصدار **5 مرات** لتفعيل **Developer options**.
@@ -80,14 +86,14 @@
 
 | المنصة | الملف في GitHub Releases | طريقة التقاط الصوت | حالة الاختبار الفعلية |
 |---|---|---|---|
-| **Linux (x64)** | `ClearSpeech-Local-0.3.1-x86_64.AppImage` | Rust + `libpulse.so.0` (PipeWire / PulseAudio) + ORT 1.22.0 | **مختبَر:** واجهة سطح المكتب `iced` + `cargo test` + `verify_rust_parity.py` + تشغيل حي للنافذة (~`26 MB` RAM) |
-| **Windows (x64)** | `ClearSpeech-Local-0.3.1-windows-x64.exe` | Rust + WASAPI Loopback COM + حزمة ORT 1.22.0 مدمجة (صفر DLLs إضافية) | **بناء وفحص:** فحص `objdump` (صفر DLLs لـ MinGW) وتضمين ORT والنماذج؛ التقاط WASAPI الحقيقي على عتاد Windows لم يُختبر على هذا الجهاز |
-| **Android (ARM64)** | `ClearSpeech-Local-0.3.1-android.apk` | **معطّلة مؤقتاً** (`AudioPlaybackCapture` لا يكتم التطبيق المصدر) | **بناء وتوقيع فقط:** تم التوقيع بـ `apksigner` والتحقق من تضمين التراخيص؛ **لم يُختبر على هاتف Android حقيقي** وميزة التقاط صوت النظام معطّلة لمنع ازدواج الصوت |
+| **Linux (x64)** | `ClearSpeech-Local-0.3.2-x86_64.AppImage` | Rust + `libpulse.so.0` (PipeWire / PulseAudio) + ORT 1.22.0 | **مختبَر:** واجهة سطح المكتب `iced` + `cargo test` + `verify_rust_parity.py` + `eval_auto.py` على الحزمة النهائية |
+| **Windows (x64)** | `ClearSpeech-Local-0.3.2-windows-x64.exe` | Rust + WASAPI Loopback COM + حزمة ORT 1.22.0 مدمجة (صفر DLLs إضافية) | **بناء وفحص:** فحص `objdump` (صفر DLLs لـ MinGW) وتضمين ORT والنماذج؛ التقاط WASAPI الحقيقي على عتاد Windows لم يُختبر على هذا الجهاز |
+| **Android (ARM64)** | `ClearSpeech-Local-0.3.2-android.apk` | **معطّلة مؤقتاً** (`AudioPlaybackCapture` لا يكتم التطبيق المصدر) | **بناء وتوقيع فقط:** يضم `FastEnhancer` و`GTCRN` فقط (بدون `DPDFNet`)؛ تم التوقيع بـ `apksigner` والتحقق من تضمين التراخيص؛ **لم يُختبر على هاتف Android حقيقي** وميزة التقاط صوت النظام معطّلة لمنع ازدواج الصوت |
 
 ### تشغيل سريع (Linux / Windows)
-- **Linux:** `chmod +x ClearSpeech-Local-0.3.1-x86_64.AppImage && ./ClearSpeech-Local-0.3.1-x86_64.AppImage` (أو `--web-ui` / `--self-test` / `--licenses` / `--preclean`).
-- **Windows:** شغّل `ClearSpeech-Local-0.3.1-windows-x64.exe` (يُفضَّل **VB-Cable / Virtual Audio Cable** لتفادي الارتداد عند التوجيه، أو استخدم ميزة التنظيف `--preclean` / السحب والإفلات / `--licenses`).
-- **Android:** تم تعطيل ميزة إزالة موسيقى النظام مؤقتاً في `ClearSpeech-Local-0.3.1-android.apk` لأن واجهة `AudioPlaybackCapture` تنسخ الصوت دون كتم التطبيق الأصلي فيسمع المستخدم الصوتين معاً؛ لفيديوهات المتصفح على Android استخدم إضافة `Edge Canary` / `Lemur`.
+- **Linux:** `chmod +x ClearSpeech-Local-0.3.2-x86_64.AppImage && ./ClearSpeech-Local-0.3.2-x86_64.AppImage` (أو `--web-ui` / `--self-test` / `--licenses` / `--preclean`).
+- **Windows:** شغّل `ClearSpeech-Local-0.3.2-windows-x64.exe` (يُفضَّل **VB-Cable / Virtual Audio Cable** لتفادي الارتداد عند التوجيه، أو استخدم ميزة التنظيف `--preclean` / السحب والإفلات / `--licenses`).
+- **Android:** تم تعطيل ميزة إزالة موسيقى النظام مؤقتاً في `ClearSpeech-Local-0.3.2-android.apk` لأن واجهة `AudioPlaybackCapture` تنسخ الصوت دون كتم التطبيق الأصلي فيسمع المستخدم الصوتين معاً؛ لفيديوهات المتصفح على Android استخدم إضافة `Edge Canary` / `Lemur`.
 
 ---
 
@@ -148,6 +154,10 @@ npm run setup:local-nc
 ```bash
 BRAVE_PATH=/opt/brave-origin-bin/brave npm run test:e2e
 ```
+
+### التحقق من العزل التلقائي
+
+بعد تجهيز عينات الاختبار وبناء التطبيق الأصلي محلياً، يشغّل الأمر `npm run test:parity` محرك `DPDFNet-2 HR` على التسجيلات نفسها في Rust وTypeScript عبر WASM. يقارن عينات القناتين بحد أقصى للفرق المطلق قدره `2e-5`، ويفحص الحوار منفرداً ومع الموسيقى عند `+5` و`0` و`-5 dB`. تظل معاملات سطر الأوامر الخاصة بملفات WAV متاحة لقياسات الاختبار فقط ولا تغيّر العزل في واجهة التطبيق.
 
 ### التحميل في المتصفح (Load unpacked)
 - **Google Chrome:** افتح `chrome://extensions` ← فعّل **Developer mode** ← اضغط **Load unpacked** ← اختر مجلد `dist/` (أو `dist-local-nc/`).

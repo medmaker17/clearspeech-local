@@ -1,16 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DelayCompensatedMixer } from '../src/dsp/delay-mix';
 import { AudioSceneEngine } from '../src/dsp/audio-scene';
-import {
-  PRESET_CONFIGS,
-  cycleNextPreset,
-  resolveActivePreset,
-  type ExtensionState,
-} from '../src/background/lifecycle';
+import { createInitialState } from '../src/background/lifecycle';
 
 const SR = 48000;
 
-describe('Engine upgrades: DelayCompensatedMixer & Smart Presets', () => {
+describe('Engine upgrades: DelayCompensatedMixer & automatic isolation', () => {
   it('maintains bit-exact bypass even with ultra musicStrength and voiceClarity enabled', () => {
     const mixer = new DelayCompensatedMixer(480, 4096);
     mixer.setSampleRate(SR);
@@ -92,36 +87,15 @@ describe('Engine upgrades: DelayCompensatedMixer & Smart Presets', () => {
     expect(mixer.getMusicReductionDb()).toBeGreaterThan(10);
   });
 
-  it('resolves and cycles all 4 Smart Presets cleanly', () => {
-    const baseState = {
-      wetMix: 1.0,
+  it.each(['desktop', 'mobile'] as const)('starts %s with automatic isolation', (platform) => {
+    expect(createInitialState('dpdfnet_hr', platform)).toMatchObject({
+      activePreset: 'auto',
       smartScenes: true,
+      wetMix: 1,
       musicStrength: 'balanced',
       sfxMode: 'standard',
       voiceClarity: false,
-    } as ExtensionState;
-
-    expect(resolveActivePreset(baseState)).toBe('auto');
-    expect(cycleNextPreset('auto')).toBe('cinema_sfx');
-    expect(cycleNextPreset('cinema_sfx')).toBe('strong');
-    expect(cycleNextPreset('strong')).toBe('gentle');
-    expect(cycleNextPreset('gentle')).toBe('auto');
-
-    const cinema = { ...baseState, ...PRESET_CONFIGS.cinema_sfx };
-    expect(resolveActivePreset(cinema)).toBe('cinema_sfx');
-    expect(cinema.voiceClarity).toBe(true);
-    expect(cinema.wetMix).toBe(1.0);
-    expect(cinema.sfxMode).toBe('extended');
-
-    const strong = { ...baseState, ...PRESET_CONFIGS.strong };
-    expect(resolveActivePreset(strong)).toBe('strong');
-    expect(strong.smartScenes).toBe(false);
-    expect(strong.musicStrength).toBe('ultra');
-
-    const gentle = { ...baseState, ...PRESET_CONFIGS.gentle };
-    expect(resolveActivePreset(gentle)).toBe('gentle');
-    expect(gentle.wetMix).toBeCloseTo(0.85, 2);
-    expect(gentle.sfxMode).toBe('standard');
+    });
   });
 
   it('does not duck active soft speech and classifies loud speech+music accurately', () => {

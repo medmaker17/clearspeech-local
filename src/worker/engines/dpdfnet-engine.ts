@@ -2,6 +2,7 @@ import * as ort from 'onnxruntime-web';
 import { getMusicPostFilterParams, type MusicStrength } from '../../dsp/audio-options';
 import { createVorbisWindow, FFT_LEN_960, Fft960, FREQ_BINS_960 } from '../../dsp/fft960';
 import { extractDpdfNetMetaFromOnnx, type DpdfNetMeta } from '../../dsp/onnx-meta';
+import { SpatialGuide } from '../../dsp/spatial';
 import { DualMonoTracker } from '../../dsp/dual-mono';
 import type { EngineInitOptions, ExecutionBackend, HopResult, StreamingAudioEngine } from './types';
 
@@ -87,6 +88,7 @@ export class DpdfNetEngine implements StreamingAudioEngine {
   private initState = new Float32Array(0);
   private chL!: DpdfChannelState;
   private chR!: DpdfChannelState;
+  private readonly spatial = new SpatialGuide();
   private readonly dualMono = new DualMonoTracker(48000, 2.5);
   private readonly fft = new Fft960();
   private readonly win = createVorbisWindow(FFT_LEN_960);
@@ -189,6 +191,7 @@ export class DpdfNetEngine implements StreamingAudioEngine {
     this.chL?.reset(this.initState);
     this.chR?.reset(this.initState);
     this.dualMono.reset();
+    this.spatial.reset();
   }
 
   private async runChannel(ch: DpdfChannelState, hopIn: Float32Array, hopOut: Float32Array): Promise<void> {
@@ -386,7 +389,7 @@ export class DpdfNetEngine implements StreamingAudioEngine {
           }
         }
         const doLift = sp > 0.05 && frameGate > 0.15;
-        const liftAmt = doLift ? 0.15 * sp * frameGate : 0.0;
+        const liftAmt = doLift ? 0.15 * sp * frameGate * (1 + 0.25 * this.spatial.confidence) : 0.0;
         for (let k = 0; k < FREQ_BINS_960; k++) {
           const prev = k > 0 ? this.pfMask[k - 1] : this.pfMask[k];
           const cur = this.pfMask[k];
@@ -400,6 +403,7 @@ export class DpdfNetEngine implements StreamingAudioEngine {
           this.specFiltered[k * 2] *= smoothM;
           this.specFiltered[k * 2 + 1] *= smoothM;
         }
+        this.spatial.refine(this.specDel, this.specFiltered, this.pfPOut, this.pfGBin, sp, frameGate);
       }
       specForIrfft = this.specFiltered;
     }
@@ -430,6 +434,16 @@ export class DpdfNetEngine implements StreamingAudioEngine {
     }
 
     const t0 = performance.now();
+    // Both delayed spectra must be read before runChannel overwrites either slot.
+    if (runRight && this.musicStrength === 'balanced' &&
+        this.chL.framesProcessed >= SPEC_RING_LEN && this.chR.framesProcessed >= SPEC_RING_LEN) {
+      this.spatial.analyze(
+        this.chL.specRing, this.chR.specRing,
+        this.chL.specRingPos * SPEC_STRIDE, this.chR.specRingPos * SPEC_STRIDE
+      );
+    } else {
+      this.spatial.reset();
+    }
     await this.runChannel(this.chL, left, this.outL);
     if (runRight) {
       await this.runChannel(this.chR, right, this.outR);

@@ -36,8 +36,6 @@ pub struct AppState {
     pub music_reduction_db: f64,
     /// Output gain trim in dB (`[-6.0, +6.0]`).
     pub output_gain_db: f32,
-    /// Active Smart Preset identifier (`"auto"`, `"cinema_sfx"`, `"strong"`, `"gentle"`, `"custom"`).
-    pub active_preset: String,
     /// Active live WAV recorder handle (when recording).
     pub active_recorder: Option<Arc<LiveWavRecorder>>,
     /// True while live WAV recording is active.
@@ -118,7 +116,6 @@ impl AppState {
             voice_clarity: false,
             music_reduction_db: 0.0,
             output_gain_db: 0.0,
-            active_preset: "auto".to_string(),
             active_recorder: None,
             recording: false,
             recording_secs: 0.0,
@@ -159,53 +156,6 @@ impl AppState {
         self.last_in_rms = in_rms;
         self.last_out_rms = out_rms;
         self.total_hops = self.total_hops.saturating_add(1);
-    }
-
-    /// Applies one of the 4 Smart Presets (`"auto"`, `"cinema_sfx"`, `"strong"`, `"gentle"`).
-    pub fn apply_preset(&mut self, preset: &str) -> bool {
-        match preset {
-            "auto" => {
-                self.smart_scenes = true;
-                self.clean_speech_guard = true;
-                self.wet_mix = 1.0;
-                self.music_strength = MusicStrength::Balanced;
-                self.sfx_mode = SfxProtectionMode::Standard;
-                self.voice_clarity = false;
-                self.active_preset = "auto".to_string();
-                true
-            }
-            "cinema_sfx" => {
-                self.smart_scenes = true;
-                self.clean_speech_guard = true;
-                self.wet_mix = 1.0;
-                self.music_strength = MusicStrength::Balanced;
-                self.sfx_mode = SfxProtectionMode::Extended;
-                self.voice_clarity = true;
-                self.active_preset = "cinema_sfx".to_string();
-                true
-            }
-            "strong" => {
-                self.smart_scenes = false;
-                self.clean_speech_guard = false;
-                self.wet_mix = 1.0;
-                self.music_strength = MusicStrength::Ultra;
-                self.sfx_mode = SfxProtectionMode::Off;
-                self.voice_clarity = true;
-                self.active_preset = "strong".to_string();
-                true
-            }
-            "gentle" => {
-                self.smart_scenes = true;
-                self.clean_speech_guard = true;
-                self.wet_mix = 0.85;
-                self.music_strength = MusicStrength::Gentle;
-                self.sfx_mode = SfxProtectionMode::Standard;
-                self.voice_clarity = false;
-                self.active_preset = "gentle".to_string();
-                true
-            }
-            _ => false,
-        }
     }
 
     /// Resolves the highest-priority active state across operational overlays and audio scene.

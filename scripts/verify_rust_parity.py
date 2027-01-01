@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
 Verify Rust `clearspeech-native` parity against raw Python ONNX Runtime CPU
-and check v0.2.3 audio quality gates.
+and automatic isolation against the TypeScript WASM engine.
 
 Checks:
   1. Raw Python ORT CPU waveform parity (max_abs_diff <= 2e-5) for:
      dpdfnet_hr, fastenhancer_s, fastenhancer_t, gtcrn
   2. Exact algorithmic lag (2400 / 512 / 512 / 816) and 0% clipping
-  3. v0.2.3 quality gates on dpdfnet_hr (with Repair-Only Clean-Speech Guard):
+  3. Auto stereo and mono waveform parity (max_abs_diff <= 2e-5)
+  4. Audio quality gates on dpdfnet_hr (with Repair-Only Clean-Speech Guard):
      - mus1.0 attenuation >= 37.0 dB
      - music_only_48000 attenuation >= 22.0 dB
      - d10 (mix_+10dB speechDropout10Pct) <= 2.5%
@@ -351,6 +352,32 @@ def run_native_wav(
                 return json.loads(line[len("[SCENE_STATS] ") :])
         raise RuntimeError("Missing [SCENE_STATS] output from clearspeech-native")
     return None
+
+
+def verify_auto_wasm(references: dict[Path, np.ndarray], model_id: str = "dpdfnet_hr") -> None:
+    # Resolve the external ONNX package from the checkout, leaving its WASM
+    # loader intact. The temporary bundle and audio never enter a release.
+    with tempfile.TemporaryDirectory(dir=ROOT / "rust/target") as tmpdir:
+        bundle = Path(tmpdir) / "auto-waveform.mjs"
+        subprocess.run([
+            str(ROOT / "node_modules/.bin/esbuild"), "tests/e2e/auto-waveform.ts",
+            "--bundle", "--external:onnxruntime-web", "--platform=node", "--format=esm",
+            f"--outfile={bundle}", "--log-level=error",
+        ], cwd=ROOT, check=True)
+        inputs = []
+        for path in references:
+            raw = Path(tmpdir) / f"{path.stem}.f32"
+            sr, data = read_wav_f32(path)
+            assert sr == 48000 and data.shape[1] == 2
+            data.tofile(raw)
+            inputs.append(raw)
+        subprocess.run(["node", str(bundle), "--model", model_id, *inputs], cwd=ROOT, check=True)
+        for raw, expected in zip(inputs, references.values()):
+            wasm = np.fromfile(str(raw) + ".out", dtype=np.float32).reshape(-1, 2)
+            assert wasm.shape == expected.shape
+            diff = float(np.max(np.abs(wasm - expected)))
+            print(f"  [AUTO Rust/WASM {model_id}] {raw.stem} max_abs_diff={diff:.3e}")
+            assert diff <= 2e-5, f"{raw.stem} ({model_id}) Auto Rust/WASM mismatch: {diff}"
 
 
 def main() -> None:
@@ -800,22 +827,24 @@ def main() -> None:
             l_in = tmp / f"{name}.wav"
             l_out = tmp / f"{name}_out.wav"
             write_wav_f32(l_in, 48000, sig)
-            run_native_wav(
-                bin_path, "dpdfnet_hr", l_in, l_out, no_guard=False, scene_stats=True, sfx_mode="extended"
-            )
-            _, est_l = read_wav_f32(l_out)
-            in_l = sig[:-2400]
-            out_l = est_l[2400:]
-            mid = len(in_l) // 2
-            in_e = float(np.mean(in_l ** 2) + 1e-12)
-            out_e = float(np.mean(out_l ** 2) + 1e-12)
-            atten_all = 10.0 * np.log10(in_e / out_e)
-            in_e2 = float(np.mean(in_l[mid:] ** 2) + 1e-12)
-            out_e2 = float(np.mean(out_l[mid:] ** 2) + 1e-12)
-            atten_half2 = 10.0 * np.log10(in_e2 / out_e2)
-            print(f"  [LONG-SFX] {name:18s} all={atten_all:.2f} dB half2={atten_half2:.2f} dB (max 4.5 dB)")
-            assert atten_all <= 4.5, f"{name} overall attenuated too much: {atten_all:.2f} dB > 4.5 dB"
-            assert atten_half2 <= 4.5, f"{name} 2nd-half attenuated too much: {atten_half2:.2f} dB > 4.5 dB"
+            # Cover the shipping Auto path and the extended diagnostic reference.
+            for protection in ("standard", "extended"):
+                run_native_wav(
+                    bin_path, "dpdfnet_hr", l_in, l_out, no_guard=False, scene_stats=True, sfx_mode=protection
+                )
+                _, est_l = read_wav_f32(l_out)
+                in_l = sig[:-2400]
+                out_l = est_l[2400:]
+                mid = len(in_l) // 2
+                in_e = float(np.mean(in_l ** 2) + 1e-12)
+                out_e = float(np.mean(out_l ** 2) + 1e-12)
+                atten_all = 10.0 * np.log10(in_e / out_e)
+                in_e2 = float(np.mean(in_l[mid:] ** 2) + 1e-12)
+                out_e2 = float(np.mean(out_l[mid:] ** 2) + 1e-12)
+                atten_half2 = 10.0 * np.log10(in_e2 / out_e2)
+                print(f"  [LONG-SFX] {name:18s} [{protection}] all={atten_all:.2f} dB half2={atten_half2:.2f} dB (max 4.5 dB)")
+                assert atten_all <= 4.5, f"{name} overall attenuated too much: {atten_all:.2f} dB > 4.5 dB"
+                assert atten_half2 <= 4.5, f"{name} 2nd-half attenuated too much: {atten_half2:.2f} dB > 4.5 dB"
 
         # 7. --preclean 2-pass 0-sample lag check
         pre_out = tmp / "dlg_preclean.wav"
@@ -879,10 +908,19 @@ def main() -> None:
                 yg_ratio <= yng_ratio * 1.05 + 0.05
             ), f"{gate_name} post-filter increased hop boundary ratio: {yg_ratio:.3f} > {yng_ratio * 1.05 + 0.05:.3f}"
 
-        # 9. Loud-music speech-clarity regression gate on real mix_snr_0_48000.wav
-        mix0_path = REAL_AUDIO_DIR / "mix_snr_0_48000.wav"
-        for ms_mode in ("balanced", "ultra"):
-            mix0_out = tmp / f"mix0_{ms_mode}_out.wav"
+        # Auto is the only interactive profile. Keep the raw ultra stress test
+        # as a separate regression check for the low-level diagnostic CLI.
+        cases = [
+            # tag, SNR, strength, minimum SI-SDR/soft, maximum dropout, minimum pause attenuation
+            ("0", 0, "balanced", 10.4, -6.5, 19.5, 20.0),
+            ("0", 0, "ultra", 10.4, -6.5, 19.5, 18.0),
+            ("plus5", 5, "balanced", 12.0, -4.0, 15.0, 18.0),
+            ("minus5", -5, "balanced", 8.2, -12.0, 26.5, 18.0),
+        ]
+        auto_references = {dlg_full_wav: dlg_full_est}
+        for tag, snr, ms_mode, min_sdr, min_soft, max_drop, min_pause in cases:
+            mix0_path = REAL_AUDIO_DIR / f"mix_snr_{tag}_48000.wav"
+            mix0_out = tmp / f"mix_{tag}_{ms_mode}_out.wav"
             st_mix0 = run_native_wav(
                 bin_path,
                 "dpdfnet_hr",
@@ -890,10 +928,11 @@ def main() -> None:
                 mix0_out,
                 no_guard=False,
                 scene_stats=True,
-                music_strength=ms_mode,
-                sfx_mode="standard",
+                music_strength=None if ms_mode == "balanced" else ms_mode,
             )
             _, est0 = read_wav_f32(mix0_out)
+            if ms_mode == "balanced":
+                auto_references[mix0_path] = est0
             r0 = dlg[:-2400].mean(axis=1)
             e0 = est0[2400 : len(dlg)].mean(axis=1)
             frame0 = 2400
@@ -922,18 +961,78 @@ def main() -> None:
                 )
             )
             pause_mask0 = np.abs(r0) < 0.005
-            p_in0 = float(np.mean(mus_real[: len(r0)].mean(axis=1)[pause_mask0] ** 2) + 1e-12)
+            # Repeat prepare_test_audio.write_mixes' normalization for each SNR.
+            music = mus_real * np.float32(10.0 ** (-snr / 20.0))
+            music *= min(1.0, 0.95 / float(np.max(np.abs(dlg + music))))
+            p_in0 = float(np.mean(music[: len(r0)].mean(axis=1)[pause_mask0] ** 2) + 1e-12)
             p_out0 = float(np.mean(e0[pause_mask0] ** 2) + 1e-12)
             p_atten0 = float(10.0 * np.log10(p_in0 / p_out0))
             sp_mus_cnt0 = int(st_mix0["stateCounts"].get("speech_plus_music", 0))
+            label = f"mix_{snr}dB [{ms_mode}]"
             print(
-                f"  [LOUD-MUSIC] mix_0dB [{ms_mode:8s}] SI-SDR={sdr0:.2f} dB (min 10.4) soft={soft_db0:+.2f} dB (min -6.5) d6={d6_0:.1f}% (max 19.5%) pause={p_atten0:.2f} dB (min 18.0) sp+mus={sp_mus_cnt0}"
+                f"  [LOUD-MUSIC] {label} SI-SDR={sdr0:.2f} dB soft={soft_db0:+.2f} dB "
+                f"d6={d6_0:.1f}% pause={p_atten0:.2f} dB sp+mus={sp_mus_cnt0}"
             )
-            assert sdr0 >= 10.4, f"mix_0dB [{ms_mode}] SI-SDR={sdr0:.2f} < 10.4 dB"
-            assert soft_db0 >= -6.5, f"mix_0dB [{ms_mode}] soft={soft_db0:.2f} < -6.5 dB"
-            assert d6_0 <= 19.5, f"mix_0dB [{ms_mode}] d6={d6_0:.1f}% > 19.5%"
-            assert p_atten0 >= 18.0, f"mix_0dB [{ms_mode}] pause={p_atten0:.2f} < 18.0 dB"
-            assert sp_mus_cnt0 >= 50, f"mix_0dB [{ms_mode}] speech_plus_music={sp_mus_cnt0} < 50"
+            assert np.isfinite(est0).all() and np.max(np.abs(est0)) < 0.999, label
+            assert sdr0 >= min_sdr, f"{label} SI-SDR={sdr0:.2f} < {min_sdr} dB"
+            assert soft_db0 >= min_soft, f"{label} soft={soft_db0:.2f} < {min_soft} dB"
+            assert d6_0 <= max_drop, f"{label} d6={d6_0:.1f}% > {max_drop}%"
+            assert p_atten0 >= min_pause, f"{label} pause={p_atten0:.2f} < {min_pause} dB"
+            if snr == 0:
+                assert sp_mus_cnt0 >= 50, f"{label} speech_plus_music={sp_mus_cnt0} < 50"
+
+        # Extended v0.3.2 Auto Rust/WASM parity on wide stereo + controlled-gap stream
+        # that triggers BOTH enhanced pause control and wet stereo projection, plus dpdfnet8_hr!
+        n_wg = 48000 * 4  # 4 s = 400 hops of 480
+        u_m = 0.5 * (mus_real[:n_wg, 0].astype(np.float64) + mus_real[:n_wg, 1].astype(np.float64))
+        v_m = np.roll(u_m, 1776)
+        v_m = v_m - (float(np.dot(v_m, u_m)) / (float(np.dot(u_m, u_m)) + 1e-12)) * u_m
+        v_m *= float(np.linalg.norm(u_m)) / (float(np.linalg.norm(v_m)) + 1e-12)
+        m_wide = np.stack([0.8 * u_m + 0.6 * v_m, 0.8 * u_m - 0.6 * v_m], axis=1)
+        m_wide *= float(np.sqrt(np.mean(mus_real[:n_wg].astype(np.float64) ** 2))) / (
+            float(np.sqrt(np.mean(m_wide ** 2))) + 1e-12
+        )
+        m_wide_scaled = m_wide * (10.0 ** (5.0 / 20.0))
+        d_wg = dlg[:n_wg].astype(np.float64).copy()
+        # Controlled gap at [1.5, 2.3) s with 10 ms half-cosine edges
+        gs, ge, edge = int(1.5 * 48000), int(2.3 * 48000), 480
+        k_e = np.arange(edge, dtype=np.float64)
+        d_wg[gs - edge : gs] *= (0.5 * (1.0 + np.cos(np.pi * (k_e + 0.5) / edge)))[:, None]
+        d_wg[gs:ge] = 0.0
+        d_wg[ge : ge + edge] *= (0.5 * (1.0 - np.cos(np.pi * (k_e + 0.5) / edge)))[:, None]
+        mix_wg = d_wg + m_wide_scaled
+        pk_wg = float(np.max(np.abs(mix_wg)))
+        if pk_wg > 0.95:
+            mix_wg *= 0.95 / pk_wg
+        wide_gap_wav = tmp / "wide_gap_minus5_4s.wav"
+        write_wav_f32(wide_gap_wav, 48000, mix_wg.astype(np.float32))
+        wide_gap_out = tmp / "wide_gap_minus5_4s_out.wav"
+        run_native_wav(bin_path, "dpdfnet_hr", wide_gap_wav, wide_gap_out, no_guard=False)
+        _, wide_gap_est = read_wav_f32(wide_gap_out)
+        auto_references[wide_gap_wav] = wide_gap_est
+
+        # Exact dual-mono equality check on dialogue_only_48000 (balanced Auto)
+        dm_max_diff = float(np.max(np.abs(dlg_full_est[:, 0] - dlg_full_est[:, 1])))
+        print(f"  [DUAL-MONO] dpdfnet_hr Auto dialogue_only max_LR_diff={dm_max_diff:.3e}")
+        assert dm_max_diff == 0.0, f"dpdfnet_hr dual-mono broke: {dm_max_diff}"
+
+        verify_auto_wasm(auto_references, model_id="dpdfnet_hr")
+
+        # Also test dpdfnet8_hr Auto Rust/WASM parity on wide-gap + dual-mono!
+        if (MODELS_DIR / "dpdfnet8_48khz_hr.onnx").is_file():
+            d8_wg_out = tmp / "d8_wide_gap_out.wav"
+            d8_dm_out = tmp / "d8_dlg_short_out.wav"
+            run_native_wav(bin_path, "dpdfnet8_hr", wide_gap_wav, d8_wg_out, no_guard=False)
+            run_native_wav(bin_path, "dpdfnet8_hr", dlg_wav, d8_dm_out, no_guard=False)
+            _, d8_wg_est = read_wav_f32(d8_wg_out)
+            _, d8_dm_est = read_wav_f32(d8_dm_out)
+            d8_dm_diff = float(np.max(np.abs(d8_dm_est[:, 0] - d8_dm_est[:, 1])))
+            print(f"  [DUAL-MONO] dpdfnet8_hr Auto dialogue_short max_LR_diff={d8_dm_diff:.3e}")
+            assert d8_dm_diff == 0.0, f"dpdfnet8_hr dual-mono broke: {d8_dm_diff}"
+            verify_auto_wasm(
+                {wide_gap_wav: d8_wg_est, dlg_wav: d8_dm_est},
+                model_id="dpdfnet8_hr",
+            )
 
     print("[ALL PARITY & QUALITY GATES PASSED]")
 

@@ -5,13 +5,8 @@ import {
   extractHostname,
   extractOrigin,
   isRestrictedTabUrl,
-  PRESET_CONFIGS,
-  resolveActivePreset,
   type ExtensionState,
-  type SmartPresetId,
 } from '../background/lifecycle';
-import type { MusicStrength } from '../dsp/audio-options';
-import type { SfxProtectionMode } from '../dsp/sfx-arbiter';
 import { ALL_MODEL_IDS, isOptionalModelId, MODEL_CATALOG } from '../worker/model-catalog';
 import { loadModelWeights } from '../worker/model-store';
 import type { ExecutionBackend, ModelId } from '../worker/engines/types';
@@ -30,11 +25,6 @@ async function loadPersistedPrefs(): Promise<void> {
   const stored = await extApi.storage.local.get([
     'modelId',
     'backend',
-    'wetMix',
-    'smartScenes',
-    'musicStrength',
-    'sfxMode',
-    'voiceClarity',
     'stemgenLicenseAccepted',
     'language',
     'rememberedSites',
@@ -45,27 +35,6 @@ async function loadPersistedPrefs(): Promise<void> {
   if (stored.backend === 'wasm' || stored.backend === 'webgpu') {
     state.backend = stored.backend;
   }
-  if (typeof stored.wetMix === 'number') {
-    state.wetMix = Math.max(0, Math.min(1, stored.wetMix));
-  }
-  if (typeof stored.smartScenes === 'boolean') {
-    state.smartScenes = stored.smartScenes;
-  }
-  if (
-    stored.musicStrength === 'off' ||
-    stored.musicStrength === 'gentle' ||
-    stored.musicStrength === 'balanced' ||
-    stored.musicStrength === 'ultra'
-  ) {
-    state.musicStrength = stored.musicStrength;
-  }
-  if (stored.sfxMode === 'off' || stored.sfxMode === 'standard' || stored.sfxMode === 'extended') {
-    state.sfxMode = stored.sfxMode;
-  }
-  if (typeof stored.voiceClarity === 'boolean') {
-    state.voiceClarity = stored.voiceClarity;
-  }
-  state.activePreset = resolveActivePreset(state);
   if (typeof stored.stemgenLicenseAccepted === 'boolean') {
     state.stemgenLicenseAccepted = stored.stemgenLicenseAccepted;
   }
@@ -190,11 +159,6 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
       modelId: state.modelId,
       backend: state.backend,
       bypass: state.bypass,
-      wetMix: state.wetMix,
-      smartScenes: state.smartScenes,
-      musicStrength: state.musicStrength,
-      sfxMode: state.sfxMode,
-      voiceClarity: state.voiceClarity,
     })) as { ok?: boolean; error?: string; activeGraphId?: number };
 
     if (!resp?.ok) {
@@ -293,7 +257,6 @@ extApi.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
           modelId: state.modelId,
           backend: state.backend,
           bypass: state.bypass,
-          wetMix: state.wetMix,
         })
       )
       .catch(() => {});
@@ -334,7 +297,6 @@ if (__MOBILE_TARGET__ === 'firefox') {
       backend?: ExecutionBackend;
       contextSampleRate?: number;
       workletHopSize?: number;
-      musicStrength?: MusicStrength;
       left?: number[];
       right?: number[];
       seq?: number;
@@ -403,7 +365,6 @@ if (__MOBILE_TARGET__ === 'firefox') {
               meta,
               contextSampleRate: msg.contextSampleRate,
               workletHopSize: msg.workletHopSize,
-              musicStrength: msg.musicStrength ?? 'balanced',
               ortBaseUrl: extApi.runtime.getURL('ort/'),
               audioPort: audioChannel.port1,
             },
@@ -550,147 +511,6 @@ extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (state.active && state.capturedTabId !== null) {
         await extApi.tabs
           .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_BYPASS', bypass: state.bypass })
-          .catch(() => {});
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_SMART_SCENES') {
-      state.smartScenes = Boolean(msg.enabled);
-      state.activePreset = resolveActivePreset(state);
-      await extApi.storage.local.set({ smartScenes: state.smartScenes });
-      if (state.active && state.capturedTabId !== null) {
-        await extApi.tabs
-          .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_SMART_SCENES', enabled: state.smartScenes })
-          .catch(() => {});
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_WET_MIX') {
-      const raw = Number(msg.wetMix);
-      if (!Number.isFinite(raw)) {
-        sendResponse({ ok: false, error: 'INVALID_WET_MIX', state });
-        return;
-      }
-      state.wetMix = Math.max(0, Math.min(1, raw));
-      state.activePreset = resolveActivePreset(state);
-      await extApi.storage.local.set({ wetMix: state.wetMix });
-      if (state.active && state.capturedTabId !== null) {
-        await extApi.tabs
-          .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_WET_MIX', wetMix: state.wetMix })
-          .catch(() => {});
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_MUSIC_STRENGTH') {
-      const val = msg.musicStrength as MusicStrength;
-      if (val !== 'off' && val !== 'gentle' && val !== 'balanced' && val !== 'ultra') {
-        sendResponse({ ok: false, error: 'INVALID_MUSIC_STRENGTH', state });
-        return;
-      }
-      state.musicStrength = val;
-      state.activePreset = resolveActivePreset(state);
-      await extApi.storage.local.set({ musicStrength: state.musicStrength });
-      if (state.active && state.capturedTabId !== null) {
-        await extApi.tabs
-          .sendMessage(state.capturedTabId, {
-            type: 'CS_MOBILE_SET_AUDIO_OPTIONS',
-            musicStrength: state.musicStrength,
-          })
-          .catch(() => {});
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_SFX_MODE') {
-      const val = msg.sfxMode as SfxProtectionMode;
-      if (val !== 'off' && val !== 'standard' && val !== 'extended') {
-        sendResponse({ ok: false, error: 'INVALID_SFX_MODE', state });
-        return;
-      }
-      state.sfxMode = val;
-      state.activePreset = resolveActivePreset(state);
-      await extApi.storage.local.set({ sfxMode: state.sfxMode });
-      if (state.active && state.capturedTabId !== null) {
-        await extApi.tabs
-          .sendMessage(state.capturedTabId, {
-            type: 'CS_MOBILE_SET_AUDIO_OPTIONS',
-            sfxMode: state.sfxMode,
-          })
-          .catch(() => {});
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_VOICE_CLARITY') {
-      state.voiceClarity = Boolean(msg.enabled);
-      state.activePreset = resolveActivePreset(state);
-      await extApi.storage.local.set({ voiceClarity: state.voiceClarity });
-      if (state.active && state.capturedTabId !== null) {
-        await extApi.tabs
-          .sendMessage(state.capturedTabId, {
-            type: 'CS_MOBILE_SET_AUDIO_OPTIONS',
-            voiceClarity: state.voiceClarity,
-          })
-          .catch(() => {});
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_PRESET') {
-      const rawPreset = msg.preset === 'ultra_music' ? 'strong' : msg.preset;
-      const preset = rawPreset as SmartPresetId;
-      if (
-        preset !== 'auto' &&
-        preset !== 'cinema_sfx' &&
-        preset !== 'strong' &&
-        preset !== 'gentle'
-      ) {
-        sendResponse({ ok: false, error: 'INVALID_PRESET', state });
-        return;
-      }
-      const cfg = PRESET_CONFIGS[preset];
-      state.wetMix = cfg.wetMix;
-      state.smartScenes = cfg.smartScenes;
-      state.musicStrength = cfg.musicStrength;
-      state.sfxMode = cfg.sfxMode;
-      state.voiceClarity = cfg.voiceClarity;
-      state.activePreset = preset;
-      await extApi.storage.local.set({
-        wetMix: state.wetMix,
-        smartScenes: state.smartScenes,
-        musicStrength: state.musicStrength,
-        sfxMode: state.sfxMode,
-        voiceClarity: state.voiceClarity,
-      });
-      if (state.active && state.capturedTabId !== null) {
-        await extApi.tabs
-          .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_WET_MIX', wetMix: state.wetMix })
-          .catch(() => {});
-        await extApi.tabs
-          .sendMessage(state.capturedTabId, { type: 'CS_MOBILE_SET_SMART_SCENES', enabled: state.smartScenes })
-          .catch(() => {});
-        await extApi.tabs
-          .sendMessage(state.capturedTabId, {
-            type: 'CS_MOBILE_SET_AUDIO_OPTIONS',
-            musicStrength: state.musicStrength,
-            sfxMode: state.sfxMode,
-            voiceClarity: state.voiceClarity,
-          })
           .catch(() => {});
       }
       broadcastState();

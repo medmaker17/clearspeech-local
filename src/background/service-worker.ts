@@ -1,19 +1,12 @@
 import {
   computeToolbarBadge,
   createInitialState,
-  cycleNextPreset,
   evaluateCapturedTabUpdate,
   extractHostname,
   extractOrigin,
   isRestrictedTabUrl,
-  PRESET_CONFIGS,
-  resolveActivePreset,
   type ExtensionState,
-  type SitePref,
-  type SmartPresetId,
 } from './lifecycle';
-import type { MusicStrength } from '../dsp/audio-options';
-import type { SfxProtectionMode } from '../dsp/sfx-arbiter';
 import { ALL_MODEL_IDS } from '../worker/model-catalog';
 import { checkForUpdates } from '../shared/update-checker';
 import type { ExecutionBackend, ModelId } from '../worker/engines/types';
@@ -28,15 +21,9 @@ async function loadPersistedPrefs(): Promise<void> {
   const stored = await chrome.storage.local.get([
     'modelId',
     'backend',
-    'wetMix',
-    'smartScenes',
-    'musicStrength',
-    'sfxMode',
-    'voiceClarity',
     'stemgenLicenseAccepted',
     'language',
     'rememberedSites',
-    'sitePrefs',
   ]);
   if (typeof stored.modelId === 'string' && VALID_MODELS.has(stored.modelId as ModelId)) {
     state.modelId = stored.modelId as ModelId;
@@ -44,27 +31,6 @@ async function loadPersistedPrefs(): Promise<void> {
   if (stored.backend === 'wasm' || stored.backend === 'webgpu') {
     state.backend = stored.backend;
   }
-  if (typeof stored.wetMix === 'number') {
-    state.wetMix = Math.max(0, Math.min(1, stored.wetMix));
-  }
-  if (typeof stored.smartScenes === 'boolean') {
-    state.smartScenes = stored.smartScenes;
-  }
-  if (
-    stored.musicStrength === 'off' ||
-    stored.musicStrength === 'gentle' ||
-    stored.musicStrength === 'balanced' ||
-    stored.musicStrength === 'ultra'
-  ) {
-    state.musicStrength = stored.musicStrength;
-  }
-  if (stored.sfxMode === 'off' || stored.sfxMode === 'standard' || stored.sfxMode === 'extended') {
-    state.sfxMode = stored.sfxMode;
-  }
-  if (typeof stored.voiceClarity === 'boolean') {
-    state.voiceClarity = stored.voiceClarity;
-  }
-  state.activePreset = resolveActivePreset(state);
   if (typeof stored.stemgenLicenseAccepted === 'boolean') {
     state.stemgenLicenseAccepted = stored.stemgenLicenseAccepted;
   }
@@ -75,36 +41,6 @@ async function loadPersistedPrefs(): Promise<void> {
     state.rememberedSites = stored.rememberedSites
       .filter((s): s is string => typeof s === 'string' && s.length > 0)
       .slice(-200);
-  }
-  if (stored.sitePrefs && typeof stored.sitePrefs === 'object' && !Array.isArray(stored.sitePrefs)) {
-    const cleanPrefs: Record<string, SitePref> = {};
-    for (const [host, raw] of Object.entries(stored.sitePrefs as Record<string, unknown>).slice(-200)) {
-      if (!host || !raw || typeof raw !== 'object') continue;
-      const r = raw as Partial<SitePref>;
-      if (typeof r.wetMix === 'number' && Number.isFinite(r.wetMix) && typeof r.smartScenes === 'boolean') {
-        cleanPrefs[host] = {
-          wetMix: Math.max(0, Math.min(1, r.wetMix)),
-          smartScenes: r.smartScenes,
-          ...(r.musicStrength === 'off' ||
-          r.musicStrength === 'gentle' ||
-          r.musicStrength === 'balanced' ||
-          r.musicStrength === 'ultra'
-            ? { musicStrength: r.musicStrength }
-            : {}),
-          ...(r.sfxMode === 'off' || r.sfxMode === 'standard' || r.sfxMode === 'extended'
-            ? { sfxMode: r.sfxMode }
-            : {}),
-          ...(typeof r.voiceClarity === 'boolean' ? { voiceClarity: r.voiceClarity } : {}),
-          ...(r.preset === 'auto' ||
-          r.preset === 'cinema_sfx' ||
-          r.preset === 'strong' ||
-          r.preset === 'gentle'
-            ? { preset: r.preset }
-            : {}),
-        };
-      }
-    }
-    state.sitePrefs = cleanPrefs;
   }
   // Never leave StemgenRT active if license not accepted
   if (state.modelId === 'stemgen_rt' && !state.stemgenLicenseAccepted) {
@@ -205,7 +141,6 @@ function notifyContentTabs(prevTabId?: number | null): void {
         activeForTab: false,
         bypass: state.bypass,
         language: state.language,
-        activePreset: state.activePreset,
         musicReductionDb: null,
         sustainedSfx: false,
         sceneState: null,
@@ -219,7 +154,6 @@ function notifyContentTabs(prevTabId?: number | null): void {
         activeForTab: true,
         bypass: state.bypass,
         language: state.language,
-        activePreset: state.activePreset,
         musicReductionDb: state.musicReductionDb ?? null,
         sustainedSfx: Boolean(state.sceneTelemetry?.sustainedSfx),
         sceneState: state.sceneTelemetry?.state ?? null,
@@ -235,7 +169,6 @@ function notifyContentTabs(prevTabId?: number | null): void {
               activeForTab: false,
               bypass: state.bypass,
               language: state.language,
-              activePreset: state.activePreset,
               musicReductionDb: null,
               sustainedSfx: false,
               sceneState: null,
@@ -291,27 +224,6 @@ async function stopCapture(reason: string): Promise<void> {
   }
 }
 
-async function persistSitePrefForHost(hostname: string | null, preset?: SmartPresetId): Promise<void> {
-  if (!hostname) return;
-  const nextPrefs: Record<string, SitePref> = { ...(state.sitePrefs ?? {}) };
-  nextPrefs[hostname] = {
-    wetMix: state.wetMix,
-    smartScenes: state.smartScenes,
-    musicStrength: state.musicStrength,
-    sfxMode: state.sfxMode,
-    voiceClarity: state.voiceClarity,
-    ...(preset ? { preset } : {}),
-  };
-  const keys = Object.keys(nextPrefs);
-  if (keys.length > 200) {
-    for (const k of keys.slice(0, keys.length - 200)) {
-      delete nextPrefs[k];
-    }
-  }
-  state.sitePrefs = nextPrefs;
-  await chrome.storage.local.set({ sitePrefs: nextPrefs });
-}
-
 async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; error?: string }> {
   await prefsReady;
   if (!tab.id) {
@@ -330,20 +242,8 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
     return { ok: false, error: 'NC_LICENSE_REQUIRED' };
   }
 
-  const wasIdle = !state.active;
   if (state.active) {
     await stopCapture('restarting');
-  }
-
-  const hostname = extractHostname(tab.url);
-  if (wasIdle && hostname && state.sitePrefs?.[hostname]) {
-    const sp = state.sitePrefs[hostname];
-    state.wetMix = sp.wetMix;
-    state.smartScenes = sp.smartScenes;
-    if (sp.musicStrength) state.musicStrength = sp.musicStrength;
-    if (sp.sfxMode) state.sfxMode = sp.sfxMode;
-    if (typeof sp.voiceClarity === 'boolean') state.voiceClarity = sp.voiceClarity;
-    state.activePreset = resolveActivePreset(state);
   }
 
   state.status = 'starting';
@@ -361,11 +261,6 @@ async function startCaptureOnTab(tab: chrome.tabs.Tab): Promise<{ ok: boolean; e
       modelId: state.modelId,
       backend: state.backend,
       bypass: state.bypass,
-      wetMix: state.wetMix,
-      smartScenes: state.smartScenes,
-      musicStrength: state.musicStrength,
-      sfxMode: state.sfxMode,
-      voiceClarity: state.voiceClarity,
     });
 
     if (!resp?.ok) {
@@ -419,39 +314,6 @@ chrome.tabs.onActivated.addListener(() => {
   void updateToolbarBadge();
 });
 
-async function applyPreset(preset: SmartPresetId): Promise<void> {
-  const cfg = PRESET_CONFIGS[preset];
-  state.wetMix = cfg.wetMix;
-  state.smartScenes = cfg.smartScenes;
-  state.musicStrength = cfg.musicStrength;
-  state.sfxMode = cfg.sfxMode;
-  state.voiceClarity = cfg.voiceClarity;
-  state.activePreset = preset;
-  await chrome.storage.local.set({
-    wetMix: state.wetMix,
-    smartScenes: state.smartScenes,
-    musicStrength: state.musicStrength,
-    sfxMode: state.sfxMode,
-    voiceClarity: state.voiceClarity,
-  });
-  if (state.active) {
-    await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_WET_MIX', wetMix: state.wetMix }).catch(() => {});
-    await chrome.runtime
-      .sendMessage({ type: 'OFFSCREEN_SET_SMART_SCENES', enabled: state.smartScenes })
-      .catch(() => {});
-    await chrome.runtime
-      .sendMessage({
-        type: 'OFFSCREEN_SET_AUDIO_OPTIONS',
-        musicStrength: state.musicStrength,
-        sfxMode: state.sfxMode,
-        voiceClarity: state.voiceClarity,
-      })
-      .catch(() => {});
-    await persistSitePrefForHost(extractHostname(state.capturedOrigin ?? undefined), preset);
-  }
-  broadcastState();
-}
-
 chrome.commands?.onCommand?.addListener((command) => {
   void (async () => {
     await prefsReady;
@@ -473,10 +335,6 @@ chrome.commands?.onCommand?.addListener((command) => {
       }
       broadcastState();
       return;
-    }
-    if (command === 'cycle-preset') {
-      const next = cycleNextPreset(state.activePreset);
-      await applyPreset(next);
     }
   })();
 });
@@ -536,7 +394,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         activeForTab: Boolean(state.active && tabId !== null && state.capturedTabId === tabId),
         bypass: state.bypass,
         language: state.language,
-        activePreset: state.activePreset,
         musicReductionDb: state.musicReductionDb ?? null,
         sustainedSfx: Boolean(state.sceneTelemetry?.sustainedSfx),
         sceneState: state.sceneTelemetry?.state ?? null,
@@ -570,13 +427,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_BYPASS', bypass: state.bypass }).catch(() => {});
       broadcastState();
       sendResponse({ ok: true, bypass: state.bypass, state });
-      return;
-    }
-
-    if (msg.type === 'PAGE_CYCLE_PRESET') {
-      const next = cycleNextPreset(state.activePreset);
-      await applyPreset(next);
-      sendResponse({ ok: true, activePreset: state.activePreset, state });
       return;
     }
 
@@ -643,120 +493,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_BYPASS', bypass: state.bypass }).catch(() => {});
       }
       broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_SMART_SCENES') {
-      state.smartScenes = Boolean(msg.enabled);
-      state.activePreset = resolveActivePreset(state);
-      await chrome.storage.local.set({ smartScenes: state.smartScenes });
-      if (state.active) {
-        await chrome.runtime
-          .sendMessage({ type: 'OFFSCREEN_SET_SMART_SCENES', enabled: state.smartScenes })
-          .catch(() => {});
-        await persistSitePrefForHost(extractHostname(state.capturedOrigin ?? undefined));
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_WET_MIX') {
-      const raw = Number(msg.wetMix);
-      if (!Number.isFinite(raw)) {
-        sendResponse({ ok: false, error: 'INVALID_WET_MIX', state });
-        return;
-      }
-      state.wetMix = Math.max(0, Math.min(1, raw));
-      state.activePreset = resolveActivePreset(state);
-      await chrome.storage.local.set({ wetMix: state.wetMix });
-      if (state.active) {
-        await chrome.runtime.sendMessage({ type: 'OFFSCREEN_SET_WET_MIX', wetMix: state.wetMix }).catch(() => {});
-        await persistSitePrefForHost(extractHostname(state.capturedOrigin ?? undefined));
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_MUSIC_STRENGTH') {
-      const val = msg.musicStrength as MusicStrength;
-      if (val !== 'off' && val !== 'gentle' && val !== 'balanced' && val !== 'ultra') {
-        sendResponse({ ok: false, error: 'INVALID_MUSIC_STRENGTH', state });
-        return;
-      }
-      state.musicStrength = val;
-      state.activePreset = resolveActivePreset(state);
-      await chrome.storage.local.set({ musicStrength: state.musicStrength });
-      if (state.active) {
-        await chrome.runtime
-          .sendMessage({
-            type: 'OFFSCREEN_SET_AUDIO_OPTIONS',
-            musicStrength: state.musicStrength,
-          })
-          .catch(() => {});
-        await persistSitePrefForHost(extractHostname(state.capturedOrigin ?? undefined));
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_SFX_MODE') {
-      const val = msg.sfxMode as SfxProtectionMode;
-      if (val !== 'off' && val !== 'standard' && val !== 'extended') {
-        sendResponse({ ok: false, error: 'INVALID_SFX_MODE', state });
-        return;
-      }
-      state.sfxMode = val;
-      state.activePreset = resolveActivePreset(state);
-      await chrome.storage.local.set({ sfxMode: state.sfxMode });
-      if (state.active) {
-        await chrome.runtime
-          .sendMessage({
-            type: 'OFFSCREEN_SET_AUDIO_OPTIONS',
-            sfxMode: state.sfxMode,
-          })
-          .catch(() => {});
-        await persistSitePrefForHost(extractHostname(state.capturedOrigin ?? undefined));
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_VOICE_CLARITY') {
-      state.voiceClarity = Boolean(msg.enabled);
-      state.activePreset = resolveActivePreset(state);
-      await chrome.storage.local.set({ voiceClarity: state.voiceClarity });
-      if (state.active) {
-        await chrome.runtime
-          .sendMessage({
-            type: 'OFFSCREEN_SET_AUDIO_OPTIONS',
-            voiceClarity: state.voiceClarity,
-          })
-          .catch(() => {});
-        await persistSitePrefForHost(extractHostname(state.capturedOrigin ?? undefined));
-      }
-      broadcastState();
-      sendResponse({ ok: true, state });
-      return;
-    }
-
-    if (msg.type === 'SET_PRESET') {
-      const rawPreset = msg.preset === 'ultra_music' ? 'strong' : msg.preset;
-      const preset = rawPreset as SmartPresetId;
-      if (
-        preset !== 'auto' &&
-        preset !== 'cinema_sfx' &&
-        preset !== 'strong' &&
-        preset !== 'gentle'
-      ) {
-        sendResponse({ ok: false, error: 'INVALID_PRESET', state });
-        return;
-      }
-      await applyPreset(preset);
       sendResponse({ ok: true, state });
       return;
     }
@@ -867,13 +603,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       if (host) {
         state.rememberedSites = state.rememberedSites.filter((s) => s !== host);
-        const nextPrefs: Record<string, SitePref> = { ...(state.sitePrefs ?? {}) };
-        delete nextPrefs[host];
-        state.sitePrefs = nextPrefs;
-        await chrome.storage.local.set({
-          rememberedSites: state.rememberedSites,
-          sitePrefs: state.sitePrefs,
-        });
+        await chrome.storage.local.set({ rememberedSites: state.rememberedSites });
         lastBadgeKey = '';
       }
       broadcastState();

@@ -395,6 +395,11 @@ fn build_dsp_and_session(
     }
 }
 
+#[inline]
+const fn is_dpdf_model(id: ModelId) -> bool {
+    matches!(id, ModelId::DpdfNetHr | ModelId::DpdfNet8Hr)
+}
+
 /// Real-time-safe stereo neural speech enhancement engine.
 pub struct NativeEngine {
     ort: OrtRuntime,
@@ -443,6 +448,7 @@ impl NativeEngine {
         scene.set_sfx_mode(sfx_mode);
         mixer.set_audio_scene(Some(scene));
         mixer.set_auto_leveler(Some(AutoLeveler::new(48_000)));
+        mixer.set_enhanced_auto_dsp(is_dpdf_model(model_id) && guard_enabled);
 
         Ok(Self {
             ort,
@@ -530,6 +536,8 @@ impl NativeEngine {
         if !enabled {
             self.last_scene = self.mixer.audio_scene().map(AudioSceneEngine::telemetry);
         }
+        self.mixer
+            .set_enhanced_auto_dsp(is_dpdf_model(self.model_id) && enabled);
     }
 
     /// Returns the latest Smart Audio Scene telemetry snapshot, if active.
@@ -570,6 +578,8 @@ impl NativeEngine {
         if let Some(scene) = self.mixer.audio_scene_mut() {
             scene.set_sfx_mode(self.sfx_mode);
         }
+        self.mixer
+            .set_enhanced_auto_dsp(is_dpdf_model(self.model_id) && self.guard_enabled);
         self.mixer.reset();
         Ok(())
     }
@@ -713,6 +723,7 @@ pub fn run_wav_file_with_config(
 
     let mut total_ms = 0.0_f64;
     let mut hops = 0usize;
+    let mut hop_times_ms = Vec::with_capacity(padded_len / hop);
     let mut state_counts = std::collections::BTreeMap::<&'static str, usize>::new();
     let mut passthrough_hops = 0usize;
     let mut peak_limiter_hops = 0usize;
@@ -724,6 +735,7 @@ pub fn run_wav_file_with_config(
             &mut out_r[off..off + hop],
         )?;
         total_ms += ms;
+        hop_times_ms.push(ms);
         hops += 1;
         if print_scene_stats {
             if let Some(sc) = eng.scene_telemetry() {
@@ -761,13 +773,23 @@ pub fn run_wav_file_with_config(
     } else {
         0.0
     };
+    let warmed_start = if hop_times_ms.len() > 100 { 50 } else { 0 };
+    let mut warmed = hop_times_ms[warmed_start..].to_vec();
+    warmed.sort_by(f64::total_cmp);
+    let p95_ms = if warmed.is_empty() {
+        0.0
+    } else {
+        let idx = ((warmed.len() as f64) * 0.95).floor() as usize;
+        warmed[idx.min(warmed.len() - 1)]
+    };
     let rtf = avg_ms / (hop as f64 / 48.0);
     println!(
-        "[NATIVE WAV OK] model={} guard={} hops={} avgHop={:.3}ms RTF={:.4} outRMS={:.4} -> {}",
+        "[NATIVE WAV OK] model={} guard={} hops={} avgHop={:.3}ms p95Hop={:.3}ms RTF={:.4} outRMS={:.4} -> {}",
         model_id.as_str(),
         guard_enabled,
         hops,
         avg_ms,
+        p95_ms,
         rtf,
         rms,
         wav_out.display()

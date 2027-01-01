@@ -3,7 +3,7 @@ import { DpdfNetEngine } from './engines/dpdfnet-engine';
 import { FastEnhancerEngine } from './engines/fastenhancer-engine';
 import { GtcrnEngine } from './engines/gtcrn-engine';
 import { StreamingStereoResampler } from '../dsp/resampler';
-import type { MusicStrength } from '../dsp/audio-options';
+import { AUTO_AUDIO } from '../dsp/audio-options';
 import { computeWorkletHopSize, MODEL_CATALOG } from './model-catalog';
 import type { ExecutionBackend, ModelId, StreamingAudioEngine, WorkerTelemetry } from './engines/types';
 
@@ -28,7 +28,6 @@ let pendingWasmFallbackReason: string | null = null;
 let overloadResetNeeded = false;
 let contextSampleRate = 48000;
 let workletHopSize = 480;
-let currentMusicStrength: MusicStrength = 'balanced';
 let processingQueue: Promise<void> = Promise.resolve();
 
 const MAX_PENDING_HOPS = 12;
@@ -176,7 +175,7 @@ async function fallbackToWasmLive(reason: string): Promise<void> {
       meta: currentMeta,
       backend: 'wasm',
       ortBaseUrl: currentOrtBaseUrl,
-      musicStrength: currentMusicStrength,
+      musicStrength: AUTO_AUDIO.musicStrength,
     });
     (wasmEngine as { fallbackReason: string | null }).fallbackReason = reason;
     engine = wasmEngine;
@@ -328,14 +327,6 @@ self.onmessage = async (ev: MessageEvent) => {
       currentOrtBaseUrl = msg.ortBaseUrl as string;
       requestedBackend = msg.backend as ExecutionBackend;
       disableAutoFallback = Boolean(msg.disableAutoFallback);
-      if (
-        msg.musicStrength === 'off' ||
-        msg.musicStrength === 'gentle' ||
-        msg.musicStrength === 'balanced' ||
-        msg.musicStrength === 'ultra'
-      ) {
-        currentMusicStrength = msg.musicStrength;
-      }
       const rawBytes = msg.modelBytes as ArrayBuffer;
       retainedModelBytes = rawBytes.slice(0);
 
@@ -431,7 +422,7 @@ self.onmessage = async (ev: MessageEvent) => {
       }
 
       engine = next;
-      engine.setMusicStrength?.(currentMusicStrength);
+      engine.setMusicStrength?.(AUTO_AUDIO.musicStrength);
 
       if (msg.audioPort) {
         attachAudioPort(msg.audioPort as MessagePort);
@@ -446,16 +437,6 @@ self.onmessage = async (ev: MessageEvent) => {
         type: 'ERROR',
         error: err instanceof Error ? err.message : String(err),
       });
-    }
-  } else if (msg.type === 'SET_MUSIC_STRENGTH') {
-    if (
-      msg.musicStrength === 'off' ||
-      msg.musicStrength === 'gentle' ||
-      msg.musicStrength === 'balanced' ||
-      msg.musicStrength === 'ultra'
-    ) {
-      currentMusicStrength = msg.musicStrength;
-      engine?.setMusicStrength?.(currentMusicStrength);
     }
   } else if (msg.type === 'ATTACH_PORT' && msg.audioPort) {
     attachAudioPort(msg.audioPort as MessagePort);

@@ -1,84 +1,10 @@
-import type { MusicStrength } from '../dsp/audio-options';
+import { AUTO_AUDIO } from '../dsp/audio-options';
 import type { SceneTelemetry } from '../dsp/audio-scene';
-import type { SfxProtectionMode } from '../dsp/sfx-arbiter';
 import type { ExecutionBackend, ModelId, WorkerTelemetry } from '../worker/engines/types';
 
-export type SmartPresetId = 'auto' | 'cinema_sfx' | 'strong' | 'gentle';
+type AutoAudio = typeof AUTO_AUDIO;
 
-export interface PresetConfig {
-  wetMix: number;
-  smartScenes: boolean;
-  musicStrength: MusicStrength;
-  sfxMode: SfxProtectionMode;
-  voiceClarity: boolean;
-}
-
-export const PRESET_CONFIGS: Record<SmartPresetId, PresetConfig> = {
-  auto: {
-    wetMix: 1.0,
-    smartScenes: true,
-    musicStrength: 'balanced',
-    sfxMode: 'standard',
-    voiceClarity: false,
-  },
-  cinema_sfx: {
-    wetMix: 1.0,
-    smartScenes: true,
-    musicStrength: 'balanced',
-    sfxMode: 'extended',
-    voiceClarity: true,
-  },
-  strong: {
-    wetMix: 1.0,
-    smartScenes: false,
-    musicStrength: 'ultra',
-    sfxMode: 'off',
-    voiceClarity: true,
-  },
-  gentle: {
-    wetMix: 0.85,
-    smartScenes: true,
-    musicStrength: 'gentle',
-    sfxMode: 'standard',
-    voiceClarity: false,
-  },
-};
-
-export const PRESET_ORDER: readonly SmartPresetId[] = ['auto', 'cinema_sfx', 'strong', 'gentle'];
-
-export function resolveActivePreset(
-  s: Pick<ExtensionState, 'wetMix' | 'smartScenes' | 'musicStrength' | 'sfxMode' | 'voiceClarity'>
-): SmartPresetId | 'custom' {
-  for (const id of PRESET_ORDER) {
-    const cfg = PRESET_CONFIGS[id];
-    if (
-      Math.abs(s.wetMix - cfg.wetMix) <= 0.02 &&
-      s.smartScenes === cfg.smartScenes &&
-      s.musicStrength === cfg.musicStrength &&
-      s.sfxMode === cfg.sfxMode &&
-      s.voiceClarity === cfg.voiceClarity
-    ) {
-      return id;
-    }
-  }
-  return 'custom';
-}
-
-export function cycleNextPreset(current: SmartPresetId | 'custom'): SmartPresetId {
-  const idx = current === 'custom' ? -1 : PRESET_ORDER.indexOf(current);
-  return PRESET_ORDER[(idx + 1) % PRESET_ORDER.length];
-}
-
-export interface SitePref {
-  wetMix: number;
-  smartScenes: boolean;
-  musicStrength?: MusicStrength;
-  sfxMode?: SfxProtectionMode;
-  voiceClarity?: boolean;
-  preset?: SmartPresetId;
-}
-
-export interface ExtensionState {
+export interface ExtensionState extends AutoAudio {
   active: boolean;
   capturedTabId: number | null;
   capturedOrigin: string | null;
@@ -86,13 +12,8 @@ export interface ExtensionState {
   modelId: ModelId;
   backend: ExecutionBackend;
   bypass: boolean;
-  smartScenes: boolean;
-  musicStrength: MusicStrength;
-  sfxMode: SfxProtectionMode;
-  voiceClarity: boolean;
-  activePreset: SmartPresetId | 'custom';
+  readonly activePreset: 'auto';
   modelSwitching: boolean;
-  wetMix: number;
   stemgenLicenseAccepted: boolean;
   status: 'idle' | 'starting' | 'active' | 'error';
   error: string | null;
@@ -114,7 +35,6 @@ export interface ExtensionState {
   language: 'ar' | 'en';
   platform: 'desktop' | 'mobile';
   rememberedSites: string[];
-  sitePrefs?: Record<string, SitePref>;
 }
 
 export function createInitialState(
@@ -129,13 +49,9 @@ export function createInitialState(
     modelId: defaultModelId,
     backend: 'wasm',
     bypass: false,
-    smartScenes: true,
-    musicStrength: 'balanced',
-    sfxMode: 'standard',
-    voiceClarity: false,
+    ...AUTO_AUDIO,
     activePreset: 'auto',
     modelSwitching: false,
-    wetMix: 1.0,
     stemgenLicenseAccepted: false,
     status: 'idle',
     error: null,
@@ -154,7 +70,6 @@ export function createInitialState(
     language: 'ar',
     platform,
     rememberedSites: [],
-    sitePrefs: {},
   };
 }
 

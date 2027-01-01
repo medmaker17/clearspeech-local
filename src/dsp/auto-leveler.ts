@@ -42,8 +42,10 @@ export class AutoLeveler {
    * Compute C1-blended per-sample leveling gain.
    * Returns exact `1.0` when `gEff <= 0.0` so ManualBypass / full passthrough
    * outputs bit-exact unmodified `dryDelayed`.
+   * When `hold` is true and `gEff > 0.0`, partial tracking sums are discarded
+   * and `targetGain` is pinned to `currentGain` while preserving the C1 blend.
    */
-  stepSampleGain(sL: number, sR: number, gEff: number, allowTrack = true): number {
+  stepSampleGain(sL: number, sR: number, gEff: number, allowTrack = true, hold = false): number {
     const maxUp = this.currentGain * this.maxSlewRatioPerSample;
     const maxDown = this.currentGain / this.maxSlewRatioPerSample;
 
@@ -61,32 +63,39 @@ export class AutoLeveler {
 
     const lf = Number.isFinite(sL) ? sL : 0.0;
     const rf = Number.isFinite(sR) ? sR : 0.0;
-    this.sumSq += 0.5 * (lf * lf + rf * rf);
-    this.sampleCount += 1;
 
-    const trackActive = allowTrack && gEff > 0.15;
-    if (this.sampleCount >= this.hopSamples) {
-      const rms = Math.sqrt(this.sumSq / this.sampleCount + 1e-12);
-      this.sumSq = 0;
+    if (hold) {
       this.sampleCount = 0;
+      this.sumSq = 0;
+      this.targetGain = this.currentGain;
+    } else {
+      this.sumSq += 0.5 * (lf * lf + rf * rf);
+      this.sampleCount += 1;
 
-      if (trackActive) {
-        if (rms > 0.015) {
-          const alpha = rms > this.rmsEnv ? 0.008 : 0.0015;
-          this.rmsEnv = (1.0 - alpha) * this.rmsEnv + alpha * rms;
+      const trackActive = allowTrack && gEff > 0.15;
+      if (this.sampleCount >= this.hopSamples) {
+        const rms = Math.sqrt(this.sumSq / this.sampleCount + 1e-12);
+        this.sumSq = 0;
+        this.sampleCount = 0;
+
+        if (trackActive) {
+          if (rms > 0.015) {
+            const alpha = rms > this.rmsEnv ? 0.008 : 0.0015;
+            this.rmsEnv = (1.0 - alpha) * this.rmsEnv + alpha * rms;
+          }
+          const rawTarget = 0.095 / Math.max(1e-4, this.rmsEnv);
+          this.targetGain = Math.max(0.95, Math.min(1.50, rawTarget));
+        } else {
+          this.targetGain = 0.92 * this.targetGain + 0.08;
         }
-        const rawTarget = 0.095 / Math.max(1e-4, this.rmsEnv);
-        this.targetGain = Math.max(0.95, Math.min(1.50, rawTarget));
-      } else {
-        this.targetGain = 0.92 * this.targetGain + 0.08;
       }
-    }
 
-    const target = this.targetGain;
-    if (target > this.currentGain) {
-      this.currentGain = Math.min(target, maxUp);
-    } else if (target < this.currentGain) {
-      this.currentGain = Math.max(target, maxDown);
+      const target = this.targetGain;
+      if (target > this.currentGain) {
+        this.currentGain = Math.min(target, maxUp);
+      } else if (target < this.currentGain) {
+        this.currentGain = Math.max(target, maxDown);
+      }
     }
 
     const t = gEff >= 0.15 ? 1.0 : gEff / 0.15;

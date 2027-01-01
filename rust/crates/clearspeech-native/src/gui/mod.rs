@@ -28,8 +28,7 @@ use crate::updater::{
     UpdateCheckResult, UpdateInstallOutcome, CURRENT_VERSION, UPDATE_CACHE_TTL_SECS,
 };
 use clearspeech_dsp::audio_scene::{AudioSceneState, SceneTransition};
-use clearspeech_dsp::sfx_arbiter::SfxProtectionMode;
-use clearspeech_dsp::{ModelId, MusicStrength};
+use clearspeech_dsp::ModelId;
 use clearspeech_ort::OrtRuntime;
 use iced::alignment::Horizontal;
 use iced::keyboard;
@@ -118,12 +117,6 @@ enum Message {
     CaptureStopFinished,
     ToggleBypass,
     ToggleRecording,
-    SelectPreset(&'static str),
-    SetMusicStrength(MusicStrength),
-    SetSfxMode(SfxProtectionMode),
-    ToggleVoiceClarity,
-    ToggleSmartScenes,
-    SetWetMix(f32),
     SetOutputGainDb(f32),
     SelectModel(ModelId),
     RequestImportModel(ModelId),
@@ -140,7 +133,6 @@ enum Message {
     RefreshDevicesAndApps,
     ToggleAppRoute(u32, bool),
     ToggleLicenses,
-    CyclePresetShortcut,
     CheckForUpdates,
     UpdateCheckFinished(Result<UpdateCheckResult, String>),
     AcceptAndInstallUpdate,
@@ -174,13 +166,7 @@ struct DesktopApp {
     routed_app_count: usize,
     model: ModelId,
     bypass: bool,
-    wet_mix: f32,
     output_gain_db: f32,
-    smart_scenes: bool,
-    music_strength: MusicStrength,
-    sfx_mode: SfxProtectionMode,
-    voice_clarity: bool,
-    active_preset: String,
     active_state: AudioSceneState,
     speech_pct: f32,
     music_pct: f32,
@@ -242,14 +228,7 @@ pub fn run_desktop_app(
     let settings = UserSettings::load_default();
     if let Ok(mut st) = state.lock() {
         st.model = settings.model;
-        st.smart_scenes = settings.smart_scenes;
-        st.clean_speech_guard = settings.smart_scenes;
-        st.wet_mix = settings.wet_mix;
-        st.music_strength = settings.music_strength;
-        st.sfx_mode = settings.sfx_mode;
-        st.voice_clarity = settings.voice_clarity;
         st.output_gain_db = settings.output_gain_db;
-        st.active_preset = settings.preset.clone();
         st.latency_ms = settings.model.spec().algorithmic_delay_samples as f64 / 48.0;
     }
 
@@ -339,13 +318,7 @@ impl DesktopApp {
             routed_app_count: 0,
             model: ModelId::DpdfNetHr,
             bypass: false,
-            wet_mix: 1.0,
             output_gain_db: 0.0,
-            smart_scenes: true,
-            music_strength: MusicStrength::Balanced,
-            sfx_mode: SfxProtectionMode::Standard,
-            voice_clarity: false,
-            active_preset: "auto".to_string(),
             active_state: AudioSceneState::WarmupSync,
             speech_pct: 0.0,
             music_pct: 0.0,
@@ -436,12 +409,6 @@ impl DesktopApp {
     fn persist_settings(&mut self) {
         self.settings.language = self.lang;
         self.settings.model = self.model;
-        self.settings.preset = self.active_preset.clone();
-        self.settings.music_strength = self.music_strength;
-        self.settings.sfx_mode = self.sfx_mode;
-        self.settings.voice_clarity = self.voice_clarity;
-        self.settings.smart_scenes = self.smart_scenes;
-        self.settings.wet_mix = self.wet_mix;
         self.settings.output_gain_db = self.output_gain_db;
         self.settings.capture_dev = self.capture_dev.clone();
         self.settings.output_dev = self.output_dev.clone();
@@ -456,13 +423,7 @@ impl DesktopApp {
             self.routed_app_count = st.routed_app_count;
             self.model = st.model;
             self.bypass = st.bypass;
-            self.wet_mix = st.wet_mix;
             self.output_gain_db = st.output_gain_db;
-            self.smart_scenes = st.smart_scenes;
-            self.music_strength = st.music_strength;
-            self.sfx_mode = st.sfx_mode;
-            self.voice_clarity = st.voice_clarity;
-            self.active_preset = st.active_preset.clone();
             self.active_state = st.active_state();
             self.music_reduction_db = st.music_reduction_db;
             self.last_rtf = st.last_rtf;
@@ -693,18 +654,12 @@ impl DesktopApp {
         let input_path = self.preclean_jobs[idx].input_path.clone();
         let models_dir = self.shared.models_dir.clone();
         let model = self.model;
-        let guard = self.smart_scenes;
-        let wet_mix = self.wet_mix;
-        let cfg = EngineAudioConfig {
-            music_strength: self.music_strength,
-            sfx_mode: self.sfx_mode,
-            voice_clarity: self.voice_clarity,
-        };
+        let cfg = EngineAudioConfig::default();
 
         Task::perform(
             async move {
                 let res = run_blocking(move || {
-                    clean_media_file(&ort, &models_dir, model, guard, wet_mix, cfg, &input_path)
+                    clean_media_file(&ort, &models_dir, model, true, 1.0, cfg, &input_path)
                 })
                 .await
                 .unwrap_or_else(|| Err("worker thread exited".to_string()));
@@ -781,76 +736,6 @@ impl DesktopApp {
             }
             Message::ToggleRecording => {
                 self.toggle_recording();
-                Task::none()
-            }
-            Message::SelectPreset(p) => {
-                if let Ok(mut st) = self.shared.state.lock() {
-                    st.apply_preset(p);
-                }
-                self.sync_from_shared();
-                self.persist_settings();
-                Task::none()
-            }
-            Message::CyclePresetShortcut => {
-                let next = match self.active_preset.as_str() {
-                    "auto" => "cinema_sfx",
-                    "cinema_sfx" => "strong",
-                    "strong" => "gentle",
-                    _ => "auto",
-                };
-                if let Ok(mut st) = self.shared.state.lock() {
-                    st.apply_preset(next);
-                }
-                self.sync_from_shared();
-                self.persist_settings();
-                Task::none()
-            }
-            Message::SetMusicStrength(ms) => {
-                if let Ok(mut st) = self.shared.state.lock() {
-                    st.music_strength = ms;
-                    st.active_preset = "custom".to_string();
-                }
-                self.sync_from_shared();
-                self.persist_settings();
-                Task::none()
-            }
-            Message::SetSfxMode(sm) => {
-                if let Ok(mut st) = self.shared.state.lock() {
-                    st.sfx_mode = sm;
-                    st.active_preset = "custom".to_string();
-                }
-                self.sync_from_shared();
-                self.persist_settings();
-                Task::none()
-            }
-            Message::ToggleVoiceClarity => {
-                if let Ok(mut st) = self.shared.state.lock() {
-                    st.voice_clarity = !st.voice_clarity;
-                    st.active_preset = "custom".to_string();
-                }
-                self.sync_from_shared();
-                self.persist_settings();
-                Task::none()
-            }
-            Message::ToggleSmartScenes => {
-                if let Ok(mut st) = self.shared.state.lock() {
-                    let next = !st.smart_scenes;
-                    st.smart_scenes = next;
-                    st.clean_speech_guard = next;
-                    st.active_preset = "custom".to_string();
-                }
-                self.sync_from_shared();
-                self.persist_settings();
-                Task::none()
-            }
-            Message::SetWetMix(val) => {
-                let clamped = val.clamp(0.0, 1.0);
-                if let Ok(mut st) = self.shared.state.lock() {
-                    st.wet_mix = clamped;
-                    st.active_preset = "custom".to_string();
-                }
-                self.sync_from_shared();
-                self.persist_settings();
                 Task::none()
             }
             Message::SetOutputGainDb(db) => {
@@ -1185,9 +1070,6 @@ impl DesktopApp {
                     if modifiers.control() && modifiers.shift() && c == "m" {
                         return Some(Message::ToggleMiniMode);
                     }
-                    if modifiers.alt() && modifiers.shift() && c == "m" {
-                        return Some(Message::CyclePresetShortcut);
-                    }
                     if modifiers.control() && c == "b" {
                         return Some(Message::ToggleBypass);
                     }
@@ -1470,30 +1352,7 @@ impl DesktopApp {
                 ],
                 8,
             ),
-            dir_row(
-                self.lang,
-                vec![
-                    button(centered_text(txt(t.preset_auto).size(11)))
-                        .padding([5, 8])
-                        .width(Length::Fill)
-                        .style(seg_btn_style(self.active_preset == "auto"))
-                        .on_press(Message::SelectPreset("auto"))
-                        .into(),
-                    button(centered_text(txt(t.preset_strong).size(11)))
-                        .padding([5, 8])
-                        .width(Length::Fill)
-                        .style(seg_btn_style(self.active_preset == "strong"))
-                        .on_press(Message::SelectPreset("strong"))
-                        .into(),
-                    button(centered_text(txt(t.preset_cinema).size(11)))
-                        .padding([5, 8])
-                        .width(Length::Fill)
-                        .style(seg_btn_style(self.active_preset == "cinema_sfx"))
-                        .on_press(Message::SelectPreset("cinema_sfx"))
-                        .into(),
-                ],
-                6,
-            ),
+            dir_heading(self.lang, txt(t.auto_title).size(12).color(ACCENT_AMBER)),
         ]
         .spacing(10)
         .padding(12);
@@ -1727,195 +1586,25 @@ impl DesktopApp {
         .width(Length::Fill)
         .style(card_style);
 
-        let preset_desc = match self.active_preset.as_str() {
-            "auto" => t.preset_desc_auto,
-            "strong" => t.preset_desc_strong,
-            "cinema_sfx" => t.preset_desc_cinema,
-            "gentle" => t.preset_desc_gentle,
-            _ => t.preset_desc_custom,
-        };
-        let presets_card = container(
+        let auto_card = container(
             column![
-                dir_heading(
-                    self.lang,
-                    txt_bold(t.presets_heading).size(13).color(TEXT_SECONDARY),
-                ),
+                dir_heading(self.lang, txt_bold(t.auto_title).size(13).color(ACCENT_AMBER)),
+                dir_heading(self.lang, txt(t.auto_description).size(12).color(TEXT_SECONDARY)),
                 dir_row(
                     self.lang,
                     vec![
-                        button(centered_text(txt_bold(t.preset_auto).size(12)))
-                            .padding([8, 10])
-                            .width(Length::Fill)
-                            .style(seg_btn_style(self.active_preset == "auto"))
-                            .on_press(Message::SelectPreset("auto"))
-                            .into(),
-                        button(centered_text(txt_bold(t.preset_strong).size(12)))
-                            .padding([8, 10])
-                            .width(Length::Fill)
-                            .style(seg_btn_style(self.active_preset == "strong"))
-                            .on_press(Message::SelectPreset("strong"))
-                            .into(),
-                        button(centered_text(txt_bold(t.preset_cinema).size(12)))
-                            .padding([8, 10])
-                            .width(Length::Fill)
-                            .style(seg_btn_style(self.active_preset == "cinema_sfx"))
-                            .on_press(Message::SelectPreset("cinema_sfx"))
-                            .into(),
-                        button(centered_text(txt_bold(t.preset_gentle).size(12)))
-                            .padding([8, 10])
-                            .width(Length::Fill)
-                            .style(seg_btn_style(self.active_preset == "gentle"))
-                            .on_press(Message::SelectPreset("gentle"))
+                        txt(t.output_gain).size(12).color(TEXT_SECONDARY).into(),
+                        Space::with_width(Length::Fill).into(),
+                        txt(format!("{:+.1} dB", self.output_gain_db))
+                            .size(12)
+                            .color(ACCENT_AMBER)
                             .into(),
                     ],
-                    8,
+                    4,
                 ),
-                dir_heading(
-                    self.lang,
-                    txt(preset_desc).size(12).color(TEXT_SECONDARY),
-                ),
-                dir_row(
-                    self.lang,
-                    vec![
-                        column![
-                            dir_heading(
-                                self.lang,
-                                txt(t.strength_heading).size(12).color(TEXT_SECONDARY),
-                            ),
-                            dir_row(
-                                self.lang,
-                                vec![
-                                    button(centered_text(txt(t.strength_gentle).size(12)))
-                                        .padding([7, 8])
-                                        .width(Length::Fill)
-                                        .style(seg_btn_style(self.music_strength == MusicStrength::Gentle))
-                                        .on_press(Message::SetMusicStrength(MusicStrength::Gentle))
-                                        .into(),
-                                    button(centered_text(txt(t.strength_balanced).size(12)))
-                                        .padding([7, 8])
-                                        .width(Length::Fill)
-                                        .style(seg_btn_style(self.music_strength == MusicStrength::Balanced))
-                                        .on_press(Message::SetMusicStrength(MusicStrength::Balanced))
-                                        .into(),
-                                    button(centered_text(txt(t.strength_ultra).size(12)))
-                                        .padding([7, 8])
-                                        .width(Length::Fill)
-                                        .style(seg_btn_style(self.music_strength == MusicStrength::Ultra))
-                                        .on_press(Message::SetMusicStrength(MusicStrength::Ultra))
-                                        .into(),
-                                ],
-                                6,
-                            ),
-                        ]
-                        .spacing(6)
-                        .width(Length::Fill)
-                        .into(),
-                        column![
-                            dir_heading(
-                                self.lang,
-                                txt(t.sfx_mode_heading).size(12).color(TEXT_SECONDARY),
-                            ),
-                            dir_row(
-                                self.lang,
-                                vec![
-                                    button(centered_text(txt(t.sfx_off).size(12)))
-                                        .padding([7, 8])
-                                        .width(Length::Fill)
-                                        .style(seg_btn_style(self.sfx_mode == SfxProtectionMode::Off))
-                                        .on_press(Message::SetSfxMode(SfxProtectionMode::Off))
-                                        .into(),
-                                    button(centered_text(txt(t.sfx_standard).size(12)))
-                                        .padding([7, 8])
-                                        .width(Length::Fill)
-                                        .style(seg_btn_style(self.sfx_mode == SfxProtectionMode::Standard))
-                                        .on_press(Message::SetSfxMode(SfxProtectionMode::Standard))
-                                        .into(),
-                                    button(centered_text(txt(t.sfx_extended).size(12)))
-                                        .padding([7, 8])
-                                        .width(Length::Fill)
-                                        .style(seg_btn_style(self.sfx_mode == SfxProtectionMode::Extended))
-                                        .on_press(Message::SetSfxMode(SfxProtectionMode::Extended))
-                                        .into(),
-                                ],
-                                6,
-                            ),
-                        ]
-                        .spacing(6)
-                        .width(Length::Fill)
-                        .into(),
-                    ],
-                    12,
-                ),
-                dir_row(
-                    self.lang,
-                    vec![
-                        button(centered_text(txt_bold(t.voice_clarity).size(12)))
-                            .padding([8, 12])
-                            .width(Length::Fill)
-                            .style(seg_btn_style(self.voice_clarity))
-                            .on_press(Message::ToggleVoiceClarity)
-                            .into(),
-                        button(centered_text(txt_bold(t.smart_scenes).size(12)))
-                            .padding([8, 12])
-                            .width(Length::Fill)
-                            .style(seg_btn_style(self.smart_scenes))
-                            .on_press(Message::ToggleSmartScenes)
-                            .into(),
-                    ],
-                    8,
-                ),
-                dir_row(
-                    self.lang,
-                    vec![
-                        column![
-                            dir_row(
-                                self.lang,
-                                vec![
-                                    txt(t.wet_mix)
-                                        .size(12)
-                                        .color(TEXT_SECONDARY)
-                                        .into(),
-                                    Space::with_width(Length::Fill).into(),
-                                    txt(format!("{}%", (self.wet_mix * 100.0).round() as i32))
-                                        .size(12)
-                                        .color(ACCENT_AMBER)
-                                        .into(),
-                                ],
-                                4,
-                            ),
-                            slider(0.0..=1.0, self.wet_mix, Message::SetWetMix)
-                                .step(0.01_f32)
-                                .style(studio_slider_style),
-                        ]
-                        .spacing(4)
-                        .width(Length::Fill)
-                        .into(),
-                        column![
-                            dir_row(
-                                self.lang,
-                                vec![
-                                    txt(t.output_gain)
-                                        .size(12)
-                                        .color(TEXT_SECONDARY)
-                                        .into(),
-                                    Space::with_width(Length::Fill).into(),
-                                    txt(format!("{:+.1} dB", self.output_gain_db))
-                                        .size(12)
-                                        .color(ACCENT_AMBER)
-                                        .into(),
-                                ],
-                                4,
-                            ),
-                            slider(-6.0..=6.0, self.output_gain_db, Message::SetOutputGainDb)
-                                .step(0.25_f32)
-                                .style(studio_slider_style),
-                        ]
-                        .spacing(4)
-                        .width(Length::Fill)
-                        .into(),
-                    ],
-                    14,
-                ),
+                slider(-6.0..=6.0, self.output_gain_db, Message::SetOutputGainDb)
+                    .step(0.25_f32)
+                    .style(studio_slider_style),
             ]
             .spacing(10),
         )
@@ -1923,7 +1612,7 @@ impl DesktopApp {
         .width(Length::Fill)
         .style(card_style);
 
-        column![actions, scope_card, presets_card].spacing(10).into()
+        column![actions, scope_card, auto_card].spacing(10).into()
     }
 
     fn view_engines_tab(&self, t: &'static i18n::GuiText) -> Element<'_, Message> {
@@ -2349,7 +2038,7 @@ impl DesktopApp {
                     self.lang,
                     txt_bold(t.shortcuts_title).size(13).color(TEXT_PRIMARY),
                 ),
-                txt("Ctrl+Space: Start/Stop  •  Ctrl+B: Bypass  •  Alt+Shift+M: Cycle Presets  •  Ctrl+R: Record WAV  •  Ctrl+Shift+M: Mini Mode  •  Ctrl+1..4: Tabs")
+                txt("Ctrl+Space: Start/Stop  •  Ctrl+B: Bypass  •  Ctrl+R: Record WAV  •  Ctrl+Shift+M: Mini Mode  •  Ctrl+1..4: Tabs")
                     .size(11)
                     .color(TEXT_SECONDARY),
             ]

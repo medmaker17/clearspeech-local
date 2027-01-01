@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generates deterministic golden DSP test vectors directly from the TypeScript
- * v0.2.3 DSP modules (`src/dsp/*.ts`) into
- * `rust/crates/clearspeech-dsp/tests/fixtures/dsp_golden.json`.
+ * DSP modules in src/dsp into Rust test fixtures.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -75,6 +74,31 @@ function runGuardHops(CleanSpeechGuard, dry, wet, sr = 48000) {
   return { gates, out };
 }
 
+// Exercise the same delayed bins with a strong center, partial confidence,
+// fully correlated panned mono, anti-phase stereo and an isolated high note.
+function spatialCases(SpatialGuide) {
+  const guide = new SpatialGuide();
+  return [
+    [0.25, 1, 0.8], [0.07, 1, 0.8], [0, 0.75, 0.8], [0, -1, 0.8], [0.25, 1, 0],
+  ].map(([side, pan, low]) => {
+    const left = new Float32Array(962);
+    const right = new Float32Array(962);
+    left.set([1, -0.5], 10);
+    right.set([pan, -0.5 * pan], 10);
+    left.set([0.25, side], 40);
+    right.set([0.25 * pan, -side], 40);
+    guide.analyze(left, right);
+    const power = new Float64Array(481);
+    power[5] = low;
+    power[20] = 0.5;
+    const wet = new Float32Array(962);
+    wet.set([0.2, -0.1], 10);
+    wet.set([0.15, 0.05], 40);
+    guide.refine(left, wet, power, new Float64Array(481).fill(0.2), 0.85, 0.75);
+    return { side, pan, low, confidence: guide.confidence, wet: [wet[10], wet[11], wet[40], wet[41]] };
+  });
+}
+
 async function main() {
   const esbuild = resolveEsbuild();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-dsp-golden-'));
@@ -89,6 +113,8 @@ export { createVorbisWindow, Fft960, FFT_LEN_960, FREQ_BINS_960 } from ${JSON.st
 export { CleanSpeechGuard } from ${JSON.stringify(path.join(ROOT, 'src/dsp/clean-speech-guard.ts'))};
 export { AudioSceneEngine } from ${JSON.stringify(path.join(ROOT, 'src/dsp/audio-scene.ts'))};
 export { DelayCompensatedMixer, safetyPeakLimit } from ${JSON.stringify(path.join(ROOT, 'src/dsp/delay-mix.ts'))};
+export { AutoLeveler } from ${JSON.stringify(path.join(ROOT, 'src/dsp/auto-leveler.ts'))};
+export { SpatialGuide } from ${JSON.stringify(path.join(ROOT, 'src/dsp/spatial.ts'))};
 export { DualMonoTracker } from ${JSON.stringify(path.join(ROOT, 'src/dsp/dual-mono.ts'))};
 export { StreamingStereoResampler } from ${JSON.stringify(path.join(ROOT, 'src/dsp/resampler.ts'))};
 `
@@ -318,10 +344,107 @@ export { StreamingStereoResampler } from ${JSON.stringify(path.join(ROOT, 'src/d
         }
         return { gates, states };
       })(),
+      enhancedAuto: (() => {
+        // 1.5 s deterministic stereo stream exercising:
+        //   0.00-0.10s warmup silence
+        //   0.10-0.45s centered speech + wide stereo music (triggers wet stereo projection)
+        //   0.45-0.85s music-only controlled pause (triggers enhanced pause gate to 0.14 + leveler hold)
+        //   0.85-1.05s quiet centered speech return + wide music (triggers fast onset open)
+        //   1.05-1.25s polarity-reversed wet + music (triggers stereo unity restore)
+        //   1.25-1.50s hard-panned L speech + music (keeps stereo unity)
+        const total = Math.round(sr * 1.5);
+        const dryL = new Float32Array(total);
+        const dryR = new Float32Array(total);
+        const wetL = new Float32Array(total);
+        const wetR = new Float32Array(total);
+        for (let i = 0; i < total; i++) {
+          const t = i / sr;
+          if (t < 0.10) continue;
+          const mMid = 0.16 * Math.sin(2 * Math.PI * 190 * t) + 0.10 * Math.sin(2 * Math.PI * 330 * t);
+          const mSide = 0.12 * Math.sin(2 * Math.PI * 277 * t + 0.7) + 0.08 * Math.cos(2 * Math.PI * 415 * t);
+          const mL = mMid + mSide;
+          const mR = mMid - mSide;
+          const sp = 0.12 * Math.sin(2 * Math.PI * 220 * t) + 0.06 * Math.sin(2 * Math.PI * 520 * t);
+          if (t < 0.45) {
+            dryL[i] = sp + mL;
+            dryR[i] = sp + mR;
+            wetL[i] = sp + 0.12 * mL;
+            wetR[i] = sp + 0.12 * mR;
+          } else if (t < 0.85) {
+            dryL[i] = mL;
+            dryR[i] = mR;
+            wetL[i] = 0.015 * mL;
+            wetR[i] = 0.015 * mR;
+          } else if (t < 1.05) {
+            dryL[i] = 0.35 * sp + mL;
+            dryR[i] = 0.35 * sp + mR;
+            wetL[i] = 0.35 * sp + 0.05 * mL;
+            wetR[i] = 0.35 * sp + 0.05 * mR;
+          } else if (t < 1.25) {
+            dryL[i] = sp + mL;
+            dryR[i] = -sp + mR;
+            wetL[i] = sp + 0.05 * mL;
+            wetR[i] = -sp + 0.05 * mR;
+          } else {
+            dryL[i] = sp + mL;
+            dryR[i] = mR;
+            wetL[i] = sp + 0.02 * mL;
+            wetR[i] = 0.02 * mR;
+          }
+        }
+        const runPart = (blockSize) => {
+          const mx = new dsp.DelayCompensatedMixer(0, 4096, sr);
+          const sc = new dsp.AudioSceneEngine(sr);
+          sc.setEnabled(true);
+          mx.setAudioScene(sc);
+          mx.setAutoLeveler(new dsp.AutoLeveler(sr));
+          mx.setMusicStrength('balanced');
+          mx.setWetMix(1.0);
+          mx.setEnhancedAutoDsp(true);
+          const outL = new Float32Array(total);
+          const outR = new Float32Array(total);
+          for (let pos = 0; pos < total; pos += blockSize) {
+            const end = Math.min(total, pos + blockSize);
+            mx.processBlock(
+              dryL.subarray(pos, end),
+              dryR.subarray(pos, end),
+              wetL.subarray(pos, end),
+              wetR.subarray(pos, end),
+              outL.subarray(pos, end),
+              outR.subarray(pos, end)
+            );
+          }
+          return { outL, outR };
+        };
+        const r480 = runPart(480);
+        const r128 = runPart(128);
+        let maxPartDiff = 0;
+        for (let i = 0; i < total; i++) {
+          maxPartDiff = Math.max(
+            maxPartDiff,
+            Math.abs(r480.outL[i] - r128.outL[i]),
+            Math.abs(r480.outR[i] - r128.outR[i])
+          );
+        }
+        if (maxPartDiff > 1e-6) {
+          throw new Error(`480 vs 128 partition mismatch: ${maxPartDiff}`);
+        }
+        // Sample every 120th sample (2.5 ms) to keep golden JSON compact yet dense
+        const stride = 120;
+        const sampledL = [];
+        const sampledR = [];
+        for (let i = 0; i < total; i += stride) {
+          sampledL.push(r480.outL[i]);
+          sampledR.push(r480.outR[i]);
+        }
+        return { total, stride, sampledL, sampledR };
+      })(),
     };
 
     fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
     fs.writeFileSync(OUT_PATH, JSON.stringify(golden));
+    const spatialPath = path.join(path.dirname(OUT_PATH), 'spatial_golden.json');
+    fs.writeFileSync(spatialPath, JSON.stringify(spatialCases(dsp.SpatialGuide), null, 2) + '\n');
     console.log(`Wrote golden fixtures to ${OUT_PATH} (${(fs.statSync(OUT_PATH).size / 1024).toFixed(1)} KB)`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

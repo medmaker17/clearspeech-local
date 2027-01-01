@@ -73,17 +73,9 @@
       </div>
     </section>
 
-    <section id="presets-card" class="card presets-card">
-      <div class="preset-card-head">
-        <span id="presets-heading" class="section-title"></span>
-      </div>
-      <div class="preset-grid" role="group">
-        <button id="preset-auto" type="button" class="seg-btn active"></button>
-        <button id="preset-strong" type="button" class="seg-btn"></button>
-        <button id="preset-cinema" type="button" class="seg-btn"></button>
-        <button id="preset-gentle" type="button" class="seg-btn"></button>
-      </div>
-      <p id="preset-desc" class="preset-desc"></p>
+    <section class="card auto-card" aria-labelledby="auto-title">
+      <h2 id="auto-title" class="section-title"></h2>
+      <p id="auto-description" class="hint"></p>
     </section>
 
     <section id="dual-engine-strip" class="card strip-card">
@@ -148,63 +140,11 @@
       </summary>
 
       <div class="advanced-body">
-        <div class="adv-section">
-          <div class="preset-row">
-            <span id="strength-heading" class="section-title"></span>
-            <div class="segmented" role="group">
-              <button id="strength-gentle" type="button" class="seg-btn"></button>
-              <button id="strength-balanced" type="button" class="seg-btn active"></button>
-              <button id="strength-ultra" type="button" class="seg-btn"></button>
-            </div>
-          </div>
-          <div class="preset-row" style="margin-top: 8px;">
-            <span id="sfx-mode-heading" class="section-title"></span>
-            <div class="segmented" role="group">
-              <button id="sfx-off" type="button" class="seg-btn"></button>
-              <button id="sfx-standard" type="button" class="seg-btn"></button>
-              <button id="sfx-extended" type="button" class="seg-btn active"></button>
-            </div>
-          </div>
-          <div style="margin-top: 8px;">
-            <button id="voice-clarity-btn" type="button" class="btn-smart-toggle" aria-pressed="false">
-              <span id="voice-clarity-label"></span>
-            </button>
-            <p id="voice-clarity-hint" class="hint"></p>
-          </div>
-        </div>
-
-        <div class="adv-section">
-          <div class="mix-row">
-            <div class="mix-header">
-              <label for="wet-slider" id="mix-label"></label>
-              <span id="mix-readout" class="mono">100%</span>
-            </div>
-            <input id="wet-slider" type="range" min="0" max="100" step="1" value="100" />
-            <div class="mix-ends">
-              <span id="mix-orig"></span>
-              <span id="mix-proc"></span>
-            </div>
-          </div>
-          <p id="bypass-hint" class="hint"></p>
-        </div>
-
+        <p id="bypass-hint" class="hint"></p>
         <div id="scene-card" class="adv-section">
           <div class="scene-top">
             <span id="scene-heading" class="section-title"></span>
           </div>
-          <button id="scene-toggle-btn" type="button" class="btn-smart-toggle active" aria-pressed="true">
-            <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 2v4"/>
-              <path d="m16.2 7.8 2.9-2.9"/>
-              <path d="M18 12h4"/>
-              <path d="m16.2 16.2 2.9 2.9"/>
-              <path d="M12 18v4"/>
-              <path d="m4.9 19.1 2.9-2.9"/>
-              <path d="M2 12h4"/>
-              <path d="m4.9 4.9 2.9 2.9"/>
-            </svg>
-            <span id="smart-scenes-label"></span>
-          </button>
           <p id="scene-meta" class="hint"></p>
           <div class="scene-chips">
             <span id="chip-limiter" class="scene-chip"></span>

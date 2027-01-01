@@ -71,6 +71,19 @@ impl NeuralSession for CleanMockSession {
     }
 }
 
+// Keep the post-filter engaged while the stereo rings wrap and resynchronize.
+struct AttenuatingSession;
+impl NeuralSession for AttenuatingSession {
+    type Error = ();
+    fn run(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) -> Result<(), ()> {
+        CleanMockSession.run(inputs, outputs)?;
+        for value in &mut *outputs[0] {
+            *value *= 0.4;
+        }
+        Ok(())
+    }
+}
+
 struct PoisonMockSession;
 impl NeuralSession for PoisonMockSession {
     type Error = ();
@@ -111,6 +124,7 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
     mixer.set_voice_clarity(true);
     mixer.set_audio_scene(Some(AudioSceneEngine::new(48_000)));
     mixer.set_auto_leveler(Some(AutoLeveler::new(48_000)));
+    mixer.set_enhanced_auto_dsp(true);
     let mut dual_mono = DualMonoTracker::new(48_000, 2.5);
     let mut res3 = Resampler3to1::new();
     let mut res44 = StreamingStereoResampler::new(48_000, 44_100, 512, 128);
@@ -129,7 +143,15 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
     let mut stemgen = StemgenDsp::new();
     let mut sess = CleanMockSession;
 
-    let hop480 = [0.05_f32; 480];
+    let stereo = |sign: f32| -> [f32; 480] {
+        core::array::from_fn(|i| {
+            let phase = core::f32::consts::TAU * i as f32 / 480.0;
+            0.1 * (3.0 * phase).sin() + sign * 0.02 * (19.0 * phase).cos()
+        })
+    };
+    let hop480 = stereo(1.0);
+    let right480 = stereo(-1.0);
+    let quiet480 = [0.001_f32; 480];
     let hop512 = [0.05_f32; 512];
     let hop768 = [0.05_f32; 768];
     let hop256 = [0.05_f32; 256];
@@ -141,7 +163,7 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
     assert_zero_allocs(
         "500 hops across all DSP primitives and model wrappers",
         || {
-            for _ in 0..500 {
+            for hop in 0..500 {
                 fft512.rfft(&in512, &mut spec512);
                 fft512.irfft(&spec512, &mut out512);
                 fft960.rfft(&in960, &mut spec960);
@@ -150,13 +172,21 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
                 let _ = guard.step_sample(0.1, 0.1, 0.05, 0.05);
                 let _ = scene.step_sample(0.1, 0.1, 0.05, 0.05);
                 let _ = arbiter.step_sample(0.1, 0.1, 0.05, 0.05);
-                let _ = leveler.process_sample(0.1, 0.1, 1.0);
+                let _ = leveler.process_sample_with_mode(0.1, 0.1, 1.0, true, hop % 5 == 0);
+                // Exercise enhanced pause gate, wet stereo projection, and stereo transitions
+                let (m_in_l, m_in_r, m_wet_l, m_wet_r): (&[f32], &[f32], &[f32], &[f32]) =
+                    match hop % 20 {
+                        0..=5 => (&hop480, &right480, &hop480, &right480),
+                        6..=11 => (&hop480, &right480, &quiet480, &quiet480),
+                        12..=15 => (&hop480, &hop480, &hop480, &hop480),
+                        _ => (&hop480, &right480, &hop480, &quiet480),
+                    };
                 mixer.process_block(
-                    &hop512,
-                    &hop512,
-                    Some((&hop512, &hop512)),
-                    &mut out_l[..512],
-                    &mut out_r[..512],
+                    m_in_l,
+                    m_in_r,
+                    Some((m_wet_l, m_wet_r)),
+                    &mut out_l[..480],
+                    &mut out_r[..480],
                     None,
                 );
                 let _ = dual_mono.step(&hop480, &hop480);
@@ -173,13 +203,16 @@ fn zero_allocations_across_500_hops_all_dsp_and_engines() {
                     },
                 );
 
-                let _ = dpdf.process_hop(
-                    &mut sess,
+                let split = (40..200).contains(&hop) || hop >= 470;
+                let mono = dpdf.process_hop(
+                    &mut AttenuatingSession,
                     &hop480,
-                    &hop480,
+                    if split { &right480 } else { &hop480 },
                     &mut out_l[..480],
                     &mut out_r[..480],
                 );
+                // Rejoin on the 250th consecutive mono hop after stereo.
+                assert_eq!(mono, Ok(hop < 40 || (449..470).contains(&hop)));
                 let _ = fe.process_hop(
                     &mut sess,
                     &hop512,
@@ -215,6 +248,30 @@ fn nan_inf_subnormal_fault_injection_never_latches() {
     mixer.process_block(&bad, &bad, Some((&bad, &bad)), &mut ol, &mut or, None);
     assert!(ol.iter().all(|x| x.is_finite()));
     assert!(or.iter().all(|x| x.is_finite()));
+
+    let mut enh_mixer = DelayCompensatedMixer::new(0, 512);
+    enh_mixer.set_sample_rate(48_000);
+    enh_mixer.set_audio_scene(Some(AudioSceneEngine::new(48_000)));
+    enh_mixer.set_auto_leveler(Some(AutoLeveler::new(48_000)));
+    enh_mixer.set_music_strength(clearspeech_dsp::MusicStrength::Balanced);
+    enh_mixer.set_enhanced_auto_dsp(true);
+    let mut ol480 = [0.0_f32; 480];
+    let mut or480 = [0.0_f32; 480];
+    let mut bad480 = [0.1_f32; 480];
+    bad480[0] = f32::NAN;
+    bad480[1] = f32::INFINITY;
+    bad480[2] = f32::NEG_INFINITY;
+    bad480[3] = 1e-42_f32;
+    enh_mixer.process_block(
+        &bad480,
+        &bad480,
+        Some((&bad480, &bad480)),
+        &mut ol480,
+        &mut or480,
+        None,
+    );
+    assert!(ol480.iter().all(|x| x.is_finite()));
+    assert!(or480.iter().all(|x| x.is_finite()));
 
     let meta = DpdfNetMeta {
         state_size: 16,

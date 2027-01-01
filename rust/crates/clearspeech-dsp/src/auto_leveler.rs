@@ -69,6 +69,23 @@ impl AutoLeveler {
         g_eff: f64,
         allow_track: bool,
     ) -> (f32, f32, bool) {
+        self.process_sample_with_mode(l, r, g_eff, allow_track, false)
+    }
+
+    /// Processes one stereo sample `(l, r)` with explicit `allow_track` gating and
+    /// `hold` mode. When `hold` is true and `g_eff > 0.0`, partial tracking sums are
+    /// discarded and `target_gain` is pinned to `current_gain` (preventing slewing
+    /// during pause attenuation and recovery) while retaining the C1 unity blend and
+    /// peak limiter. When `g_eff <= 0.0`, exact dry priority is preserved.
+    #[inline]
+    pub fn process_sample_with_mode(
+        &mut self,
+        l: f32,
+        r: f32,
+        g_eff: f64,
+        allow_track: bool,
+        hold: bool,
+    ) -> (f32, f32, bool) {
         if g_eff <= 0.0 {
             self.sample_count = 0;
             self.sum_sq = 0.0;
@@ -83,31 +100,38 @@ impl AutoLeveler {
 
         let lf = sanitize_f32(l) as f64;
         let rf = sanitize_f32(r) as f64;
-        self.sum_sq += 0.5 * (lf * lf + rf * rf);
-        self.sample_count += 1;
 
-        let track_active = allow_track && g_eff > 0.15;
-        if self.sample_count >= self.hop_samples {
-            let rms = (self.sum_sq / (self.sample_count as f64) + 1e-12).sqrt();
-            self.sum_sq = 0.0;
+        if hold {
             self.sample_count = 0;
+            self.sum_sq = 0.0;
+            self.target_gain = self.current_gain;
+        } else {
+            self.sum_sq += 0.5 * (lf * lf + rf * rf);
+            self.sample_count += 1;
 
-            if track_active {
-                if rms > 0.015 {
-                    let alpha = if rms > self.rms_env { 0.008 } else { 0.0015 };
-                    self.rms_env = (1.0 - alpha) * self.rms_env + alpha * rms;
+            let track_active = allow_track && g_eff > 0.15;
+            if self.sample_count >= self.hop_samples {
+                let rms = (self.sum_sq / (self.sample_count as f64) + 1e-12).sqrt();
+                self.sum_sq = 0.0;
+                self.sample_count = 0;
+
+                if track_active {
+                    if rms > 0.015 {
+                        let alpha = if rms > self.rms_env { 0.008 } else { 0.0015 };
+                        self.rms_env = (1.0 - alpha) * self.rms_env + alpha * rms;
+                    }
+                    self.target_gain = (0.095 / self.rms_env.max(1e-4)).clamp(0.95, 1.50);
+                } else {
+                    self.target_gain = 0.92 * self.target_gain + 0.08;
                 }
-                self.target_gain = (0.095 / self.rms_env.max(1e-4)).clamp(0.95, 1.50);
-            } else {
-                self.target_gain = 0.92 * self.target_gain + 0.08;
             }
-        }
 
-        let target = self.target_gain;
-        if target > self.current_gain {
-            self.current_gain = target.min(self.current_gain * self.max_slew_ratio);
-        } else if target < self.current_gain {
-            self.current_gain = target.max(self.current_gain / self.max_slew_ratio);
+            let target = self.target_gain;
+            if target > self.current_gain {
+                self.current_gain = target.min(self.current_gain * self.max_slew_ratio);
+            } else if target < self.current_gain {
+                self.current_gain = target.max(self.current_gain / self.max_slew_ratio);
+            }
         }
 
         let t = (g_eff / 0.15).clamp(0.0, 1.0);

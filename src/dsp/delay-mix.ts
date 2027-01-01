@@ -152,6 +152,40 @@ export interface BlockAudioMetrics {
   peakLimiterHits?: number;
 }
 
+const ENHANCED_DUCK_FLOOR = 0.14;
+const PAUSE_ENTER_RATIO = 0.08;
+const PAUSE_ENTER_WET_MAX = 0.010;
+const PAUSE_ENTER_HOPS = 3;
+const PAUSE_OPEN_MOD_RATIO = 0.12;
+const PAUSE_OPEN_QUIET_WET_MIN = 0.006;
+const PAUSE_OPEN_QUIET_RATIO = 0.035;
+const PAUSE_OPEN_MOD_HOPS = 2;
+const PAUSE_OPEN_STRONG_RATIO = 0.30;
+const PAUSE_OPEN_STRONG_WET_MIN = 0.006;
+const PAUSE_LOSS_RES_HOPS = 2;
+const PAUSE_FAST_WET_MIN = 0.004;
+const PAUSE_FAST_RATIO = 0.35;
+const PAUSE_FAST_QUIET_WET_MIN = 0.010;
+const PAUSE_FAST_QUIET_RATIO = 0.07;
+const PAUSE_FAST_PREOPEN_GAIN = 0.60;
+const PAUSE_CLOSE_SEC = 0.040;
+const PAUSE_OPEN_SEC = 0.003;
+
+const STEREO_K_MIN = 0.18;
+const STEREO_K_MILD = 0.55;
+const STEREO_MSR_LO = 0.80;
+const STEREO_MSR_HI = 1.00;
+const STEREO_WET_RMS_MIN = 0.006;
+const STEREO_ENTER_CORR = 0.75;
+const STEREO_EXIT_CORR = 0.60;
+const STEREO_ENTER_IMBAL_DB = 3.2;
+const STEREO_EXIT_IMBAL_DB = 4.8;
+const STEREO_ENTER_HOPS = 3;
+const STEREO_NARROW_SEC = 0.020;
+const STEREO_OPEN_SEC = 0.005;
+const STEREO_SMOOTH_OLD = Math.exp(-0.01 / 0.04);
+const STEREO_SMOOTH_NEW = 1.0 - STEREO_SMOOTH_OLD;
+
 function duckFloorForStrength(strength: MusicStrength): number {
   switch (strength) {
     case 'off':
@@ -196,6 +230,43 @@ export class DelayCompensatedMixer {
   private duckHoldHops = 0;
   private duckTarget = 1.0;
   private duckGain = 1.0;
+  private enhancedAutoDsp = false;
+  private pauseFastSamples = 96;
+  private pauseCloseStep = (1.0 - ENHANCED_DUCK_FLOOR) / 1920.0;
+  private pauseOpenStep = (1.0 - ENHANCED_DUCK_FLOOR) / 144.0;
+  private pauseSumDSq = 0;
+  private pauseSumRLSq = 0;
+  private pauseSumRRSq = 0;
+  private pauseSumHLSq = 0;
+  private pauseSumHRSq = 0;
+  private pauseCount = 0;
+  private pauseFastSumWLSq = 0;
+  private pauseFastSumWRSq = 0;
+  private pauseFastSumRLSq = 0;
+  private pauseFastSumRRSq = 0;
+  private pauseFastCount = 0;
+  private pauseClosed = false;
+  private pauseFastPreopen = false;
+  private pauseHopVetoed = false;
+  private stereoHopVetoed = false;
+  private pauseEnterHops = 0;
+  private pauseOpenHops = 0;
+  private pauseNoResHops = 0;
+  private stereoNarrowStep = (1.0 - STEREO_K_MIN) / 2880.0;
+  private stereoOpenStep = (1.0 - STEREO_K_MIN) / 240.0;
+  private stereoSumLL = 0;
+  private stereoSumRR = 0;
+  private stereoSumLR = 0;
+  private stereoCount = 0;
+  private stereoEmaLL = 0;
+  private stereoEmaRR = 0;
+  private stereoEmaLR = 0;
+  private stereoCenterHops = 0;
+  private stereoKTarget = 1.0;
+  private stereoK = 1.0;
+  private stereoMsrErEma = 0;
+  private stereoMsrEwEma = 0;
+  private lastPauseEr = 0;
   private clarityMix = 0.0;
 
   private redDrySq = 0;
@@ -215,15 +286,85 @@ export class DelayCompensatedMixer {
   setSampleRate(sr: number): void {
     this.sampleRate = Math.max(8000, Math.round(sr));
     this.hopSamples = Math.max(128, Math.round(this.sampleRate * 0.01));
+    this.pauseFastSamples = Math.max(16, Math.round(this.sampleRate * 0.002));
+    const span = 1.0 - ENHANCED_DUCK_FLOOR;
+    this.pauseCloseStep = Math.max(1e-6, Math.min(1.0, span / Math.max(1.0, this.sampleRate * PAUSE_CLOSE_SEC)));
+    this.pauseOpenStep = Math.max(1e-6, Math.min(1.0, span / Math.max(1.0, this.sampleRate * PAUSE_OPEN_SEC)));
+    const kSpan = 1.0 - STEREO_K_MIN;
+    this.stereoNarrowStep = Math.max(1e-6, Math.min(1.0, kSpan / Math.max(1.0, this.sampleRate * STEREO_NARROW_SEC)));
+    this.stereoOpenStep = Math.max(1e-6, Math.min(1.0, kSpan / Math.max(1.0, this.sampleRate * STEREO_OPEN_SEC)));
     this.subBassHpf.configureHighpass(this.sampleRate, 75, Math.SQRT1_2);
     this.clarityEq.configurePeakingEq(this.sampleRate, 2800, 0.9, 2.0);
   }
 
+  setEnhancedAutoDsp(enabled: boolean): void {
+    if (this.enhancedAutoDsp !== enabled) {
+      this.enhancedAutoDsp = enabled;
+      this.resetEnhancedState();
+    }
+  }
+
+  getEnhancedAutoDsp(): boolean {
+    return this.enhancedAutoDsp;
+  }
+
+  resetEnhancedState(): void {
+    this.clearPauseEvidence();
+    this.clearStereoEvidence();
+    this.pauseHopVetoed = this.pauseCount > 0;
+    this.stereoHopVetoed = this.stereoCount > 0;
+    this.duckTarget = 1.0;
+    this.stereoKTarget = 1.0;
+  }
+
+  private clearStereoEvidence(): void {
+    this.stereoSumLL = 0;
+    this.stereoSumRR = 0;
+    this.stereoSumLR = 0;
+    this.stereoEmaLL = 0;
+    this.stereoEmaRR = 0;
+    this.stereoEmaLR = 0;
+    this.stereoCenterHops = 0;
+    this.stereoMsrErEma = 0;
+    this.stereoMsrEwEma = 0;
+    this.lastPauseEr = 0;
+  }
+
+  private clearPauseEvidence(): void {
+    this.pauseSumDSq = 0;
+    this.pauseSumRLSq = 0;
+    this.pauseSumRRSq = 0;
+    this.pauseSumHLSq = 0;
+    this.pauseSumHRSq = 0;
+    this.pauseFastSumWLSq = 0;
+    this.pauseFastSumWRSq = 0;
+    this.pauseFastSumRLSq = 0;
+    this.pauseFastSumRRSq = 0;
+    this.pauseFastCount = 0;
+    this.pauseClosed = false;
+    this.pauseFastPreopen = false;
+    this.pauseEnterHops = 0;
+    this.pauseOpenHops = 0;
+    this.pauseNoResHops = 0;
+  }
+
+  private isEnhancedActive(): boolean {
+    return (
+      this.enhancedAutoDsp &&
+      this.musicStrength === 'balanced' &&
+      Boolean(this.audioScene && this.audioScene.isEnabled())
+    );
+  }
+
   setMusicStrength(strength: MusicStrength): void {
+    const changed = this.musicStrength !== strength;
     this.musicStrength = strength;
     if (strength === 'off') {
       this.duckHoldHops = 0;
       this.duckTarget = 1.0;
+    }
+    if (changed) {
+      this.resetEnhancedState();
     }
   }
 
@@ -260,7 +401,11 @@ export class DelayCompensatedMixer {
   }
 
   setDelaySamples(samples: number): void {
-    this.delaySamples = Math.max(0, Math.round(samples));
+    const clamped = Math.max(0, Math.round(samples));
+    if (this.delaySamples !== clamped) {
+      this.delaySamples = clamped;
+      this.resetEnhancedState();
+    }
   }
 
   getDelaySamples(): number {
@@ -272,6 +417,9 @@ export class DelayCompensatedMixer {
   }
 
   setBypass(enabled: boolean): void {
+    if (enabled && !this.bypass) {
+      this.resetEnhancedState();
+    }
     this.bypass = enabled;
   }
 
@@ -307,6 +455,14 @@ export class DelayCompensatedMixer {
     this.duckHoldHops = 0;
     this.duckTarget = 1.0;
     this.duckGain = 1.0;
+    this.clearPauseEvidence();
+    this.clearStereoEvidence();
+    this.pauseCount = 0;
+    this.stereoCount = 0;
+    this.pauseHopVetoed = false;
+    this.stereoHopVetoed = false;
+    this.stereoKTarget = 1.0;
+    this.stereoK = 1.0;
     this.clarityMix = 0.0;
     this.redDrySq = 0;
     this.redOutSq = 0;
@@ -340,6 +496,8 @@ export class DelayCompensatedMixer {
     const n = inL.length;
     let blockLimiterHits = 0;
     const duckFloor = duckFloorForStrength(this.musicStrength);
+    const enhancedActive = this.isEnhancedActive();
+    const activeDuckFloor = enhancedActive ? ENHANCED_DUCK_FLOOR : duckFloor;
 
     for (let i = 0; i < n; i++) {
       const [dL, dR] = this.dryDelay.pushAndRead(inL[i], inR[i], this.delaySamples);
@@ -365,7 +523,7 @@ export class DelayCompensatedMixer {
       const g = this.currentWetGain * guardGain;
       const gEff = g * (1.0 - sfxRestore);
 
-      // Stage A: Speech-safe music-only residual ducking (10 ms HPF-weighted detector + 2-hop hold + smooth per-sample slew)
+      // Stage A: Speech-safe music-only residual ducking
       const wRawL = wetL ? wetL[i] : this.lastWetL;
       const wRawR = wetR ? wetR[i] : this.lastWetR;
       let hpfL = wRawL;
@@ -374,47 +532,299 @@ export class DelayCompensatedMixer {
         hpfL = this.subBassHpf.stepL(wRawL);
         hpfR = this.subBassHpf.stepR(wRawR);
       }
-      const dMono = 0.5 * (dL + dR);
-      const wMono = 0.5 * (wRawL + wRawR);
-      const wHpMono = 0.5 * (hpfL + hpfR);
-      const rMono = dMono - wMono;
-      this.duckSumDSq += dMono * dMono;
-      this.duckSumRSq += rMono * rMono;
-      this.duckSumWSq += wHpMono * wHpMono;
-      this.duckSfxSum += sfxRestore;
-      this.duckCount += 1;
-      if (this.duckCount >= this.hopSamples) {
-        const cnt = this.duckCount;
-        const ex = Math.sqrt(this.duckSumDSq / cnt + 1e-12);
-        const er = Math.sqrt(this.duckSumRSq / cnt + 1e-12);
-        const ewHp = Math.sqrt(this.duckSumWSq / cnt + 1e-12);
-        const avgSfx = this.duckSfxSum / cnt;
-        const rf = er / (ex + 1e-5);
-        const wantDuck =
-          duckFloor < 1.0 &&
-          avgSfx < 0.05 &&
-          er > 0.006 &&
-          rf > 0.84 &&
-          ewHp < 0.14 * er &&
-          ewHp < 0.028;
-        if (wantDuck) {
-          this.duckHoldHops = Math.min(10, this.duckHoldHops + 1);
-          this.duckTarget = this.duckHoldHops >= 2 ? duckFloor : 1.0;
-        } else {
-          this.duckHoldHops = 0;
+
+      let levelerHold = false;
+      if (enhancedActive) {
+        const isWarmup = this.audioScene?.getState() === 'warmup_sync';
+        const isVeto =
+          this.bypass ||
+          wetL === null ||
+          wetR === null ||
+          this.underrunFade ||
+          sfxRestore >= 0.05 ||
+          guardGain < 0.95 ||
+          isWarmup ||
+          this.currentWetGain < 0.95;
+
+        if (isVeto) {
+          this.clearPauseEvidence();
+          this.clearStereoEvidence();
+          this.pauseHopVetoed = true;
+          this.stereoHopVetoed = true;
           this.duckTarget = 1.0;
+          this.stereoKTarget = 1.0;
+          this.pauseCount += 1;
+          this.stereoCount += 1;
+          if (this.pauseCount >= this.hopSamples) {
+            this.pauseCount = 0;
+            this.pauseHopVetoed = false;
+          }
+          if (this.stereoCount >= this.hopSamples) {
+            this.stereoCount = 0;
+            this.stereoHopVetoed = false;
+          }
+        } else {
+          const rL = dL - wRawL;
+          const rR = dR - wRawR;
+          this.pauseSumDSq += 0.5 * (dL * dL + dR * dR);
+          this.pauseSumRLSq += rL * rL;
+          this.pauseSumRRSq += rR * rR;
+          this.pauseSumHLSq += hpfL * hpfL;
+          this.pauseSumHRSq += hpfR * hpfR;
+          this.pauseCount += 1;
+
+          if (this.pauseClosed) {
+            this.pauseFastSumWLSq += wRawL * wRawL;
+            this.pauseFastSumWRSq += wRawR * wRawR;
+            this.pauseFastSumRLSq += rL * rL;
+            this.pauseFastSumRRSq += rR * rR;
+            this.pauseFastCount += 1;
+            if (this.pauseFastCount >= this.pauseFastSamples) {
+              const fcnt = this.pauseFastCount;
+              const fwL = Math.sqrt(this.pauseFastSumWLSq / fcnt + 1e-12);
+              const fwR = Math.sqrt(this.pauseFastSumWRSq / fcnt + 1e-12);
+              const frL = Math.sqrt(this.pauseFastSumRLSq / fcnt + 1e-12);
+              const frR = Math.sqrt(this.pauseFastSumRRSq / fcnt + 1e-12);
+              const fastOpen =
+                (fwL > PAUSE_FAST_WET_MIN && fwL > PAUSE_FAST_RATIO * (frL + 1e-5)) ||
+                (fwR > PAUSE_FAST_WET_MIN && fwR > PAUSE_FAST_RATIO * (frR + 1e-5)) ||
+                (fwL > PAUSE_FAST_QUIET_WET_MIN && fwL > PAUSE_FAST_QUIET_RATIO * (frL + 1e-5)) ||
+                (fwR > PAUSE_FAST_QUIET_WET_MIN && fwR > PAUSE_FAST_QUIET_RATIO * (frR + 1e-5));
+              this.pauseFastSumWLSq = 0;
+              this.pauseFastSumWRSq = 0;
+              this.pauseFastSumRLSq = 0;
+              this.pauseFastSumRRSq = 0;
+              this.pauseFastCount = 0;
+              if (fastOpen) {
+                this.pauseFastPreopen = true;
+                if (this.duckTarget < PAUSE_FAST_PREOPEN_GAIN) {
+                  this.duckTarget = PAUSE_FAST_PREOPEN_GAIN;
+                }
+              }
+            }
+          } else {
+            this.pauseFastSumWLSq = 0;
+            this.pauseFastSumWRSq = 0;
+            this.pauseFastSumRLSq = 0;
+            this.pauseFastSumRRSq = 0;
+            this.pauseFastCount = 0;
+          }
+
+          if (this.pauseCount >= this.hopSamples) {
+            if (this.pauseHopVetoed) {
+              this.pauseHopVetoed = false;
+            } else {
+              const cnt = this.pauseCount;
+              const ex = Math.sqrt(this.pauseSumDSq / cnt + 1e-12);
+              const er = Math.sqrt((0.5 * (this.pauseSumRLSq + this.pauseSumRRSq)) / cnt + 1e-12);
+              const ewHpL = Math.sqrt(this.pauseSumHLSq / cnt + 1e-12);
+              const ewHpR = Math.sqrt(this.pauseSumHRSq / cnt + 1e-12);
+              const ewHp = Math.sqrt((0.5 * (this.pauseSumHLSq + this.pauseSumHRSq)) / cnt + 1e-12);
+              const rf = er / (ex + 1e-5);
+              this.lastPauseEr = er;
+              const resDom = er > 0.006 && rf > 0.84;
+              const denomEr = er + 1e-5;
+              const ratioL = ewHpL / denomEr;
+              const ratioR = ewHpR / denomEr;
+
+              if (!this.pauseClosed) {
+                const qualifyEnter =
+                  resDom &&
+                  ewHp < PAUSE_ENTER_RATIO * er &&
+                  ewHp < PAUSE_ENTER_WET_MAX &&
+                  ratioL < PAUSE_ENTER_RATIO &&
+                  ratioR < PAUSE_ENTER_RATIO &&
+                  ewHpL < PAUSE_ENTER_WET_MAX &&
+                  ewHpR < PAUSE_ENTER_WET_MAX;
+                if (qualifyEnter) {
+                  this.pauseEnterHops = Math.min(10, this.pauseEnterHops + 1);
+                  if (this.pauseEnterHops >= PAUSE_ENTER_HOPS) {
+                    this.pauseClosed = true;
+                    this.pauseFastPreopen = false;
+                    this.pauseOpenHops = 0;
+                    this.pauseNoResHops = 0;
+                    this.pauseFastSumWLSq = 0;
+                    this.pauseFastSumWRSq = 0;
+                    this.pauseFastSumRLSq = 0;
+                    this.pauseFastSumRRSq = 0;
+                    this.pauseFastCount = 0;
+                    this.duckTarget = ENHANCED_DUCK_FLOOR;
+                  } else {
+                    this.duckTarget = 1.0;
+                  }
+                } else {
+                  this.pauseEnterHops = 0;
+                  this.duckTarget = 1.0;
+                }
+              } else {
+                const strongOpen =
+                  (ratioL > PAUSE_OPEN_STRONG_RATIO && ewHpL > PAUSE_OPEN_STRONG_WET_MIN) ||
+                  (ratioR > PAUSE_OPEN_STRONG_RATIO && ewHpR > PAUSE_OPEN_STRONG_WET_MIN);
+                const modOpen =
+                  ratioL > PAUSE_OPEN_MOD_RATIO ||
+                  ratioR > PAUSE_OPEN_MOD_RATIO ||
+                  (ewHpL > PAUSE_OPEN_QUIET_WET_MIN && ratioL > PAUSE_OPEN_QUIET_RATIO) ||
+                  (ewHpR > PAUSE_OPEN_QUIET_WET_MIN && ratioR > PAUSE_OPEN_QUIET_RATIO);
+                if (modOpen) {
+                  this.pauseOpenHops = Math.min(10, this.pauseOpenHops + 1);
+                } else {
+                  this.pauseOpenHops = 0;
+                }
+                if (!resDom) {
+                  this.pauseNoResHops = Math.min(10, this.pauseNoResHops + 1);
+                } else {
+                  this.pauseNoResHops = 0;
+                }
+                const fastConfirm =
+                  this.pauseFastPreopen &&
+                  (ewHpL > PAUSE_FAST_WET_MIN || ewHpR > PAUSE_FAST_WET_MIN);
+                if (
+                  strongOpen ||
+                  fastConfirm ||
+                  this.pauseOpenHops >= PAUSE_OPEN_MOD_HOPS ||
+                  this.pauseNoResHops >= PAUSE_LOSS_RES_HOPS
+                ) {
+                  this.pauseClosed = false;
+                  this.pauseFastPreopen = false;
+                  this.pauseEnterHops = 0;
+                  this.pauseOpenHops = 0;
+                  this.pauseNoResHops = 0;
+                  this.duckTarget = 1.0;
+                } else {
+                  this.pauseFastPreopen = false;
+                  this.duckTarget = ENHANCED_DUCK_FLOOR;
+                }
+              }
+            }
+
+            this.pauseSumDSq = 0;
+            this.pauseSumRLSq = 0;
+            this.pauseSumRRSq = 0;
+            this.pauseSumHLSq = 0;
+            this.pauseSumHRSq = 0;
+            this.pauseCount = 0;
+          }
+
+          // Step 3: Centered-voice wet side projection estimator (10 ms raw wet windows, 40 ms EMA)
+          this.stereoSumLL += wRawL * wRawL;
+          this.stereoSumRR += wRawR * wRawR;
+          this.stereoSumLR += wRawL * wRawR;
+          this.stereoCount += 1;
+          if (this.stereoCount >= this.hopSamples) {
+            const scnt = this.stereoCount;
+            const winLL = this.stereoSumLL / scnt;
+            const winRR = this.stereoSumRR / scnt;
+            const winLR = this.stereoSumLR / scnt;
+            const winRms = Math.sqrt(0.5 * (winLL + winRR) + 1e-12);
+            this.stereoSumLL = 0;
+            this.stereoSumRR = 0;
+            this.stereoSumLR = 0;
+            this.stereoCount = 0;
+            if (this.stereoHopVetoed) {
+              this.stereoHopVetoed = false;
+            } else {
+              this.stereoEmaLL = STEREO_SMOOTH_OLD * this.stereoEmaLL + STEREO_SMOOTH_NEW * winLL;
+              this.stereoEmaRR = STEREO_SMOOTH_OLD * this.stereoEmaRR + STEREO_SMOOTH_NEW * winRR;
+              this.stereoEmaLR = STEREO_SMOOTH_OLD * this.stereoEmaLR + STEREO_SMOOTH_NEW * winLR;
+
+              const gateOpen = !this.pauseClosed && this.duckTarget >= 1.0 - 1e-6;
+              const speechActive = winRms > STEREO_WET_RMS_MIN && gateOpen;
+              if (speechActive) {
+                if (this.stereoMsrEwEma <= 1e-9) {
+                  this.stereoMsrErEma = this.lastPauseEr;
+                  this.stereoMsrEwEma = winRms;
+                } else {
+                  this.stereoMsrErEma = 0.98 * this.stereoMsrErEma + 0.02 * this.lastPauseEr;
+                  const ewAlpha = winRms > this.stereoMsrEwEma ? 0.08 : 0.003;
+                  this.stereoMsrEwEma = (1.0 - ewAlpha) * this.stereoMsrEwEma + ewAlpha * winRms;
+                }
+              }
+              const denom = Math.sqrt(Math.max(0.0, this.stereoEmaLL * this.stereoEmaRR));
+              const corr =
+                denom > 1e-12 ? Math.max(-1.0, Math.min(1.0, this.stereoEmaLR / denom)) : 0.0;
+              const rmsL = Math.sqrt(this.stereoEmaLL + 1e-12);
+              const rmsR = Math.sqrt(this.stereoEmaRR + 1e-12);
+              const imbalDb = Math.abs(20.0 * Math.log10(rmsL / rmsR));
+
+              if (!speechActive || corr < STEREO_EXIT_CORR || imbalDb > STEREO_EXIT_IMBAL_DB) {
+                this.stereoCenterHops = 0;
+                this.stereoKTarget = 1.0;
+              } else if (corr > STEREO_ENTER_CORR && imbalDb < STEREO_ENTER_IMBAL_DB) {
+                this.stereoCenterHops = Math.min(10, this.stereoCenterHops + 1);
+                if (this.stereoCenterHops >= STEREO_ENTER_HOPS) {
+                  const msr = this.stereoMsrErEma / (this.stereoMsrEwEma + 1e-5);
+                  const loudT = Math.max(
+                    0.0,
+                    Math.min(1.0, (msr - STEREO_MSR_LO) / (STEREO_MSR_HI - STEREO_MSR_LO))
+                  );
+                  this.stereoKTarget = STEREO_K_MILD - loudT * (STEREO_K_MILD - STEREO_K_MIN);
+                }
+              } else {
+                this.stereoCenterHops = 0;
+              }
+            }
+          }
         }
-        this.duckSumDSq = 0;
-        this.duckSumRSq = 0;
-        this.duckSumWSq = 0;
-        this.duckSfxSum = 0;
-        this.duckCount = 0;
-      }
-      const duckEffTarget = this.bypass || sfxRestore >= 0.05 ? 1.0 : this.duckTarget;
-      if (duckEffTarget > this.duckGain) {
-        this.duckGain = Math.min(duckEffTarget, this.duckGain + 1.0 / 240.0);
-      } else if (duckEffTarget < this.duckGain) {
-        this.duckGain = Math.max(duckEffTarget, this.duckGain - 1.0 / 1440.0);
+
+        const duckEffTarget = isVeto ? 1.0 : this.duckTarget;
+        if (duckEffTarget > this.duckGain) {
+          this.duckGain = Math.min(duckEffTarget, this.duckGain + this.pauseOpenStep);
+        } else if (duckEffTarget < this.duckGain) {
+          this.duckGain = Math.max(duckEffTarget, this.duckGain - this.pauseCloseStep);
+        }
+
+        const kEffTarget =
+          isVeto || this.pauseClosed || this.duckTarget < 1.0 - 1e-6 ? 1.0 : this.stereoKTarget;
+        if (kEffTarget > this.stereoK) {
+          this.stereoK = Math.min(kEffTarget, this.stereoK + this.stereoOpenStep);
+        } else if (kEffTarget < this.stereoK) {
+          this.stereoK = Math.max(kEffTarget, this.stereoK - this.stereoNarrowStep);
+        }
+
+        levelerHold = this.pauseClosed || this.duckTarget < 1.0 || this.duckGain < 1.0 - 1e-6;
+      } else {
+        const dMono = 0.5 * (dL + dR);
+        const wMono = 0.5 * (wRawL + wRawR);
+        const wHpMono = 0.5 * (hpfL + hpfR);
+        const rMono = dMono - wMono;
+        this.duckSumDSq += dMono * dMono;
+        this.duckSumRSq += rMono * rMono;
+        this.duckSumWSq += wHpMono * wHpMono;
+        this.duckSfxSum += sfxRestore;
+        this.duckCount += 1;
+        if (this.duckCount >= this.hopSamples) {
+          const cnt = this.duckCount;
+          const ex = Math.sqrt(this.duckSumDSq / cnt + 1e-12);
+          const er = Math.sqrt(this.duckSumRSq / cnt + 1e-12);
+          const ewHp = Math.sqrt(this.duckSumWSq / cnt + 1e-12);
+          const avgSfx = this.duckSfxSum / cnt;
+          const rf = er / (ex + 1e-5);
+          const wantDuck =
+            duckFloor < 1.0 &&
+            avgSfx < 0.05 &&
+            er > 0.006 &&
+            rf > 0.84 &&
+            ewHp < 0.14 * er &&
+            ewHp < 0.028;
+          if (wantDuck) {
+            this.duckHoldHops = Math.min(10, this.duckHoldHops + 1);
+            this.duckTarget = this.duckHoldHops >= 2 ? duckFloor : 1.0;
+          } else {
+            this.duckHoldHops = 0;
+            this.duckTarget = 1.0;
+          }
+          this.duckSumDSq = 0;
+          this.duckSumRSq = 0;
+          this.duckSumWSq = 0;
+          this.duckSfxSum = 0;
+          this.duckCount = 0;
+        }
+        const duckEffTarget = this.bypass || sfxRestore >= 0.05 ? 1.0 : this.duckTarget;
+        if (duckEffTarget > this.duckGain) {
+          this.duckGain = Math.min(duckEffTarget, this.duckGain + 1.0 / 240.0);
+        } else if (duckEffTarget < this.duckGain) {
+          this.duckGain = Math.max(duckEffTarget, this.duckGain - 1.0 / 1440.0);
+        }
       }
 
       // Stage C slew target for Voice Clarity EQ
@@ -433,15 +843,31 @@ export class DelayCompensatedMixer {
         oL = dL;
         oR = dR;
       } else {
-        let wL = wRawL * this.duckGain;
-        let wR = wRawR * this.duckGain;
+        let pwL = wRawL;
+        let pwR = wRawR;
+        let phL = hpfL;
+        let phR = hpfR;
+        if (enhancedActive && this.stereoK < 1.0 && (wRawL !== wRawR || hpfL !== hpfR)) {
+          const k = this.stereoK;
+          const bw = 0.5 * (wRawL + wRawR);
+          const sw = 0.5 * (wRawL - wRawR);
+          const bh = 0.5 * (hpfL + hpfR);
+          const sh = 0.5 * (hpfL - hpfR);
+          pwL = bw + k * sw;
+          pwR = bw - k * sw;
+          phL = bh + k * sh;
+          phR = bh - k * sh;
+        }
+
+        let wL = pwL * this.duckGain;
+        let wR = pwR * this.duckGain;
 
         // Stage B: 75 Hz sub-bass music rumble HPF (engages strictly during music ducking, never on active speech/SFX)
-        if (this.musicStrength !== 'off' && duckFloor < 1.0) {
-          const duckFrac = Math.max(0.0, Math.min(1.0, (1.0 - this.duckGain) / (1.0 - duckFloor)));
+        if (this.musicStrength !== 'off' && activeDuckFloor < 1.0) {
+          const duckFrac = Math.max(0.0, Math.min(1.0, (1.0 - this.duckGain) / (1.0 - activeDuckFloor)));
           const hpfMix = gEff * (1.0 - sfxRestore) * duckFrac;
-          wL = (wRawL * (1.0 - hpfMix) + hpfL * hpfMix) * this.duckGain;
-          wR = (wRawR * (1.0 - hpfMix) + hpfR * hpfMix) * this.duckGain;
+          wL = (pwL * (1.0 - hpfMix) + phL * hpfMix) * this.duckGain;
+          wR = (pwR * (1.0 - hpfMix) + phR * hpfMix) * this.duckGain;
         }
 
         let rawL = dL * (1.0 - gEff) + wL * gEff;
@@ -453,7 +879,13 @@ export class DelayCompensatedMixer {
             sceneState !== 'post_music_tail' &&
             sceneState !== 'silence_standby' &&
             sceneState !== 'warmup_sync';
-          const levelGain = this.autoLeveler.stepSampleGain(rawL, rawR, gEff, allowTrack);
+          const levelGain = this.autoLeveler.stepSampleGain(
+            rawL,
+            rawR,
+            gEff,
+            allowTrack,
+            allowTrack && levelerHold
+          );
           rawL *= levelGain;
           rawR *= levelGain;
         }

@@ -16,6 +16,7 @@ pub mod onnx_meta;
 pub mod resampler;
 pub mod sanitize;
 pub mod sfx_arbiter;
+pub mod spatial;
 pub mod window;
 
 /// Supported neural speech enhancement / vocal separation model identifiers.

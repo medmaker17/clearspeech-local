@@ -1,6 +1,6 @@
+import { MESSAGES } from '../i18n/messages';
+import { AUTO_AUDIO } from '../dsp/audio-options';
 import { AudioSceneEngine } from '../dsp/audio-scene';
-import type { MusicStrength } from '../dsp/audio-options';
-import type { SfxProtectionMode } from '../dsp/sfx-arbiter';
 import { AutoLeveler } from '../dsp/auto-leveler';
 import { DelayCompensatedMixer } from '../dsp/delay-mix';
 import { smoothBidirectionalBlend } from '../dsp/preclean-blend';
@@ -25,9 +25,6 @@ const pickFileBtn = $<HTMLButtonElement>('pick-file-btn');
 const urlInput = $<HTMLInputElement>('url-input');
 const loadUrlBtn = $<HTMLButtonElement>('load-url-btn');
 const modelSelect = $<HTMLSelectElement>('model-select');
-const strengthSelect = $<HTMLSelectElement>('strength-select');
-const sfxModeSelect = $<HTMLSelectElement>('sfx-mode-select');
-const voiceClarityChk = $<HTMLInputElement>('voice-clarity-chk');
 const langBtn = $<HTMLButtonElement>('lang-btn');
 const progressCard = $<HTMLElement>('progress-card');
 const progressStage = $<HTMLElement>('progress-stage');
@@ -44,8 +41,6 @@ const abBtn = $<HTMLButtonElement>('ab-btn');
 const seekSlider = $<HTMLInputElement>('seek-slider');
 const timeLabel = $<HTMLElement>('time-label');
 const rateSelect = $<HTMLSelectElement>('rate-select');
-const prepWetSlider = $<HTMLInputElement>('prep-wet-slider');
-const prepWetVal = $<HTMLElement>('prep-wet-val');
 const downloadWavBtn = $<HTMLButtonElement>('download-wav-btn');
 const errorBox = $<HTMLElement>('error-box');
 
@@ -63,7 +58,6 @@ let dryGainNode: GainNode | null = null;
 let wetGainNode: GainNode | null = null;
 let isPlaying = false;
 let useOriginal = false;
-let wetMix = 1.0;
 let playStartCtxTime = 0;
 let playOffsetSec = 0;
 let rafId = 0;
@@ -91,7 +85,7 @@ function setLang(next: 'ar' | 'en', persist = false): void {
   $<HTMLElement>('or-label').textContent = ar ? 'أو' : 'or';
   loadUrlBtn.textContent = ar ? 'تحميل' : 'Load';
   $<HTMLElement>('model-select-label').textContent = ar ? 'المحرك العصبي:' : 'Neural Engine:';
-  $<HTMLElement>('prep-wet-label').textContent = ar ? 'العزل:' : 'Mix:';
+  $<HTMLElement>('auto-description').textContent = MESSAGES[next].autoDescription;
   $<HTMLElement>('lbl-music-removed').textContent = ar ? 'عزل الموسيقى' : 'Music Removed';
   $<HTMLElement>('lbl-sfx-protected').textContent = ar ? 'مؤثرات محمية' : 'SFX Protected';
   $<HTMLElement>('lbl-lag').textContent = ar ? 'التأخير الفعلي' : 'Effective Lag';
@@ -115,7 +109,7 @@ function updatePlayControlsText(): void {
 
 function applyLiveGainMix(immediate = false): void {
   if (!audioCtx || !dryGainNode || !wetGainNode) return;
-  const targetWet = useOriginal ? 0 : wetMix;
+  const targetWet = useOriginal ? 0 : 1;
   const targetDry = 1 - targetWet;
   const now = audioCtx.currentTime;
   if (immediate) {
@@ -219,7 +213,6 @@ async function runNeuralPass1(
           disableAutoFallback: true,
           contextSampleRate: TARGET_SR,
           workletHopSize: hopSize,
-          musicStrength: (strengthSelect.value as MusicStrength) || 'balanced',
           ortBaseUrl,
           modelBytes,
           meta,
@@ -317,9 +310,7 @@ function runPass2DualEngine(
   sfxProtectedCount: number;
 } {
   const n = dryL.length;
-  const sfxMode = (sfxModeSelect.value as SfxProtectionMode) || 'standard';
-  const musicStrength = (strengthSelect.value as MusicStrength) || 'balanced';
-  const voiceClarity = Boolean(voiceClarityChk.checked);
+  const { sfxMode, musicStrength, voiceClarity } = AUTO_AUDIO;
 
   // Reverse pass warms up SfxArbiter + AudioSceneEngine non-causally
   const revScene = new AudioSceneEngine(TARGET_SR);
@@ -716,17 +707,6 @@ function toggleAbMode(): void {
 
 playBtn.addEventListener('click', togglePlayPause);
 abBtn.addEventListener('click', toggleAbMode);
-
-prepWetSlider.addEventListener('input', () => {
-  const pct = Math.max(0, Math.min(100, Number(prepWetSlider.value) || 0));
-  wetMix = pct / 100;
-  prepWetVal.innerHTML = `<bdi dir="ltr">${Math.round(pct)}%</bdi>`;
-  if (useOriginal && pct > 0) {
-    useOriginal = false;
-    updatePlayControlsText();
-  }
-  applyLiveGainMix();
-});
 
 seekSlider.addEventListener('input', () => {
   if (!dryBuffer) return;

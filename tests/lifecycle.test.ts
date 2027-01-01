@@ -51,7 +51,7 @@ describe('Extension Lifecycle & Permissions', () => {
 
     const base = createInitialState();
     expect(base.rememberedSites).toEqual([]);
-    expect(base.sitePrefs).toEqual({});
+    expect(base).not.toHaveProperty('sitePrefs');
 
     expect(computeToolbarBadge({ ...base, rememberedSites: ['www.youtube.com'] }, 'www.youtube.com')).toEqual({
       text: '•',

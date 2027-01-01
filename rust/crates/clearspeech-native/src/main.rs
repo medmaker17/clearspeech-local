@@ -305,14 +305,8 @@ fn run() -> Result<(), String> {
     }
 
     // 6. Interactive Native Desktop GUI (default) or --web-ui HTTP daemon
-    let mut initial_state = AppState::new(cli.model);
-    initial_state.smart_scenes = guard_enabled;
-    initial_state.clean_speech_guard = guard_enabled;
-    initial_state.wet_mix = cli.wet_mix;
-    initial_state.music_strength = audio_cfg.music_strength;
-    initial_state.sfx_mode = audio_cfg.sfx_mode;
-    initial_state.voice_clarity = audio_cfg.voice_clarity;
-    let state = Arc::new(Mutex::new(initial_state));
+    // Audio overrides are for offline WAV diagnostics only.
+    let state = Arc::new(Mutex::new(AppState::new(cli.model)));
 
     let backend = create_audio_backend();
 
